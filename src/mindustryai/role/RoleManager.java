@@ -26,10 +26,18 @@ public final class RoleManager {
     private static final EnumSet<Role> enabled = EnumSet.noneOf(Role.class);
     private static final Interval timer = new Interval(2);
     private static final Team[] CANDIDATES = {Team.crux, Team.malis, Team.blue, Team.green, Team.sharded};
+    /** 玩家队伍常驻的 AI 工程单位数量。 */
+    private static final int ALLY_BUILDERS = 1;
 
     private static @Nullable Team enemyTeam;
     private static boolean wasInGame;
     private static boolean enemyOnNextGame;
+
+    /** 双方托管开启前玩家队伍的规则快照，关闭时原样恢复。 */
+    private static boolean duelRulesSaved;
+    private static boolean playerRtsAi, playerBuildAi, playerAiCoreSpawn;
+    /** 双方托管只自动开一次代打；玩家自己按 WASD 交还后不再抢回。 */
+    private static boolean duelPilotTried;
 
     private RoleManager(){
     }
@@ -84,6 +92,25 @@ public final class RoleManager {
             JsonlLog.event("enemy-rules", "team", team.name,
                     "rtsAi", true, "buildAi", false, "aiCoreSpawn", true);
         }
+
+        if(role == Role.DUEL){
+            Team enemy = enemyTeam();
+            applyEnemyRules(enemy);
+
+            // 玩家队：先保存原规则，关闭时装回去。
+            Team player = playerTeam();
+            if(player != null && player != enemy){
+                savePlayerRules(player);
+                applyEnemyRules(player);
+            }
+
+            duelPilotTried = false;
+            tryDuelPilot();
+
+            Log.info("[mindustry-ai] 双方托管开启：@ ↔ @", player == null ? "玩家队" : player.name, enemy.name);
+            JsonlLog.event("duel-start", "player", player == null ? "none" : player.name,
+                    "enemy", enemy.name);
+        }
     }
 
     private static void disable(Role role){
@@ -98,6 +125,32 @@ public final class RoleManager {
                         "rtsAi", false, "buildAi", false, "aiCoreSpawn", false);
             }
             Log.info("[mindustry-ai] 敌人角色关闭");
+        }
+
+        if(role == Role.DUEL){
+            Team player = playerTeam();
+            if(duelRulesSaved && player != null){
+                restorePlayerRules(player);
+                duelRulesSaved = false;
+            }
+
+            // 敌人角色还开着时保留它的规则，否则一并收尾。
+            Team enemy = enemyTeam;
+            if(enemy != null && !enabled.contains(Role.ENEMY)){
+                clearEnemyRules(enemy);
+            }
+
+            if(player != null){
+                SimpleBrain.reset(player);
+                ArmyCommander.reset(player);
+            }
+            if(enemy != null){
+                SimpleBrain.reset(enemy);
+                ArmyCommander.reset(enemy);
+            }
+
+            Log.info("[mindustry-ai] 双方托管关闭");
+            JsonlLog.event("duel-stop");
         }
     }
 
@@ -141,7 +194,9 @@ public final class RoleManager {
             enabled.remove(Role.PILOT);
         }
 
-        if(enabled.contains(Role.ENEMY)){
+        if(enabled.contains(Role.DUEL)){
+            updateDuel();
+        }else if(enabled.contains(Role.ENEMY)){
             updateEnemy();
         }
         if(enabled.contains(Role.ALLY)){
@@ -166,6 +221,77 @@ public final class RoleManager {
         ArmyCommander.update(team);
     }
 
+    /** 双方托管：玩家队和敌方队各跑一份建造和军队状态。 */
+    private static void updateDuel(){
+        Team player = playerTeam();
+        Team enemy = enemyTeam();
+
+        tryDuelPilot();
+
+        if(player != null){
+            applyDuelTeam(player);
+            if(player.core() != null){
+                SimpleBrain.update(player);
+                ArmyCommander.update(player);
+            }
+        }
+
+        if(enemy != null && enemy != player){
+            applyDuelTeam(enemy);
+            if(enemy.core() != null){
+                SimpleBrain.update(enemy);
+                ArmyCommander.update(enemy);
+            }
+        }
+    }
+
+    /** 双方托管时两支队伍都用 RTS 规则，原版建造 AI 关闭。 */
+    private static void applyDuelTeam(Team team){
+        var rules = team.rules();
+        if(!rules.rtsAi || rules.buildAi || !rules.aiCoreSpawn){
+            rules.rtsAi = true;
+            rules.buildAi = false;
+            rules.aiCoreSpawn = true;
+        }
+    }
+
+    /** 双方托管开启后接管玩家单位；玩家自己按 WASD 交还后不再抢回。 */
+    private static void tryDuelPilot(){
+        if(duelPilotTried || AvatarManager.enabled()){
+            duelPilotTried = true;
+            return;
+        }
+
+        Player player = Vars.player;
+        if(player == null || player.dead() || player.unit() == null){
+            return;
+        }
+
+        duelPilotTried = true;
+        AvatarManager.enable();
+    }
+
+    /** 记住玩家队伍的原版规则，关闭双方托管时恢复。 */
+    private static void savePlayerRules(Team team){
+        if(duelRulesSaved){
+            return;
+        }
+        var rules = team.rules();
+        playerRtsAi = rules.rtsAi;
+        playerBuildAi = rules.buildAi;
+        playerAiCoreSpawn = rules.aiCoreSpawn;
+        duelRulesSaved = true;
+    }
+
+    private static void restorePlayerRules(Team team){
+        var rules = team.rules();
+        rules.rtsAi = playerRtsAi;
+        rules.buildAi = playerBuildAi;
+        rules.aiCoreSpawn = playerAiCoreSpawn;
+        Actuator.clear(team);
+        JsonlLog.event("duel-rules", "team", team.name, "restored", true);
+    }
+
     private static void updateAlly(){
         if(!timer.get(0, 240f)){
             return;
@@ -177,6 +303,13 @@ public final class RoleManager {
         }
 
         Team team = player.team();
+
+        // AI 队友：给玩家队伍常驻一台 Poly 工程兵，帮玩家一起建造。
+        var core = team.core();
+        if(core != null){
+            Actuator.ensureBuilders(team, core, ALLY_BUILDERS);
+        }
+
         for(Unit unit : team.data().units){
             if(unit.isValid() && unit.controller() instanceof CompanionAI){
                 return;
@@ -201,10 +334,20 @@ public final class RoleManager {
         enabled.clear();
         enemyTeam = null;
         wasInGame = false;
+        duelRulesSaved = false;
+        duelPilotTried = false;
         timer.clear();
         SimpleBrain.reset();
         ArmyCommander.reset();
         JsonlLog.event("role-reset");
+    }
+
+    /** 玩家队伍；没有玩家时退回地图默认队伍。 */
+    public static @Nullable Team playerTeam(){
+        if(Vars.player != null){
+            return Vars.player.team();
+        }
+        return Vars.state.rules.defaultTeam;
     }
 
     public static Team enemyTeam(){
@@ -274,8 +417,10 @@ public final class RoleManager {
         }
 
         enemyTeam = next;
-        SimpleBrain.reset();
-        ArmyCommander.reset();
+        SimpleBrain.reset(current);
+        SimpleBrain.reset(next);
+        ArmyCommander.reset(current);
+        ArmyCommander.reset(next);
 
         if(on){
             applyEnemyRules(next);
