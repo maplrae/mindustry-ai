@@ -1,0 +1,20 @@
+# 游戏内显示名称
+displayName: "Mindustry AI 指挥官"
+
+# 内部名称
+name: "mindustry-ai"
+
+author: "xiaorui"
+
+# 主类
+main: "mindustryai.MindustryAIMod"
+
+description: "AI 指挥官：敌人、队友、代打与辅助（M3 分矿、维修、军队与内置测试图）。"
+
+version: "0.4.2"
+
+# v8 build 160.8
+minGameVersion: 160.8
+
+# 这是 Java mod
+java: true

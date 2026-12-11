@@ -1,0 +1,31 @@
+package mindustryai;
+
+import arc.Events;
+import arc.util.Log;
+import mindustry.game.EventType.ClientLoadEvent;
+import mindustry.game.EventType.Trigger;
+import mindustry.mod.Mod;
+import mindustryai.debug.DebugHud;
+import mindustryai.role.RoleManager;
+import mindustryai.ui.MainHud;
+
+/**
+ * Mindustry AI 指挥官 - mod 入口。
+ *
+ * M3：四角色开关、队伍观察、真实建造、分矿与维护、军队指挥、内置对称测试图。
+ */
+public class MindustryAIMod extends Mod {
+
+    public MindustryAIMod() {
+        // ClientLoadEvent 只在客户端触发；专用服务器不会加载 UI 相关类。
+        Events.on(ClientLoadEvent.class, event -> {
+            Log.info("[mindustry-ai] 已加载版本 @", ModInfo.VERSION);
+
+            DebugHud.install();
+            MainHud.install();
+
+            // 角色调度和代打更新都走 Trigger.update；代打先注册，保证交还状态先同步。
+            Events.run(Trigger.update, RoleManager::update);
+        });
+    }
+}
