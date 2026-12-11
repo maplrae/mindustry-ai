@@ -1,0 +1,49 @@
+# 离线 AI 逻辑测试：只用 JDK 编译并运行纯 Java 的 brain 包，不启动 Mindustry 游戏进程。
+#
+# 用法：
+#   .\test-ai.ps1
+#
+# 覆盖内容：神经网络输出与训练准确率、战术决策（含规则兜底）、传送带 BFS 寻路。
+# 任一用例失败时退出码为 1，方便以后接 CI。
+
+param()
+
+$ErrorActionPreference = 'Stop'
+
+$root = Split-Path -Parent $MyInvocation.MyCommand.Path
+Set-Location $root
+
+function Resolve-Tool([string]$name) {
+    if($env:JAVA_HOME){
+        $candidate = Join-Path $env:JAVA_HOME "bin\$name.exe"
+        if(Test-Path $candidate){
+            return $candidate
+        }
+    }
+    return $name
+}
+
+$javac = Resolve-Tool 'javac'
+$java = Resolve-Tool 'java'
+
+$outputDir = Join-Path $root 'build\ai-test'
+if(Test-Path $outputDir){
+    Remove-Item -Recurse -Force $outputDir
+}
+New-Item -ItemType Directory -Force -Path $outputDir | Out-Null
+
+$sources = @(Get-ChildItem -Path (Join-Path $root 'src\mindustryai\brain') -Filter *.java |
+    ForEach-Object { $_.FullName })
+$sources += Join-Path $root 'tools\ai-test\AiBrainTest.java'
+
+[Console]::WriteLine("Compile $($sources.Count) sources -> build/ai-test")
+& $javac -encoding UTF-8 -d $outputDir $sources
+if($LASTEXITCODE -ne 0){
+    [Console]::WriteLine("Compile failed, exit code $LASTEXITCODE")
+    exit $LASTEXITCODE
+}
+
+& $java "-Dstdout.encoding=$([Console]::OutputEncoding.WebName)" `
+    "-Dstderr.encoding=$([Console]::OutputEncoding.WebName)" `
+    -cp $outputDir AiBrainTest
+exit $LASTEXITCODE

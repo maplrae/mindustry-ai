@@ -1,6 +1,6 @@
 package mindustryai.ai;
 
-import arc.math.geom.Point2;
+import arc.struct.IntSeq;
 import arc.struct.Seq;
 import arc.util.Interval;
 import arc.util.Log;
@@ -20,12 +20,10 @@ import mindustry.world.blocks.storage.CoreBlock.CoreBuild;
 import mindustry.world.blocks.units.UnitFactory;
 import mindustry.world.blocks.units.UnitFactory.UnitFactoryBuild;
 import mindustryai.act.Actuator;
+import mindustryai.brain.GridPathfinder;
 import mindustryai.log.JsonlLog;
 import mindustryai.observe.Observer;
 import mindustryai.observe.TeamSnapshot;
-
-import java.util.ArrayDeque;
-import java.util.Arrays;
 
 /**
  * 内置规则 AI 的建造顺序。
@@ -44,6 +42,8 @@ public final class SimpleBrain {
     private static final int SEARCH_RADIUS = 30;
     private static final int MAX_PATH = 96;
     private static final int MAX_CHAIN_ATTEMPTS = 256;
+    /** 远距离分矿每次只尝试这么多候选钻机位置，避免每秒重复跑完所有 BFS。 */
+    private static final int MAX_DISTANT_ATTEMPTS = 24;
     private static final int PLAN_LIMIT = 28;
     private static final int MAX_STAGE_ATTEMPTS = 120;
 
@@ -63,6 +63,9 @@ public final class SimpleBrain {
     private static int stageAttempts;
     /** 队伍历史上同时拥有的核心峰值，用于判断核心是否被拆掉。 */
     private static int peakCores;
+    /** 核心区扫描结果缓存：核心区由地图决定，一局只需要扫一次。 */
+    private static int[] coreZones;
+    private static int coreZoneX = Integer.MIN_VALUE, coreZoneY = Integer.MIN_VALUE;
 
     private SimpleBrain() {
     }
@@ -72,6 +75,9 @@ public final class SimpleBrain {
         stage = 0;
         stageAttempts = 0;
         peakCores = 0;
+        coreZones = null;
+        coreZoneX = Integer.MIN_VALUE;
+        coreZoneY = Integer.MIN_VALUE;
     }
 
     public static String stageName() {
@@ -311,7 +317,8 @@ public final class SimpleBrain {
 
                     for(int ox = 0; ox < 2; ox++){
                         for(int oy = 0; oy < 2; oy++){
-                            if(attempts++ >= MAX_CHAIN_ATTEMPTS){
+                            // 远距离 BFS 更贵，单轮只试有限个钻机位置，失败留给下一轮继续。
+                            if(attempts++ >= MAX_DISTANT_ATTEMPTS){
                                 return false;
                             }
 
@@ -415,7 +422,7 @@ public final class SimpleBrain {
         }
 
         for(int i = 0; i < path.length; i++){
-            int x = Point2.x(path[i]), y = Point2.y(path[i]);
+            int x = GridPathfinder.x(path[i]), y = GridPathfinder.y(path[i]);
             if(!canQueue(team, Blocks.conveyor, x, y, rotations[i])){
                 return false;
             }
@@ -423,7 +430,7 @@ public final class SimpleBrain {
 
         int before = team.data().plans.size;
         for(int i = 0; i < path.length; i++){
-            int x = Point2.x(path[i]), y = Point2.y(path[i]);
+            int x = GridPathfinder.x(path[i]), y = GridPathfinder.y(path[i]);
             if(!Actuator.queue(team, Blocks.conveyor, x, y, rotations[i])){
                 while(team.data().plans.size > before){
                     team.data().plans.removeLast();
@@ -464,7 +471,20 @@ public final class SimpleBrain {
     }
 
     private static boolean hasSpareCoreZone(CoreBuild core) {
+        return coreZones(core).length > 0;
+    }
+
+    /**
+     * 扫描并缓存可以放核心的格子。原来的实现每次检查都从半径 8 扫到 100（约 4 万格），
+     * 缓存后一局只扫一次；核心换位置（重建）后自动重扫。
+     */
+    private static int[] coreZones(CoreBuild core) {
         int cx = core.tile.x, cy = core.tile.y;
+        if(coreZones != null && cx == coreZoneX && cy == coreZoneY){
+            return coreZones;
+        }
+
+        IntSeq found = new IntSeq();
 
         for(int radius = 8; radius <= 100; radius++){
             for(int dx = -radius; dx <= radius; dx++){
@@ -475,13 +495,16 @@ public final class SimpleBrain {
 
                     Tile tile = Vars.world.tile(cx + dx, cy + dy);
                     if(tile != null && tile.floor().allowCorePlacement){
-                        return true;
+                        found.add(GridPathfinder.pack(tile.x, tile.y));
                     }
                 }
             }
         }
 
-        return false;
+        coreZones = found.toArray();
+        coreZoneX = cx;
+        coreZoneY = cy;
+        return coreZones;
     }
 
     private static boolean mineSpareCore(Team team, CoreBuild core) {
@@ -551,32 +574,19 @@ public final class SimpleBrain {
     }
 
     private static boolean placeCoreOnSpareZone(Team team, CoreBuild core) {
-        int cx = core.tile.x, cy = core.tile.y;
+        for(int packed : coreZones(core)){
+            int x = GridPathfinder.x(packed), y = GridPathfinder.y(packed);
 
-        for(int radius = 8; radius <= 100; radius++){
-            for(int dx = -radius; dx <= radius; dx++){
-                for(int dy = -radius; dy <= radius; dy++){
-                    if(Math.max(Math.abs(dx), Math.abs(dy)) != radius){
-                        continue;
-                    }
-
-                    int x = cx + dx, y = cy + dy;
-                    Tile tile = Vars.world.tile(x, y);
-                    if(tile == null || !tile.floor().allowCorePlacement){
-                        continue;
-                    }
-                    if(!Build.validPlace(Blocks.coreShard, team, x, y, 0)){
-                        continue;
-                    }
-                    if(Actuator.overlapsPlanned(team, Blocks.coreShard, x, y)){
-                        continue;
-                    }
-                    if(Actuator.queue(team, Blocks.coreShard, x, y, 0)){
-                        Log.info("[mindustry-ai] @ 规划第二核心 (@, @)", team.name, x, y);
-                        JsonlLog.event("spare-core", "team", team.name, "x", x, "y", y);
-                        return true;
-                    }
-                }
+            if(!Build.validPlace(Blocks.coreShard, team, x, y, 0)){
+                continue;
+            }
+            if(Actuator.overlapsPlanned(team, Blocks.coreShard, x, y)){
+                continue;
+            }
+            if(Actuator.queue(team, Blocks.coreShard, x, y, 0)){
+                Log.info("[mindustry-ai] @ 规划第二核心 (@, @)", team.name, x, y);
+                JsonlLog.event("spare-core", "team", team.name, "x", x, "y", y);
+                return true;
             }
         }
 
@@ -675,7 +685,7 @@ public final class SimpleBrain {
 
     /**
      * 从目标建筑边缘 BFS 到钻机边缘，返回从钻机侧到目标侧的传送带路径。
-     * 每个 int 是 Point2.pack(x, y)。
+     * 算法在 brain.GridPathfinder 里，这里只提供世界相关的可放置判断，方便离线测试。
      */
     private static @Nullable int[] findPath(Team team, Box target, Box source) {
         int minX = Math.max(0, Math.min(target.x0, source.x0) - 16);
@@ -683,103 +693,10 @@ public final class SimpleBrain {
         int minY = Math.max(0, Math.min(target.y0, source.y0) - 16);
         int maxY = Math.min(Vars.world.height() - 1, Math.max(target.y1, source.y1) + 16);
 
-        int gw = maxX - minX + 1, gh = maxY - minY + 1;
-        int[] parent = new int[gw * gh];
-        Arrays.fill(parent, -2);
-
-        ArrayDeque<Integer> open = new ArrayDeque<>();
-
-        // 从目标建筑四周开始，路径最后会从这些格子流入目标。
-        for(int x = target.x0; x <= target.x1; x++){
-            addStart(team, parent, open, x, target.y0 - 1, minX, minY, maxX, maxY, gw, target, source);
-            addStart(team, parent, open, x, target.y1 + 1, minX, minY, maxX, maxY, gw, target, source);
-        }
-        for(int y = target.y0; y <= target.y1; y++){
-            addStart(team, parent, open, target.x0 - 1, y, minX, minY, maxX, maxY, gw, target, source);
-            addStart(team, parent, open, target.x1 + 1, y, minX, minY, maxX, maxY, gw, target, source);
-        }
-
-        int[] ndx = {1, 0, -1, 0};
-        int[] ndy = {0, 1, 0, -1};
-        int end = -1;
-
-        while(!open.isEmpty()){
-            int node = open.removeFirst();
-            int x = minX + node % gw;
-            int y = minY + node / gw;
-
-            if(adjacentTo(x, y, source)){
-                end = node;
-                break;
-            }
-
-            for(int d = 0; d < 4; d++){
-                int nx = x + ndx[d], ny = y + ndy[d];
-                if(nx < minX || nx > maxX || ny < minY || ny > maxY){
-                    continue;
-                }
-
-                int next = (ny - minY) * gw + (nx - minX);
-                if(parent[next] != -2){
-                    continue;
-                }
-                if(inBox(nx, ny, target) || inBox(nx, ny, source)){
-                    continue;
-                }
-                if(!beltPlaceable(team, nx, ny)){
-                    continue;
-                }
-
-                parent[next] = node;
-                open.addLast(next);
-            }
-        }
-
-        if(end == -1){
-            return null;
-        }
-
-        // 反向重建：end(钻机侧) -> root(目标侧)
-        int[] reverse = new int[MAX_PATH + 1];
-        int length = 0;
-        int node = end;
-        while(node != -1){
-            if(length > MAX_PATH){
-                return null;
-            }
-            reverse[length++] = node;
-            node = parent[node];
-        }
-
-        int[] path = new int[length];
-        for(int i = 0; i < length; i++){
-            int index = reverse[i];
-            int x = minX + index % gw;
-            int y = minY + index / gw;
-            path[i] = Point2.pack(x, y);
-        }
-        return path;
-    }
-
-    private static void addStart(Team team, int[] parent, ArrayDeque<Integer> open,
-                                 int x, int y, int minX, int minY, int maxX, int maxY, int gw,
-                                 Box target, Box source) {
-        if(x < minX || x > maxX || y < minY || y > maxY){
-            return;
-        }
-        if(inBox(x, y, target) || inBox(x, y, source)){
-            return;
-        }
-        if(!beltPlaceable(team, x, y)){
-            return;
-        }
-
-        int index = (y - minY) * gw + (x - minX);
-        if(parent[index] != -2){
-            return;
-        }
-        parent[index] = -1;
-        open.addLast(index);
+        return GridPathfinder.find(minX, minY, maxX, maxY,
+                target.x0, target.y0, target.x1, target.y1,
+                source.x0, source.y0, source.x1, source.y1,
+                (x, y) -> beltPlaceable(team, x, y), MAX_PATH);
     }
 
     private static boolean beltPlaceable(Team team, int x, int y) {
@@ -804,7 +721,7 @@ public final class SimpleBrain {
             return false;
         }
         for(int i = 0; i < path.length; i++){
-            int x = Point2.x(path[i]), y = Point2.y(path[i]);
+            int x = GridPathfinder.x(path[i]), y = GridPathfinder.y(path[i]);
             if(!canQueue(team, Blocks.conveyor, x, y, rotations[i])){
                 return false;
             }
@@ -816,7 +733,7 @@ public final class SimpleBrain {
         }
 
         for(int i = 0; i < path.length; i++){
-            int x = Point2.x(path[i]), y = Point2.y(path[i]);
+            int x = GridPathfinder.x(path[i]), y = GridPathfinder.y(path[i]);
             if(!Actuator.queue(team, Blocks.conveyor, x, y, rotations[i])){
                 // 回滚这次规划，避免留下半条传送带。
                 while(team.data().plans.size > before){
@@ -838,9 +755,9 @@ public final class SimpleBrain {
         int[] rotations = new int[path.length];
 
         for(int i = 0; i < path.length; i++){
-            int x = Point2.x(path[i]), y = Point2.y(path[i]);
+            int x = GridPathfinder.x(path[i]), y = GridPathfinder.y(path[i]);
             if(i + 1 < path.length){
-                rotations[i] = direction(Point2.x(path[i + 1]) - x, Point2.y(path[i + 1]) - y);
+                rotations[i] = direction(GridPathfinder.x(path[i + 1]) - x, GridPathfinder.y(path[i + 1]) - y);
             }else{
                 int rotation = directionToBox(target, x, y);
                 if(rotation < 0){
@@ -907,22 +824,6 @@ public final class SimpleBrain {
             }
         }
         return -1;
-    }
-
-    private static boolean inBox(int x, int y, Box box) {
-        return x >= box.x0 && x <= box.x1 && y >= box.y0 && y <= box.y1;
-    }
-
-    private static boolean adjacentTo(int x, int y, Box box) {
-        int[] ndx = {1, 0, -1, 0};
-        int[] ndy = {0, 1, 0, -1};
-
-        for(int d = 0; d < 4; d++){
-            if(inBox(x + ndx[d], y + ndy[d], box)){
-                return true;
-            }
-        }
-        return false;
     }
 
     private static boolean touches(Box a, Box b) {

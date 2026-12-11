@@ -2,9 +2,11 @@ package mindustryai;
 
 import arc.Events;
 import arc.util.Log;
+import arc.util.Threads;
 import mindustry.game.EventType.ClientLoadEvent;
 import mindustry.game.EventType.Trigger;
 import mindustry.mod.Mod;
+import mindustryai.brain.ArmyTactics;
 import mindustryai.debug.DebugHud;
 import mindustryai.role.RoleManager;
 import mindustryai.ui.MainHud;
@@ -26,6 +28,9 @@ public class MindustryAIMod extends Mod {
 
             // 角色调度和代打更新都走 Trigger.update；代打先注册，保证交还状态先同步。
             Events.run(Trigger.update, RoleManager::update);
+
+            // 神经网络训练是纯 Java 的，放后台预热，避免第一次军队决策时卡一帧。
+            Threads.daemon("mindustry-ai-nn", ArmyTactics::network);
         });
     }
 }

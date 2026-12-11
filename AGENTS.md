@@ -14,10 +14,10 @@ Mindustry v8（build 160.8，桌面端）Java mod，源码在 `src/mindustryai/`
 .\build.ps1
 
 # 构建指定版本
-.\build.ps1 -Version 0.4.2
+.\build.ps1 -Version 0.4.3
 
 # 构建并安装到 %APPDATA%\Mindustry\mods\
-.\build.ps1 -Version 0.4.2 -Install
+.\build.ps1 -Version 0.4.3 -Install
 ```
 
 - 本地依赖优先用 `.tools/deps/dependencies-v160.8.jar`；`.tools/` 已在 `.gitignore` 中。
@@ -34,6 +34,6 @@ Mindustry v8（build 160.8，桌面端）Java mod，源码在 `src/mindustryai/`
 
 ## 当前状态
 
-- 最新归档：`0.4.2`（2026-12-11）。
-- 已验证：编译、打包、`dist/` 归档。
+- 最新归档：`0.4.3`（2026-12-11）。
+- 已验证：编译、打包、`test-ai.ps1` 离线逻辑测试（32 项）、`dist/` 归档。
 - 未验证：游戏内冒烟测试（需要用户同意后启动游戏）。

@@ -1,0 +1,311 @@
+import mindustryai.brain.ArmyTactics;
+import mindustryai.brain.ArmyTactics.Decision;
+import mindustryai.brain.ArmyTactics.Result;
+import mindustryai.brain.ArmyTactics.Situation;
+import mindustryai.brain.GridPathfinder;
+import mindustryai.brain.TinyNetwork;
+
+/**
+ * 离线 AI 逻辑测试：只跑纯 Java 的 brain 包，不启动 Mindustry 进程。
+ * 由项目根目录的 test-ai.ps1 编译并执行，失败时退出码为 1。
+ */
+public final class AiBrainTest {
+
+    private static int passed;
+    private static int failed;
+
+    private AiBrainTest() {
+    }
+
+    public static void main(String[] args) {
+        long start = System.nanoTime();
+        System.out.println("== Mindustry AI 离线逻辑测试（不启动游戏进程）==");
+
+        testNetworkBasics();
+        testDataset();
+        testTraining();
+        testDeterminism();
+        testTeacherRules();
+        testDecisions();
+        testPathStraight();
+        testPathDetour();
+        testPathBlocked();
+        testPathTouching();
+        testPathMaxLength();
+        testPack();
+
+        long millis = (System.nanoTime() - start) / 1_000_000;
+        System.out.println();
+        System.out.println("结果：通过 " + passed + "，失败 " + failed + "，耗时 " + millis + " ms");
+
+        if(failed > 0){
+            System.out.println("结论：FAIL");
+            System.exit(1);
+        }
+        System.out.println("结论：PASS");
+    }
+
+    private static void testNetworkBasics() {
+        section("神经网络基础");
+        TinyNetwork net = new TinyNetwork(8, 12, 3, 1L);
+        float[] probs = net.predict(new float[8]);
+
+        boolean inRange = probs.length == 3;
+        float sum = 0f;
+        for(float p : probs){
+            sum += p;
+            inRange &= p >= 0f && p <= 1f;
+        }
+
+        check("输出 3 个概率且都在 [0,1]", inRange);
+        check("输出概率和为 1", Math.abs(sum - 1f) < 1e-4f);
+        check("输入维度不符会报错", throwsOn(() -> net.predict(new float[7])));
+    }
+
+    private static void testDataset() {
+        section("合成数据集");
+        ArmyTactics.Dataset data = ArmyTactics.dataset(42L, 300);
+
+        boolean shape = data.inputs().length == 300 && data.labels().length == 300;
+        boolean featuresInRange = true;
+        for(float[] input : data.inputs()){
+            if(input.length != ArmyTactics.FEATURES){
+                featuresInRange = false;
+                continue;
+            }
+            for(float value : input){
+                featuresInRange &= value >= 0f && value <= 1f;
+            }
+        }
+
+        int[] classCounts = new int[Decision.values().length];
+        for(int label : data.labels()){
+            if(label >= 0 && label < classCounts.length){
+                classCounts[label]++;
+            }
+        }
+
+        boolean allClasses = true;
+        for(int count : classCounts){
+            allClasses &= count > 0;
+        }
+
+        check("样本数、特征维度正确", shape && featuresInRange);
+        check("三种战术都有训练样本（集结 " + classCounts[0] + " / 防守 " + classCounts[1]
+                + " / 进攻 " + classCounts[2] + "）", allClasses);
+    }
+
+    private static void testTraining() {
+        section("神经网络训练");
+        long start = System.nanoTime();
+        TinyNetwork net = ArmyTactics.train(20261211L);
+        long trainMillis = (System.nanoTime() - start) / 1_000_000;
+
+        ArmyTactics.Dataset holdout = ArmyTactics.dataset(777L, 400);
+        float accuracy = net.accuracy(holdout.inputs(), holdout.labels());
+
+        System.out.println("  训练耗时 " + trainMillis + " ms，留出集准确率 "
+                + Math.round(accuracy * 100f) + "%");
+        check("留出集准确率 >= 90%", accuracy >= 0.90f);
+        check("惰性网络只训练一次", ArmyTactics.network() == ArmyTactics.network());
+    }
+
+    private static void testDeterminism() {
+        section("可复现性");
+        TinyNetwork a = ArmyTactics.train(9L);
+        TinyNetwork b = ArmyTactics.train(9L);
+        float[] situation = ArmyTactics.features(new Situation(7, 2, false, true, 0.8f, 0.9f, 600f, 120f));
+        float[] pa = a.predict(situation);
+        float[] pb = b.predict(situation);
+
+        boolean same = true;
+        for(int i = 0; i < pa.length; i++){
+            same &= pa[i] == pb[i];
+        }
+        check("同一随机种子训练结果完全一致", same);
+    }
+
+    private static void testTeacherRules() {
+        section("规则标签");
+        check("6 单位、无威胁、有敌方核心 -> 进攻",
+                ArmyTactics.teacher(new Situation(6, 0, false, true, 1f, 1f, 500f, 100f))
+                        == Decision.ATTACK);
+        check("3 单位、无威胁 -> 集结（兵力不足）",
+                ArmyTactics.teacher(new Situation(3, 0, false, true, 1f, 1f, 500f, 100f))
+                        == Decision.GATHER);
+        check("无敌方核心 -> 集结",
+                ArmyTactics.teacher(new Situation(10, 0, false, false, 1f, 1f, 500f, 100f))
+                        == Decision.GATHER);
+        check("敌人多于我军 -> 防守",
+                ArmyTactics.teacher(new Situation(4, 5, false, true, 1f, 1f, 500f, 100f))
+                        == Decision.DEFEND);
+        check("核心严重受损 -> 防守",
+                ArmyTactics.teacher(new Situation(0, 0, true, true, 1f, 0.3f, 500f, 100f))
+                        == Decision.DEFEND);
+    }
+
+    private static void testDecisions() {
+        section("神经网络战术决策");
+        Situation clearAttack = new Situation(8, 0, false, true, 0.9f, 0.9f, 800f, 200f);
+        Situation overwhelmed = new Situation(4, 6, false, true, 0.8f, 0.9f, 300f, 100f);
+        Situation quiet = new Situation(3, 0, false, true, 0.8f, 0.9f, 300f, 100f);
+        Situation damaged = new Situation(10, 0, true, true, 0.9f, 0.3f, 500f, 100f);
+
+        check("8 单位无威胁 -> 进攻", ArmyTactics.decide(clearAttack).decision() == Decision.ATTACK);
+        check("兵力劣势 -> 防守", ArmyTactics.decide(overwhelmed).decision() == Decision.DEFEND);
+        check("兵力不足 -> 集结", ArmyTactics.decide(quiet).decision() == Decision.GATHER);
+        check("核心受损 -> 防守", ArmyTactics.decide(damaged).decision() == Decision.DEFEND);
+
+        // 硬性约束：网络再自信也不能违反这些底线。
+        check("不会让 2 个单位发起进攻",
+                ArmyTactics.decide(new Situation(2, 0, false, true, 1f, 1f, 0f, 0f))
+                        .decision() != Decision.ATTACK);
+        check("被压制时不会进攻",
+                ArmyTactics.decide(new Situation(10, 12, false, true, 1f, 1f, 0f, 0f))
+                        .decision() != Decision.ATTACK);
+        check("无威胁且核心完好时不会防守",
+                ArmyTactics.decide(new Situation(0, 0, false, false, 1f, 1f, 0f, 0f))
+                        .decision() != Decision.DEFEND);
+
+        Situation[] cases = {clearAttack, overwhelmed, quiet, damaged};
+        int networkUsed = 0;
+        for(Situation situation : cases){
+            Result result = ArmyTactics.decide(situation);
+            if(result.network()){
+                networkUsed++;
+            }
+        }
+        check("典型局势中神经网络确实参与决策（" + networkUsed + "/" + cases.length + "）",
+                networkUsed > 0);
+    }
+
+    private static void testPathStraight() {
+        section("寻路：直线");
+        int[] path = GridPathfinder.find(0, 0, 63, 63,
+                30, 18, 30, 20,
+                8, 18, 8, 20,
+                (x, y) -> true, 96);
+
+        check("直线路径存在", path != null);
+        checkPath("直线路径连续且贴合两端", path, 30, 18, 30, 20, 8, 18, 8, 20);
+        check("直线路径是最短路线（21 格）", path != null && path.length == 21);
+    }
+
+    private static void testPathDetour() {
+        section("寻路：绕障");
+        int[] path = GridPathfinder.find(0, 0, 63, 39,
+                50, 15, 52, 17,
+                6, 15, 8, 17,
+                (x, y) -> !(x == 30 && y <= 30), 96);
+
+        check("障碍物上方有缺口时能找到绕行路线", path != null);
+        checkPath("绕行路径连续且避开障碍", path, 50, 15, 52, 17, 6, 15, 8, 17);
+        check("绕行路径比直线更长", path != null && path.length > 42);
+    }
+
+    private static void testPathBlocked() {
+        section("寻路：完全阻断");
+        int[] path = GridPathfinder.find(0, 0, 63, 63,
+                50, 25, 52, 27,
+                6, 25, 8, 27,
+                (x, y) -> x != 30, 96);
+
+        check("整面墙阻断时返回 null", path == null);
+    }
+
+    private static void testPathTouching() {
+        section("寻路：紧邻目标");
+        int[] path = GridPathfinder.find(0, 0, 63, 63,
+                10, 10, 12, 12,
+                8, 10, 8, 12,
+                (x, y) -> true, 96);
+
+        check("目标与钻机只隔一格时路径长度 1", path != null && path.length == 1);
+        checkPath("紧邻路径贴合两端", path, 10, 10, 12, 12, 8, 10, 8, 12);
+    }
+
+    private static void testPathMaxLength() {
+        section("寻路：路径上限");
+        int[] path = GridPathfinder.find(0, 0, 63, 63,
+                30, 18, 30, 20,
+                8, 18, 8, 20,
+                (x, y) -> true, 5);
+
+        check("超过路径上限时返回 null", path == null);
+    }
+
+    private static void testPack() {
+        section("坐标打包");
+        check("pack/x/y 可往返", GridPathfinder.x(GridPathfinder.pack(95, 120)) == 95
+                && GridPathfinder.y(GridPathfinder.pack(95, 120)) == 120);
+    }
+
+    private static void checkPath(String name, int[] path,
+                                  int goalX0, int goalY0, int goalX1, int goalY1,
+                                  int sourceX0, int sourceY0, int sourceX1, int sourceY1) {
+        if(path == null || path.length == 0){
+            check(name, false);
+            return;
+        }
+
+        boolean adjacentToSource = false;
+        int firstX = GridPathfinder.x(path[0]), firstY = GridPathfinder.y(path[0]);
+        for(int[] delta : new int[][]{{1, 0}, {0, 1}, {-1, 0}, {0, -1}}){
+            if(inBox(firstX + delta[0], firstY + delta[1], sourceX0, sourceY0, sourceX1, sourceY1)){
+                adjacentToSource = true;
+            }
+        }
+
+        int lastX = GridPathfinder.x(path[path.length - 1]);
+        int lastY = GridPathfinder.y(path[path.length - 1]);
+        boolean adjacentToGoal = false;
+        for(int[] delta : new int[][]{{1, 0}, {0, 1}, {-1, 0}, {0, -1}}){
+            if(inBox(lastX + delta[0], lastY + delta[1], goalX0, goalY0, goalX1, goalY1)){
+                adjacentToGoal = true;
+            }
+        }
+
+        boolean continuous = true;
+        boolean outside = true;
+        for(int i = 0; i < path.length; i++){
+            int x = GridPathfinder.x(path[i]), y = GridPathfinder.y(path[i]);
+            outside &= !inBox(x, y, goalX0, goalY0, goalX1, goalY1)
+                    && !inBox(x, y, sourceX0, sourceY0, sourceX1, sourceY1);
+
+            if(i + 1 < path.length){
+                int nx = GridPathfinder.x(path[i + 1]), ny = GridPathfinder.y(path[i + 1]);
+                continuous &= Math.abs(nx - x) + Math.abs(ny - y) == 1;
+            }
+        }
+
+        check(name, adjacentToSource && adjacentToGoal && continuous && outside);
+    }
+
+    private static boolean inBox(int x, int y, int x0, int y0, int x1, int y1) {
+        return x >= x0 && x <= x1 && y >= y0 && y <= y1;
+    }
+
+    private static boolean throwsOn(Runnable action) {
+        try{
+            action.run();
+            return false;
+        }catch(RuntimeException error){
+            return true;
+        }
+    }
+
+    private static void section(String title) {
+        System.out.println();
+        System.out.println("[" + title + "]");
+    }
+
+    private static void check(String name, boolean condition) {
+        if(condition){
+            passed++;
+            System.out.println("  [PASS] " + name);
+        }else{
+            failed++;
+            System.out.println("  [FAIL] " + name);
+        }
+    }
+}
