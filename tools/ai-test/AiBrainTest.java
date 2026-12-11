@@ -2,8 +2,10 @@ import mindustryai.brain.ArmyTactics;
 import mindustryai.brain.ArmyTactics.Decision;
 import mindustryai.brain.ArmyTactics.Result;
 import mindustryai.brain.ArmyTactics.Situation;
+import mindustryai.brain.BuildSituation;
 import mindustryai.brain.GridPathfinder;
 import mindustryai.brain.TinyNetwork;
+import mindustryai.brain.UnitPathfinder;
 
 /**
  * 离线 AI 逻辑测试：只跑纯 Java 的 brain 包，不启动 Mindustry 进程。
@@ -27,12 +29,18 @@ public final class AiBrainTest {
         testDeterminism();
         testTeacherRules();
         testDecisions();
+        testBuildSituation();
         testPathStraight();
         testPathDetour();
         testPathBlocked();
         testPathTouching();
         testPathMaxLength();
         testPack();
+        testUnitPathStraight();
+        testUnitPathDetour();
+        testUnitPathBlocked();
+        testUnitPathNoCornerCut();
+        testUnitPathNodeLimit();
 
         long millis = (System.nanoTime() - start) / 1_000_000;
         System.out.println();
@@ -179,6 +187,37 @@ public final class AiBrainTest {
                 networkUsed > 0);
     }
 
+    private static void testBuildSituation() {
+        section("局势建造决策");
+        check("敌方空袭、散射炮不足 -> 补对空",
+                BuildSituation.decide(new BuildSituation.Inputs(2, 0, 1f, true, false, 4, 1, 500, 200))
+                        == BuildSituation.Need.ANTI_AIR);
+        check("核心被打、地面来袭、双管不足 -> 补地面防御",
+                BuildSituation.decide(new BuildSituation.Inputs(0, 3, 1f, true, true, 1, 6, 500, 200))
+                        == BuildSituation.Need.GROUND_DEFENSE);
+        check("有吃电建筑但供电不足 -> 补电",
+                BuildSituation.decide(new BuildSituation.Inputs(0, 0, 0.4f, true, false, 6, 6, 500, 200))
+                        == BuildSituation.Need.POWER);
+        check("没有吃电建筑时不急着补电",
+                BuildSituation.decide(new BuildSituation.Inputs(0, 0, 0f, false, false, 6, 6, 500, 200))
+                        == BuildSituation.Need.NONE);
+        check("地面敌人但双管不足 -> 补地面防御",
+                BuildSituation.decide(new BuildSituation.Inputs(0, 2, 1f, true, false, 0, 6, 500, 200))
+                        == BuildSituation.Need.GROUND_DEFENSE);
+        check("硅/石墨短缺 -> 补产线",
+                BuildSituation.decide(new BuildSituation.Inputs(0, 0, 1f, true, false, 6, 6, 20, 10))
+                        == BuildSituation.Need.ECONOMY);
+        check("一切正常 -> 不调整",
+                BuildSituation.decide(new BuildSituation.Inputs(0, 0, 1f, true, false, 6, 6, 500, 200))
+                        == BuildSituation.Need.NONE);
+        check("空袭优先于缺电",
+                BuildSituation.decide(new BuildSituation.Inputs(1, 0, 0.2f, true, false, 0, 0, 0, 0))
+                        == BuildSituation.Need.ANTI_AIR);
+        check("核心被打时防御优先于缺电",
+                BuildSituation.decide(new BuildSituation.Inputs(0, 2, 0.2f, true, true, 0, 0, 0, 0))
+                        == BuildSituation.Need.GROUND_DEFENSE);
+    }
+
     private static void testPathStraight() {
         section("寻路：直线");
         int[] path = GridPathfinder.find(0, 0, 63, 63,
@@ -238,6 +277,100 @@ public final class AiBrainTest {
         section("坐标打包");
         check("pack/x/y 可往返", GridPathfinder.x(GridPathfinder.pack(95, 120)) == 95
                 && GridPathfinder.y(GridPathfinder.pack(95, 120)) == 120);
+    }
+
+    private static void testUnitPathStraight() {
+        section("单位寻路：直线");
+        boolean[][] blocked = new boolean[32][32];
+        int[] path = UnitPathfinder.find(5, 5, 15, 5, 32, 32, 600,
+                (x, y) -> !blocked[x][y]);
+
+        check("直线路径存在", path != null);
+        check("直线路径含起点和终点", path != null && path.length == 11
+                && UnitPathfinder.x(path[0]) == 5 && UnitPathfinder.y(path[0]) == 5
+                && UnitPathfinder.x(path[path.length - 1]) == 15
+                && UnitPathfinder.y(path[path.length - 1]) == 5);
+        checkUnitPath("直线路径连续且不穿障碍", path, blocked);
+    }
+
+    private static void testUnitPathDetour() {
+        section("单位寻路：绕墙");
+        boolean[][] blocked = new boolean[32][32];
+        for(int y = 0; y <= 20; y++){
+            blocked[10][y] = true;
+        }
+
+        int[] path = UnitPathfinder.find(5, 10, 15, 10, 32, 32, 1200,
+                (x, y) -> !blocked[x][y]);
+
+        check("墙上方有缺口时能绕过去", path != null);
+        check("绕行路径比直线更长", path != null && path.length > 11);
+        checkUnitPath("绕行路径连续且不穿墙", path, blocked);
+    }
+
+    private static void testUnitPathBlocked() {
+        section("单位寻路：完全阻断");
+        boolean[][] blocked = new boolean[32][32];
+        for(int y = 0; y < 32; y++){
+            blocked[10][y] = true;
+        }
+
+        int[] path = UnitPathfinder.find(5, 10, 15, 10, 32, 32, 1200,
+                (x, y) -> !blocked[x][y]);
+        check("整面墙阻断时返回 null", path == null);
+    }
+
+    private static void testUnitPathNoCornerCut() {
+        section("单位寻路：不穿墙角");
+        boolean[][] blocked = new boolean[16][16];
+        blocked[6][5] = true;
+        blocked[5][6] = true;
+
+        int[] path = UnitPathfinder.find(5, 5, 6, 6, 16, 16, 600,
+                (x, y) -> !blocked[x][y]);
+        check("可以绕过被堵住的斜角", path != null);
+        checkUnitPath("路径不会从一个角斜穿过去", path, blocked);
+    }
+
+    private static void testUnitPathNodeLimit() {
+        section("单位寻路：节点上限");
+        boolean[][] blocked = new boolean[32][32];
+        int[] path = UnitPathfinder.find(2, 2, 28, 28, 32, 32, 1,
+                (x, y) -> !blocked[x][y]);
+        check("展开节点超限时返回 null", path == null);
+    }
+
+    /** 校验单位路径：8 方向连续、避开障碍、不斜穿墙角。 */
+    private static void checkUnitPath(String name, int[] path, boolean[][] blocked) {
+        if(path == null || path.length == 0){
+            check(name, false);
+            return;
+        }
+
+        boolean valid = true;
+        for(int i = 0; i < path.length; i++){
+            int x = UnitPathfinder.x(path[i]), y = UnitPathfinder.y(path[i]);
+            if(x < 0 || y < 0 || x >= blocked.length || y >= blocked[0].length || blocked[x][y]){
+                valid = false;
+            }
+
+            if(i + 1 < path.length){
+                int nx = UnitPathfinder.x(path[i + 1]), ny = UnitPathfinder.y(path[i + 1]);
+                int dx = nx - x, dy = ny - y;
+                if(Math.abs(dx) > 1 || Math.abs(dy) > 1 || (dx == 0 && dy == 0)){
+                    valid = false;
+                }
+                if(dx != 0 && dy != 0){
+                    // 斜向移动时两个正交邻格必须可通行。
+                    int ax = x + dx, ay = y + dy;
+                    if(ax < 0 || ay < 0 || ax >= blocked.length || ay >= blocked[0].length
+                            || blocked[x + dx][y] || blocked[x][y + dy]){
+                        valid = false;
+                    }
+                }
+            }
+        }
+        check(name, valid);
     }
 
     private static void checkPath(String name, int[] path,

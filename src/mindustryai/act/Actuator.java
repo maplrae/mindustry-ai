@@ -21,7 +21,7 @@ import mindustryai.log.JsonlLog;
 public final class Actuator {
 
     // 单条远距离矿线可能有几十格传送带；上限要能容纳一条完整链。
-    private static final int MAX_PLANS = 128;
+    private static final int MAX_PLANS = 192;
 
     private Actuator(){
     }
@@ -84,29 +84,38 @@ public final class Actuator {
     public static void clear(Team team){
         int count = team.data().plans.size;
         team.data().plans.clear();
+        BeltLedger.reset(team);
         if(count > 0){
             JsonlLog.event("plans-clear", "team", team.name, "count", count);
         }
     }
 
-    /** 确保队伍至少有一个能消费 TeamData.plans 的工程单位。 */
+    /**
+     * 确保队伍至少有一个能消费 TeamData.plans 的工程单位。
+     * 建造速度取决于同时施工的工程单位数量，因此支持一次补多台。
+     */
     public static boolean ensureBuilder(Team team, CoreBuild core){
-        for(Unit unit : team.data().units){
-            if(unit.isValid() && unit.controller() instanceof BuilderAI){
-                return true;
-            }
+        return ensureBuilders(team, core, 1);
+    }
+
+    /** 工程单位不足 target 时补一台，返回是否已经有工程单位。 */
+    public static boolean ensureBuilders(Team team, CoreBuild core, int target){
+        int count = countBuilders(team);
+        if(count >= target){
+            return count > 0;
         }
 
         Unit unit = UnitTypes.poly.spawn(team, core.x + Mathf.range(24f), core.y + Mathf.range(24f));
         if(unit == null){
             Log.warn("[mindustry-ai] 无法为队伍 @ 生成工程单位（可能达到单位上限）", team.name);
-            return false;
+            return count > 0;
         }
 
         BuilderAI ai = new BuilderAI();
         ai.unit(unit);
         unit.controller(ai);
-        JsonlLog.event("builder-spawn", "team", team.name, "unit", unit.type.name);
+        JsonlLog.event("builder-spawn", "team", team.name, "unit", unit.type.name,
+                "count", count + 1);
         return true;
     }
 

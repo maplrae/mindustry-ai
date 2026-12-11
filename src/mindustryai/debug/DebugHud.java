@@ -22,6 +22,9 @@ import mindustryai.AvatarManager;
  */
 public final class DebugHud {
 
+    /** 是否显示右上角的“AI 调试”入口；临时构建可以关掉，代打和 M0 清理仍会运行。 */
+    private static final boolean SHOW_PANEL = true;
+
     private static boolean installed;
 
     private DebugHud() {
@@ -35,6 +38,10 @@ public final class DebugHud {
 
         Events.run(Trigger.update, AvatarManager::update);
         Events.run(Trigger.update, M0Tests::update);
+
+        if(!SHOW_PANEL){
+            return;
+        }
 
         TextButton button = new TextButton("AI 调试", Styles.defaultt);
         button.clicked(DebugHud::showDialog);
@@ -59,7 +66,7 @@ public final class DebugHud {
         content.image().color(Color.gray).height(1f).pad(8f).row();
 
         // 每个测试项执行后自动收起面板，避免挡住游戏画面。
-        content.button(AvatarManager.enabled() ? "代打：开启中（点击关闭）" : "代打：移动跟随鼠标",
+        content.button(AvatarManager.enabled() ? "代打：开启中（点击关闭）" : "代打：自主作战 + 辅助建造",
                 Styles.defaultt, () -> {
                     AvatarManager.toggle();
                     dialog.hide();
@@ -90,8 +97,8 @@ public final class DebugHud {
             dialog.hide();
         }).size(380f, 44f).row();
 
-        Label hint = new Label("提示：代打开启后，按 WASD 或鼠标开火会立即交还控制；"
-                + "有建造计划时会先帮玩家施工。", Styles.defaultLabel);
+        Label hint = new Label("提示：代打开启后自动作战、帮你施工排队的建筑；"
+                + "按 WASD 或鼠标开火会立即交还控制。", Styles.defaultLabel);
         hint.setWrap(true);
         content.add(hint).width(380f).left().padTop(8f).row();
 

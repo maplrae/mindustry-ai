@@ -109,6 +109,12 @@ public final class SymmetricTestMap {
         mirroredOre(tiles, 8, 18, 2, Blocks.oreCoal);
         mirroredOre(tiles, 20, 8, 2, Blocks.sand.asFloor());
 
+        // 钛矿线测试：主基地附近的钛矿，需要气动钻机。
+        mirroredOre(tiles, 26, 14, 2, Blocks.oreTitanium);
+
+        // 水线测试：主基地旁的小水塘，给抽水泵和蒸汽发电机供水。
+        mirroredPond(tiles, 32, 24, 2);
+
         // 备用基地附近的远距离铜矿，给分矿阶段使用。
         mirroredOre(tiles, 56, 26, 3, Blocks.oreCopper);
 
@@ -169,6 +175,26 @@ public final class SymmetricTestMap {
     private static void mirroredWall(Tiles tiles, int cx, int cy, int radius) {
         wall(tiles, cx, cy, radius);
         wall(tiles, SIZE - 1 - cx, SIZE - 1 - cy, radius);
+    }
+
+    private static void mirroredPond(Tiles tiles, int cx, int cy, int radius) {
+        pond(tiles, cx, cy, radius);
+        pond(tiles, SIZE - 1 - cx, SIZE - 1 - cy, radius);
+    }
+
+    /** 挖一小片浅水，抽水泵必须建在水面上。 */
+    private static void pond(Tiles tiles, int cx, int cy, int radius) {
+        for(int dx = -radius; dx <= radius; dx++){
+            for(int dy = -radius; dy <= radius; dy++){
+                if(dx * dx + dy * dy > radius * radius){
+                    continue;
+                }
+                Tile tile = tiles.get(cx + dx, cy + dy);
+                if(tile != null && tile.block() == Blocks.air && !tile.floor().allowCorePlacement){
+                    tile.setFloor(Blocks.water.asFloor());
+                }
+            }
+        }
     }
 
     private static void wall(Tiles tiles, int cx, int cy, int radius) {
