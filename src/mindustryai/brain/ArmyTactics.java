@@ -5,8 +5,11 @@ import java.util.Random;
 /**
  * 军队战术的简易神经网络。
  *
- * 输入是 8 个归一化特征（兵力、威胁、核心受损、敌方核心、平均血量、核心血量、铜、硅），
+ * 输入是 7 个归一化特征（兵力、威胁、敌方核心、平均血量、核心血量、铜、硅），
  * 输出是 3 种战术（集结 / 防守 / 进攻）。
+ *
+ * 核心状态用连续的核心血量表示，不再和二值的“核心受损”标志耦合；
+ * “附近有没有敌人”由独立的威胁特征表达，避免两个信息互相干扰。
  *
  * 训练方式：用内置规则当“老师”生成一批确定性合成样本，离线训练一次小网络。
  * 这样既不需要外部数据，也不会联网；规则仍然是最终兜底，神经网络只在置信度足够、
@@ -20,7 +23,7 @@ public final class ArmyTactics {
         ATTACK
     }
 
-    public static final int FEATURES = 8;
+    public static final int FEATURES = 7;
     /** 发起进攻所需的最少战斗单位，与 ArmyCommander 保持一致。 */
     public static final int ATTACK_MIN_ARMY = 6;
     /** 低于这个置信度的网络输出直接回退到规则。 */
@@ -28,8 +31,10 @@ public final class ArmyTactics {
 
     private static final long DEFAULT_SEED = 20261211L;
     private static final int TRAIN_SAMPLES = 800;
-    private static final int TRAIN_EPOCHS = 160;
+    private static final int TRAIN_EPOCHS = 240;
     private static final float TRAIN_RATE = 0.2f;
+    /** 隐藏层宽度；7 个特征时 16 个隐藏单元比 12 个更容易学出“低核心血量→防守”。 */
+    private static final int HIDDEN_UNITS = 16;
 
     private static TinyNetwork network;
 
@@ -60,7 +65,7 @@ public final class ArmyTactics {
     /** 按固定种子训练一个网络，同一 seed 的结果完全可复现。 */
     public static TinyNetwork train(long seed) {
         Dataset data = dataset(seed ^ 0x5DEECE66DL, TRAIN_SAMPLES);
-        TinyNetwork net = new TinyNetwork(FEATURES, 12, Decision.values().length, seed);
+        TinyNetwork net = new TinyNetwork(FEATURES, HIDDEN_UNITS, Decision.values().length, seed);
         net.train(data.inputs(), data.labels(), TRAIN_EPOCHS, TRAIN_RATE);
         return net;
     }
@@ -84,7 +89,6 @@ public final class ArmyTactics {
         return new float[]{
                 clamp01(situation.army() / 12f),
                 clamp01(situation.threat() / 12f),
-                situation.coreDamaged() ? 1f : 0f,
                 situation.hasEnemyCore() ? 1f : 0f,
                 clamp01(situation.avgHealth()),
                 clamp01(situation.coreHealth()),

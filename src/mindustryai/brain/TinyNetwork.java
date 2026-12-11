@@ -7,7 +7,7 @@ import java.util.Random;
  *
  * 刻意不依赖任何 Mindustry / Arc 类型，也不依赖第三方库，
  * 这样可以在不启动游戏进程的情况下用 javac + java 直接训练和验证。
- * 网络规模很小（默认 8 -> 12 -> 3），单次训练只需几十毫秒，游戏内缓存一个实例即可。
+ * 网络规模很小（ArmyTactics 用 7 -> 16 -> 3），单次训练只需几百毫秒，游戏内缓存一个实例即可。
  */
 public final class TinyNetwork {
 

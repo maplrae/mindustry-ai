@@ -160,7 +160,8 @@ public final class GridPathfinder {
             int length = 0;
             int node = end;
             while(node != ROOT){
-                if(length > maxPath){
+                // maxPath 是路径的最大格数：第 maxPath+1 格开始就判失败。
+                if(length >= maxPath){
                     return null;
                 }
                 length++;

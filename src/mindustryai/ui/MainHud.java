@@ -6,12 +6,15 @@ import arc.scene.ui.Dialog;
 import arc.scene.ui.Label;
 import arc.scene.ui.TextButton;
 import arc.scene.ui.layout.Table;
+import arc.util.Nullable;
 import mindustry.Vars;
 import mindustry.game.EventType.Trigger;
 import mindustry.game.Team;
 import mindustry.ui.Styles;
 import mindustryai.ModInfo;
 import mindustryai.ModSettings;
+import mindustryai.SpeedControl;
+import mindustryai.act.Actuator;
 import mindustryai.ai.ArmyCommander;
 import mindustryai.ai.SimpleBrain;
 import mindustryai.map.SymmetricTestMap;
@@ -37,6 +40,7 @@ public final class MainHud {
     private static final Map<Role, TextButton> roleButtons = new EnumMap<>(Role.class);
     private static Label statusLabel;
     private static TextButton remoteButton;
+    private static TextButton speedButton;
     private static Table overlayRoot;
     private static Label overlayLabel;
 
@@ -130,12 +134,19 @@ public final class MainHud {
         });
         out.cont.add(remoteButton).size(270f, 40f).padTop(4f).row();
 
+        speedButton = new TextButton("", Styles.defaultt);
+        speedButton.clicked(() -> {
+            SpeedControl.cycle();
+            refreshDialog();
+        });
+        out.cont.add(speedButton).size(270f, 40f).padTop(4f).row();
+
         statusLabel = new Label("", Styles.defaultLabel);
         statusLabel.setWrap(true);
         out.cont.add(statusLabel).width(560f).left().padTop(8f).row();
 
-        Label hint = new Label("提示：敌人角色会接管 AI 队伍的经济和建造；正式玩法只使用真实材料和真实施工时间。",
-                Styles.defaultLabel);
+        Label hint = new Label("提示：敌人/双方托管会接管对应队伍的经济和建造，只使用真实材料和真实施工时间；"
+                + "加速只放大每帧推进的游戏时间。", Styles.defaultLabel);
         hint.setWrap(true);
         out.cont.add(hint).width(560f).left().padTop(6f).row();
 
@@ -166,6 +177,9 @@ public final class MainHud {
         if (remoteButton != null) {
             remoteButton.setText("远程多人开 AI：" + (ModSettings.allowRemoteClients() ? "开" : "关") + "（实验性）");
         }
+        if (speedButton != null) {
+            speedButton.setText("游戏速度：" + SpeedControl.speed() + "x");
+        }
 
         if (statusLabel == null) {
             return;
@@ -177,16 +191,40 @@ public final class MainHud {
         }
 
         Team team = RoleManager.enemyTeam();
+
+        if (RoleManager.isEnabled(Role.DUEL)) {
+            statusLabel.setText("双方托管\n"
+                    + teamLine(RoleManager.playerTeam()) + "\n"
+                    + teamLine(team));
+            return;
+        }
+
         TeamSnapshot snapshot = Observer.snapshot(team);
 
         statusLabel.setText(
                 "AI 队伍：" + team.name + "\n"
                         + snapshot.itemSummary() + "\n"
                         + snapshot.shortStatus() + "\n"
-                        + ArmyCommander.status() + "\n"
+                        + ArmyCommander.status(team) + "\n"
                         + "建造队列：" + team.data().plans.size + "  ·  工程单位："
-                        + mindustryai.act.Actuator.countBuilders(team)
-                        + "  ·  阶段：" + SimpleBrain.stageName());
+                        + Actuator.countBuilders(team)
+                        + "  ·  阶段：" + SimpleBrain.stageName(team)
+                        + "  ·  布局：" + SimpleBrain.layoutName(team)
+                        + "  ·  局势：" + SimpleBrain.situationName(team));
+    }
+
+    /** 一支队伍在双方托管面板里的简要状态。 */
+    private static String teamLine(@Nullable Team team) {
+        if (team == null) {
+            return "无队伍";
+        }
+        return team.name + " · " + Observer.snapshot(team).itemSummary()
+                + "\n  " + ArmyCommander.status(team)
+                + " · 阶段 " + SimpleBrain.stageName(team)
+                + " · 布局 " + SimpleBrain.layoutName(team)
+                + " · 局势 " + SimpleBrain.situationName(team)
+                + " · 队列 " + team.data().plans.size
+                + " · 工程 " + Actuator.countBuilders(team);
     }
 
     private static void refreshOverlay() {
@@ -203,7 +241,10 @@ public final class MainHud {
         Team team = RoleManager.enemyTeam();
         TeamSnapshot snapshot = Observer.snapshot(team);
         overlayLabel.setText("AI " + team.name + " · " + snapshot.itemSummary()
-                + "\n" + snapshot.shortStatus() + " · 阶段 " + SimpleBrain.stageName()
-                + "\n" + ArmyCommander.status());
+                + "\n" + snapshot.shortStatus() + " · 阶段 " + SimpleBrain.stageName(team)
+                + " · 布局 " + SimpleBrain.layoutName(team)
+                + " · 局势 " + SimpleBrain.situationName(team)
+                + "\n" + ArmyCommander.status(team)
+                + " · 速度 " + SpeedControl.speed() + "x");
     }
 }

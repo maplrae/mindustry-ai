@@ -7,6 +7,7 @@ import mindustry.game.EventType.ClientLoadEvent;
 import mindustry.game.EventType.Trigger;
 import mindustry.mod.Mod;
 import mindustryai.brain.ArmyTactics;
+import mindustryai.brain.LayoutTactics;
 import mindustryai.debug.DebugHud;
 import mindustryai.role.RoleManager;
 import mindustryai.ui.MainHud;
@@ -25,12 +26,14 @@ public class MindustryAIMod extends Mod {
 
             DebugHud.install();
             MainHud.install();
+            SpeedControl.install();
 
             // 角色调度和代打更新都走 Trigger.update；代打先注册，保证交还状态先同步。
             Events.run(Trigger.update, RoleManager::update);
 
-            // 神经网络训练是纯 Java 的，放后台预热，避免第一次军队决策时卡一帧。
+            // 神经网络训练是纯 Java 的，放后台预热，避免第一次决策时卡帧。
             Threads.daemon("mindustry-ai-nn", ArmyTactics::network);
+            Threads.daemon("mindustry-ai-layout-nn", LayoutTactics::trainIfNeeded);
         });
     }
 }

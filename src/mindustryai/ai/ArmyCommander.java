@@ -6,13 +6,16 @@ import arc.util.Interval;
 import arc.util.Log;
 import arc.util.Nullable;
 import mindustry.Vars;
+import mindustry.ai.UnitCommand;
 import mindustry.ai.types.CommandAI;
+import mindustry.content.Blocks;
 import mindustry.content.Items;
 import mindustry.entities.Units;
 import mindustry.game.Team;
 import mindustry.gen.Building;
 import mindustry.gen.Unit;
 import mindustry.world.blocks.storage.CoreBlock.CoreBuild;
+import mindustry.world.blocks.units.Reconstructor.ReconstructorBuild;
 import mindustry.world.meta.BlockFlag;
 import mindustryai.brain.ArmyTactics;
 import mindustryai.log.JsonlLog;
@@ -28,6 +31,7 @@ import java.util.HashMap;
  *
  * M3 补丁：战术判断改为“简易神经网络 + 内置规则兜底”（见 brain.ArmyTactics），
  * 并记录每个单位上一次收到的指令，位置没变就不再重复下发。
+ * M3 补丁2：把空闲 T1 单位送进 T2 重构器升级，升级期间不覆盖它的 enterPayload 指令。
  */
 public final class ArmyCommander {
 
@@ -43,8 +47,6 @@ public final class ArmyCommander {
         }
     }
 
-    private static final Interval timer = new Interval(1);
-
     /** 核心附近多大范围内统计威胁。 */
     private static final float THREAT_RADIUS = 420f;
     /** 生命值低于这个比例的单位回核心方向撤退。 */
@@ -58,47 +60,64 @@ public final class ArmyCommander {
     /** 指令缓存超过这个数量就整体清空，避免阵亡单位残留。 */
     private static final int COMMAND_CACHE_LIMIT = 256;
 
-    private static final Vec2 rally = new Vec2();
-    private static final Vec2 temporary = new Vec2();
-    /** 单位 id -> 上一次下发的指令（状态 + 量化坐标）。 */
-    private static final HashMap<Integer, Long> commanded = new HashMap<>();
+    /** 单支队伍的军队指令状态；双方托管时两队各有一份。 */
+    private static final class Cmd {
+        final Interval timer = new Interval(1);
+        final Vec2 rally = new Vec2();
+        /** 单位 id -> 上一次下发的指令（状态 + 量化坐标）。 */
+        final HashMap<Integer, Long> commanded = new HashMap<>();
+        State state = State.GATHER;
+        int army;
+        int threat;
+        int waves;
+    }
 
-    private static State state = State.GATHER;
-    private static int army;
-    private static int threat;
-    private static int waves;
+    private static final HashMap<Team, Cmd> states = new HashMap<>();
+    /** 指令下发用的临时坐标，顺序执行时共用一份即可。 */
+    private static final Vec2 temporary = new Vec2();
 
     private ArmyCommander() {
     }
 
     public static void reset() {
-        timer.clear();
-        state = State.GATHER;
-        army = 0;
-        threat = 0;
-        waves = 0;
-        commanded.clear();
+        states.clear();
     }
 
-    public static String status() {
-        return "军队 " + army + " · " + state.title + (threat > 0 ? " · 威胁 " + threat : "");
+    /** 只清掉一支队伍的军队状态。 */
+    public static void reset(Team team) {
+        states.remove(team);
     }
 
-    public static int waves() {
-        return waves;
+    private static Cmd cmd(Team team) {
+        return states.computeIfAbsent(team, key -> new Cmd());
+    }
+
+    public static String status(Team team) {
+        Cmd cmd = states.get(team);
+        if(cmd == null){
+            return "军队 0 · " + State.GATHER.title;
+        }
+        return "军队 " + cmd.army + " · " + cmd.state.title + (cmd.threat > 0 ? " · 威胁 " + cmd.threat : "");
+    }
+
+    public static int waves(Team team) {
+        Cmd cmd = states.get(team);
+        return cmd == null ? 0 : cmd.waves;
     }
 
     public static void update(Team team) {
-        if(!timer.get(0, 90f)){
+        Cmd cmd = cmd(team);
+
+        if(!cmd.timer.get(0, 90f)){
             return;
         }
 
         CoreBuild core = team.core();
         if(core == null){
-            state = State.GATHER;
-            army = 0;
-            threat = 0;
-            commanded.clear();
+            cmd.state = State.GATHER;
+            cmd.army = 0;
+            cmd.threat = 0;
+            cmd.commanded.clear();
             return;
         }
 
@@ -112,19 +131,30 @@ public final class ArmyCommander {
                 healthSum += unit.health / unit.maxHealth;
             }
         }
-        army = units.size;
-        float avgHealth = army == 0 ? 0f : healthSum / army;
+        cmd.army = units.size;
+        float avgHealth = cmd.army == 0 ? 0f : healthSum / cmd.army;
 
         int[] enemies = {0};
         Units.nearbyEnemies(team, core.x, core.y, THREAT_RADIUS, unit -> enemies[0]++);
-        threat = enemies[0];
+        cmd.threat = enemies[0];
 
         Building enemyCore = nearestEnemyCore(team, core);
-        rally.set(core.x + RALLY_OFFSET, core.y);
+        // 集结点朝敌方核心方向前移，单位不会全挤在核心背后。
+        if(enemyCore != null){
+            float dx = enemyCore.x - core.x, dy = enemyCore.y - core.y;
+            float length = (float)Math.sqrt(dx * dx + dy * dy);
+            if(length > 1f){
+                cmd.rally.set(core.x + dx / length * RALLY_OFFSET, core.y + dy / length * RALLY_OFFSET);
+            }else{
+                cmd.rally.set(core.x + RALLY_OFFSET, core.y);
+            }
+        }else{
+            cmd.rally.set(core.x + RALLY_OFFSET, core.y);
+        }
 
         ArmyTactics.Result decision = ArmyTactics.decide(new ArmyTactics.Situation(
-                army, threat, core.damaged(), enemyCore != null, avgHealth,
-                core.health / core.maxHealth,
+                cmd.army, cmd.threat, core.damaged() || core.wasRecentlyDamaged(), enemyCore != null,
+                avgHealth, core.health / core.maxHealth,
                 core.items.get(Items.copper), core.items.get(Items.silicon)));
 
         State next = switch(decision.decision()){
@@ -133,29 +163,62 @@ public final class ArmyCommander {
             case GATHER -> State.GATHER;
         };
 
-        if(next != state){
+        if(next != cmd.state){
             if(next == State.ATTACK){
-                waves++;
-                JsonlLog.event("army-wave", "team", team.name, "wave", waves, "units", army);
+                cmd.waves++;
+                JsonlLog.event("army-wave", "team", team.name, "wave", cmd.waves, "units", cmd.army);
             }
             JsonlLog.event("army-state", "team", team.name, "state", next.name(),
-                    "units", army, "threat", threat,
+                    "units", cmd.army, "threat", cmd.threat,
                     "brain", decision.network() ? "nn" : "rule",
                     "confidence", Math.round(decision.confidence() * 100f));
             Log.info("[mindustry-ai] @ 军队状态：@（单位 @，威胁 @，@ 置信度 @%）",
-                    team.name, next.title, army, threat,
+                    team.name, next.title, cmd.army, cmd.threat,
                     decision.network() ? "神经网络" : "规则",
                     Math.round(decision.confidence() * 100f));
-            state = next;
+            cmd.state = next;
         }
 
-        if(commanded.size() > COMMAND_CACHE_LIMIT){
-            commanded.clear();
+        if(cmd.commanded.size() > COMMAND_CACHE_LIMIT){
+            cmd.commanded.clear();
         }
 
         Unit attacker = Units.closestEnemy(team, core.x, core.y, THREAT_RADIUS, unit -> unit.isValid());
 
+        // T2：把空闲的 T1 单位送进重构器升级（真实消耗硅和石墨），一次只送一个。
+        ReconstructorBuild reconstructor = findReconstructor(team);
+        Unit upgradeCandidate = null;
+
+        if(reconstructor != null && reconstructor.payload == null
+                && canRunUpgrade(reconstructor, team) && !anyUnitEntering(units)){
+            for(Unit unit : units){
+                if(unit.health >= unit.maxHealth * 0.6f && reconstructor.hasUpgrade(unit.type)){
+                    upgradeCandidate = unit;
+                    break;
+                }
+            }
+        }
+
         for(Unit unit : units){
+            // 已经在前往重构器的单位不再接受军队指令，否则会反复打断升级。
+            if(unit.command().command == UnitCommand.enterPayloadCommand){
+                if(reconstructor == null){
+                    // 重构器被拆掉了，把单位放回军队。
+                    unit.command().command(UnitCommand.moveCommand);
+                    cmd.commanded.remove(unit.id);
+                }else{
+                    continue;
+                }
+            }
+
+            if(unit == upgradeCandidate){
+                CommandAI upgradeCommand = unit.command();
+                upgradeCommand.command(UnitCommand.enterPayloadCommand);
+                upgradeCommand.commandPosition(temporary.set(reconstructor.x, reconstructor.y));
+                cmd.commanded.remove(unit.id);
+                continue;
+            }
+
             boolean retreat = unit.health < unit.maxHealth * RETREAT_HEALTH;
             boolean targetCore = false;
             float commandX, commandY;
@@ -163,20 +226,20 @@ public final class ArmyCommander {
             if(retreat){
                 commandX = core.x;
                 commandY = core.y;
-            }else if(state == State.DEFEND){
+            }else if(cmd.state == State.DEFEND){
                 commandX = attacker != null ? attacker.x : core.x;
                 commandY = attacker != null ? attacker.y : core.y;
-            }else if(state == State.ATTACK && enemyCore != null){
+            }else if(cmd.state == State.ATTACK && enemyCore != null){
                 commandX = enemyCore.x;
                 commandY = enemyCore.y;
                 targetCore = true;
             }else{
-                commandX = rally.x;
-                commandY = rally.y;
+                commandX = cmd.rally.x;
+                commandY = cmd.rally.y;
             }
 
-            long key = commandKey(retreat ? RETREAT_KIND : state.ordinal(), commandX, commandY);
-            Long previous = commanded.get(unit.id);
+            long key = commandKey(retreat ? RETREAT_KIND : cmd.state.ordinal(), commandX, commandY);
+            Long previous = cmd.commanded.get(unit.id);
             if(previous != null && previous.longValue() == key){
                 // 状态和目标都没变，不重复下指令，减少 CommandAI 的无谓重置。
                 continue;
@@ -187,7 +250,7 @@ public final class ArmyCommander {
             if(targetCore){
                 command.commandTarget(enemyCore, false);
             }
-            commanded.put(unit.id, key);
+            cmd.commanded.put(unit.id, key);
         }
     }
 
@@ -199,6 +262,37 @@ public final class ArmyCommander {
         return ((long)(kind & 0xF) << 48)
                 | ((long)(qx & 0xFFFFFF) << 24)
                 | (qy & 0xFFFFFFL);
+    }
+
+    private static @Nullable ReconstructorBuild findReconstructor(Team team) {
+        for(Building building : team.data().buildings){
+            if(building.block == Blocks.additiveReconstructor
+                    && building instanceof ReconstructorBuild reconstructor){
+                return reconstructor;
+            }
+        }
+        return null;
+    }
+
+    private static boolean anyUnitEntering(Seq<Unit> units) {
+        for(Unit unit : units){
+            if(unit.command().command == UnitCommand.enterPayloadCommand){
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /** 重构器有电、材料够一次升级时才送单位进去。 */
+    private static boolean canRunUpgrade(ReconstructorBuild reconstructor, Team team) {
+        if(reconstructor.power.status < 0.01f){
+            return false;
+        }
+
+        // 对应 additive-reconstructor 的 40 硅 + 40 石墨，按规则里的单位成本倍率换算。
+        int cost = Math.max(1, Math.round(40f * Vars.state.rules.unitCost(team)));
+        return reconstructor.items.has(Items.silicon, cost)
+                && reconstructor.items.has(Items.graphite, cost);
     }
 
     private static @Nullable Building nearestEnemyCore(Team team, CoreBuild core) {
