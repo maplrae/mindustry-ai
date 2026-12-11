@@ -18,6 +18,24 @@ Mindustry v8（build 160.8，桌面端）Java mod，源码在 `src/mindustryai/`
 
 # 构建并安装到 %APPDATA%\Mindustry\mods\
 .\build.ps1 -Version 0.4.3 -Install
+
+# 离线 AI 逻辑测试（不启动游戏）
+.\test-ai.ps1
+
+# 离线战局模拟 + 双 AI 对抗（不启动游戏；先执行一次 .\build.ps1）
+.\sim-ai.ps1
+
+# 离线产线布局模拟（只编译纯 Java 规划器，不依赖游戏 jar）
+.\sim-layout.ps1
+
+# 规则布局 vs 神经网络布局对比（80 个随机地图）
+.\sim-layout-ai.ps1
+
+# 真实数值战局模拟（加载游戏内容定义，不启动游戏）
+.\sim-game.ps1
+
+# 离线分析录制与存档（只读；不启动游戏）
+.\analyze-recordings.ps1
 ```
 
 - 本地依赖优先用 `.tools/deps/dependencies-v160.8.jar`；`.tools/` 已在 `.gitignore` 中。
@@ -34,6 +52,15 @@ Mindustry v8（build 160.8，桌面端）Java mod，源码在 `src/mindustryai/`
 
 ## 当前状态
 
-- 最新归档：`0.4.3`（2026-12-11）。
-- 已验证：编译、打包、`test-ai.ps1` 离线逻辑测试（32 项）、`dist/` 归档。
+- 最新归档：`0.4.13`（2026-12-11）。
+- 已验证：编译、打包、`test-ai.ps1` 离线逻辑测试（51 项，留出集准确率 96%）、`sim-ai.ps1` 离线战局模拟（23 + 3 项）、`sim-layout.ps1` 产线布局模拟（15 项）、`sim-layout-ai.ps1` 布局策略对比（80 图，网络 80/80、成本低 26%）、`analyze-recordings.ps1` 录制/存档解析（5 + 3 份）、`dist/` 归档。
+- 0.4.7 新增：`Role.DUEL` 双方托管（每队独立 `TeamState` / `Cmd`）、`SpeedControl` 1x~8x、录制/存档离线分析。
+- 0.4.8 修改：`ArmyTactics` 特征 8 → 7（去掉二值核心受损，改用连续核心血量），网络 7 → 16 → 3、训练 240 轮；模拟的“核心受损”改为敌人压过守军。
+- 0.4.9 新增：`LayoutPlanner` 单物品产线布局（交叉器、避开异类产出面）、`BeltLedger` 每队传送带物品台账；矿线与产线连接全部走布局规划，规划失败会回滚。
+- 0.4.10 新增：分配器/路由器一对多供料，多台发电机/炮塔共用一个分配器；贴着已接料的分配器也算输入。
+- 0.4.11 新增：`LayoutTactics` 布局策略网络（6 → 14 → 4），学习“直达/交叉器/绕行/分配器”；离线对比旧规则平均成本低 26%。
+- 0.4.12 修改：布局网络接入游戏内布线决策（网络选绕行时禁用交叉器，失败自动回退），后台预训练，HUD 显示布局策略；游戏内仍保留规则兜底。
+- 0.4.13 修改：`ensureDrillCount` 批量补钻头，同一轮最多 4 台，受计划队列上限约束；施工仍由真实工程单位完成。
+- 工具：`sim-game.ps1` 用 `Vars.headless + ContentLoader.createBaseContent()` 加载官方内容定义，读取真实成本/钻速/配方/发电/传送带吞吐，模拟 AI 的 22 个建造阶段。首轮 755 秒完成，煤全程见底、电力最低 69%、沙后期见底，地面工厂因缺硅卡约 6 分钟。
+- 官方源码：`.tools/Mindustry-git`（v160.8 浅克隆，已在 `.gitignore`）；`.tools/Mindustry-src` 是之前的反编译源码。
 - 未验证：游戏内冒烟测试（需要用户同意后启动游戏）。

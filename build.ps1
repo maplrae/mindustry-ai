@@ -16,7 +16,7 @@ function Get-ConfiguredVersion {
             return ($line -split "=", 2)[1].Trim()
         }
     }
-    return "0.4.3"
+    return "0.4.13"
 }
 
 if($Version -eq ""){
@@ -55,8 +55,10 @@ if($Install){
     }
 
     # Mindustry 不能同时启用两个同名 mod，安装前清掉旧版本。
-    Get-ChildItem $mods -Filter "mindustry-ai-*-desktop.jar" -File -ErrorAction SilentlyContinue |
-        Remove-Item -Force -ErrorAction SilentlyContinue
+    $oldMods = @(Get-ChildItem $mods -Filter "mindustry-ai-*.jar" -File -ErrorAction SilentlyContinue)
+    foreach($old in $oldMods){
+        Remove-Item $old.FullName -Force -ErrorAction SilentlyContinue
+    }
     $legacy = Join-Path $mods "mindustry-aiDesktop.jar"
     if(Test-Path $legacy){
         Remove-Item $legacy -Force
