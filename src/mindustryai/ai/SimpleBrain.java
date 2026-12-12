@@ -19,6 +19,7 @@ import mindustry.world.Build;
 import mindustry.world.Tile;
 import mindustry.world.blocks.storage.CoreBlock;
 import mindustry.world.blocks.storage.CoreBlock.CoreBuild;
+import mindustry.world.blocks.production.Drill.DrillBuild;
 import mindustry.world.blocks.units.UnitFactory;
 import mindustry.world.blocks.units.UnitFactory.UnitFactoryBuild;
 import mindustry.world.meta.BlockFlag;
@@ -60,6 +61,8 @@ public final class SimpleBrain {
     private static Interval heavyTimer = new Interval(2);
     /** 局势采样与反应式建造单独节流，避免每拍都扫敌我建筑。 */
     private static Interval reactionTimer = new Interval(2);
+    /** 钻机升级要扫全队建筑，单独用 60 tick 的节流。 */
+    private static Interval upgradeTimer = new Interval(2);
 
     private static final int SEARCH_RADIUS = 30;
     private static final int MAX_PATH = 160;
@@ -97,6 +100,16 @@ public final class SimpleBrain {
     private static final int ECONOMY_PRESS_CAP = 4;
     /** 前推电网最多推进到离核心多少格。 */
     private static final float FRONT_DISTANCE = 12f;
+    /** 煤线一次铺 2 台钻头，压机/熔炉才不会断料。 */
+    private static final int COAL_LINE_DRILLS = 2;
+    /** 硅熔炉要 2 沙/次，沙线一次铺 3 台钻头。 */
+    private static final int SAND_LINE_DRILLS = 3;
+    /** 分配器枢纽建成后，再补几台钻头一起喂它。 */
+    private static final int HUB_EXTRA_DRILLS = 2;
+    /** 核心石墨存到这个数才把机械钻机升级成气动钻机，避免抢占前期建设材料。 */
+    private static final int UPGRADE_GRAPHITE_RESERVE = 100;
+    /** 每轮最多升级几台，避免一次把石墨花光。 */
+    private static final int UPGRADE_BATCH = 2;
 
     private static final String[] STAGE_NAMES = {
             "铜矿线", "铅矿线", "石墨压机", "压机煤线",
@@ -149,6 +162,7 @@ public final class SimpleBrain {
         final Interval timer = new Interval(2);
         final Interval heavyTimer = new Interval(2);
         final Interval reactionTimer = new Interval(2);
+        final Interval upgradeTimer = new Interval(2);
         int stage;
         int stageAttempts;
         int peakCores;
@@ -165,6 +179,7 @@ public final class SimpleBrain {
             SimpleBrain.timer = timer;
             SimpleBrain.heavyTimer = heavyTimer;
             SimpleBrain.reactionTimer = reactionTimer;
+            SimpleBrain.upgradeTimer = upgradeTimer;
             SimpleBrain.stage = stage;
             SimpleBrain.stageAttempts = stageAttempts;
             SimpleBrain.peakCores = peakCores;
@@ -283,6 +298,10 @@ public final class SimpleBrain {
         ensureFactoryProduction(team);
         // 局势反应：被打、被空袭、缺电、缺料时插队补建，不打断主线阶段。
         ensureReactive(team, snapshot.core);
+        // 石墨有余量时，把早期铺的机械钻机原地升级成气动钻机（钻速约 1.5 倍）。
+        if(upgradeTimer.get(0, 60f)){
+            maybeUpgradeDrills(team, snapshot.core);
+        }
 
         if(stage >= STAGE_NAMES.length){
             maintain(team, snapshot.core);
@@ -332,10 +351,13 @@ public final class SimpleBrain {
             case 0 -> mineToBox(team, Items.copper, coreBox);
             case 1 -> mineToBox(team, Items.lead, coreBox);
             case 2 -> ensureStructure(team, coreBox, Blocks.graphitePress, true, 1, 3);
-            case 3 -> mineToBox(team, Items.coal, structureBox(team, Blocks.graphitePress));
+            case 3 -> mineLine(team, Items.coal,
+                    structureBox(team, Blocks.graphitePress), COAL_LINE_DRILLS) > 0;
             case 4 -> ensureStructure(team, coreBox, Blocks.siliconSmelter, true, 1, 4);
-            case 5 -> mineToBox(team, Items.sand, structureBox(team, Blocks.siliconSmelter));
-            case 6 -> mineToBox(team, Items.coal, structureBox(team, Blocks.siliconSmelter));
+            case 5 -> mineLine(team, Items.sand,
+                    structureBox(team, Blocks.siliconSmelter), SAND_LINE_DRILLS) > 0;
+            case 6 -> mineLine(team, Items.coal,
+                    structureBox(team, Blocks.siliconSmelter), COAL_LINE_DRILLS) > 0;
             case 7 -> ensureStructure(team, fallback(structureBox(team, Blocks.siliconSmelter), core),
                     Blocks.combustionGenerator, true, 1, 2);
             case 8 -> mineToBox(team, Items.coal, structureBox(team, Blocks.combustionGenerator));
@@ -539,11 +561,116 @@ public final class SimpleBrain {
         return mineToBox(team, item, target, Blocks.mechanicalDrill);
     }
 
+    /**
+     * 同一目标一次铺多台钻头（煤/沙线专用）。
+     * 每台都是独立的“钻机 + 单物品传送带”，材料真实扣除；
+     * 任意一台失败就停止，返回成功铺下的台数。
+     */
+    private static int mineToBoxMultiple(Team team, Item item, @Nullable Box target, int count) {
+        return mineToBoxMultiple(team, item, target, count, Blocks.mechanicalDrill);
+    }
+
+    private static int mineToBoxMultiple(Team team, Item item, @Nullable Box target,
+                                         int count, Block drill) {
+        int placed = 0;
+        for(int i = 0; i < count; i++){
+            if(team.data().plans.size >= PLAN_LIMIT || !mineToBox(team, item, target, drill)){
+                break;
+            }
+            placed++;
+        }
+        return placed;
+    }
+
+    /**
+     * 煤/沙线优先上气动钻机（2x2、4 格矿，钻速约为机械的 1.5 倍）；
+     * 石墨不够、位置不合适时退回机械钻机，之后再由 {@link #maybeUpgradeDrills} 升级。
+     */
+    private static int mineLine(Team team, Item item, @Nullable Box target, int count) {
+        if(target == null){
+            return 0;
+        }
+
+        int placed = mineToBoxMultiple(team, item, target, count, Blocks.pneumaticDrill);
+        if(placed < count){
+            // 石墨还不够时，至少先把机械钻机铺起来。
+            placed += mineToBoxMultiple(team, item, target, count - placed, Blocks.mechanicalDrill);
+        }
+        return placed;
+    }
+
+    /**
+     * 把煤/沙矿线上已建成的机械钻机原地升级成气动钻机。
+     *
+     * 机械钻机与气动钻机同属 drills 组、同为 2x2，游戏允许直接在原位置替换，
+     * 所以这里只往 TeamData.plans 里下单，施工仍然由真实工程单位完成。
+     * 只有核心石墨攒到 {@link #UPGRADE_GRAPHITE_RESERVE} 才动手，免得抢走
+     * 压机/熔炉/工厂的启动材料。
+     */
+    private static void maybeUpgradeDrills(Team team, CoreBuild core) {
+        if(core.items.get(Items.graphite) < UPGRADE_GRAPHITE_RESERVE
+                || team.data().plans.size >= PLAN_LIMIT){
+            return;
+        }
+
+        // 已经排进队列、还没施工完的升级也算配额，避免一轮把石墨全花掉。
+        int budget = UPGRADE_BATCH - pendingUpgrades(team);
+        if(budget <= 0){
+            return;
+        }
+
+        int upgraded = 0;
+        for(Building building : team.data().buildings){
+            if(upgraded >= budget || team.data().plans.size >= PLAN_LIMIT){
+                break;
+            }
+            if(!(building instanceof DrillBuild drill)
+                    || building.block != Blocks.mechanicalDrill
+                    || (drill.dominantItem != Items.coal && drill.dominantItem != Items.sand)){
+                continue;
+            }
+            if(Actuator.queue(team, Blocks.pneumaticDrill, building.tile.x, building.tile.y, 0)){
+                upgraded++;
+                JsonlLog.event("drill-upgrade", "team", team.name, "item", drill.dominantItem.name,
+                        "x", building.tile.x, "y", building.tile.y);
+            }
+        }
+
+        if(upgraded > 0){
+            Log.info("[mindustry-ai] @ 钻机升级：@ 台机械钻机 -> 气动钻机", team.name, upgraded);
+        }
+    }
+
+    /** 队列里已经排着、还没施工完的“机械钻机原地升级”数量。 */
+    private static int pendingUpgrades(Team team) {
+        int pending = 0;
+        for(BlockPlan plan : team.data().plans){
+            if(plan.block != Blocks.pneumaticDrill){
+                continue;
+            }
+            Building existing = Vars.world.build(plan.x, plan.y);
+            if(existing != null && existing.block == Blocks.mechanicalDrill){
+                pending++;
+            }
+        }
+        return pending;
+    }
+
     private static boolean mineToBox(Team team, Item item, @Nullable Box target, Block drill) {
         if(target == null){
             return false;
         }
 
+        // 人类的钻机尽量盖满矿：先找 4 格全覆盖，找不到再退而求其次用 2 格。
+        int full = drill.size * drill.size;
+        if(tryMineToBox(team, item, target, drill, full)){
+            return true;
+        }
+        return full > 2 && tryMineToBox(team, item, target, drill, 2);
+    }
+
+    private static boolean tryMineToBox(Team team, Item item, @Nullable Box target,
+                                        Block drill, int minOre) {
         int cx = centerX(target);
         int cy = centerY(target);
         int attempts = 0;
@@ -573,7 +700,7 @@ public final class SimpleBrain {
                             if(Actuator.overlapsPlanned(team, drill, px, py)){
                                 continue;
                             }
-                            if(countOre(px, py, drill, item) < 2){
+                            if(countOre(px, py, drill, item) < minOre){
                                 continue;
                             }
 
@@ -680,7 +807,7 @@ public final class SimpleBrain {
         if(feedCluster(team, need, Items.coal)){
             return true;
         }
-        return mineToBox(team, Items.coal, need.first());
+        return mineLine(team, Items.coal, need.first(), COAL_LINE_DRILLS) > 0;
     }
 
     /**
@@ -712,8 +839,18 @@ public final class SimpleBrain {
             return false;
         }
 
-        Log.info("[mindustry-ai] @ 规划 @ 供料枢纽：@ (@, @)，服务 @ 台",
-                team.name, hub.name, spot.x, spot.y, spot.served);
+        // 煤/沙消耗大：一个分配器只接一条线喂不饱几台机器，再补几条矿线。
+        int extra = item == Items.coal ? HUB_EXTRA_DRILLS : item == Items.sand ? HUB_EXTRA_DRILLS : 0;
+        int added = 0;
+        for(int i = 0; i < extra; i++){
+            if(team.data().plans.size >= PLAN_LIMIT || mineLine(team, item, spot.box, 1) == 0){
+                break;
+            }
+            added++;
+        }
+
+        Log.info("[mindustry-ai] @ 规划 @ 供料枢纽：@ (@, @)，服务 @ 台，补矿线 @ 条",
+                team.name, hub.name, spot.x, spot.y, spot.served, added + 1);
         JsonlLog.event("hub-plan", "team", team.name, "block", hub.name,
                 "item", item.name, "x", spot.x, "y", spot.y, "served", spot.served);
         return true;
@@ -1471,7 +1608,13 @@ public final class SimpleBrain {
     /** 给“还缺输入线”的同类建筑接一条矿线，全部接满时返回 true。 */
     private static boolean mineInputLine(Team team, Block block, int required, Item item) {
         Box target = structureWithInputs(team, block, required);
-        return target == null || mineToBox(team, item, target);
+        if(target == null){
+            return true;
+        }
+
+        int drills = item == Items.coal ? COAL_LINE_DRILLS
+                : item == Items.sand ? SAND_LINE_DRILLS : 1;
+        return mineLine(team, item, target, drills) > 0;
     }
 
     // ---------------- 水线：玻璃窑炉 -> 抽水泵 -> 蒸汽发电机 ----------------

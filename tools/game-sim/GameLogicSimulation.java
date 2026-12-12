@@ -14,16 +14,20 @@ import mindustry.world.blocks.production.GenericCrafter;
 import mindustry.world.consumers.ConsumeItems;
 import mindustry.world.consumers.ConsumePower;
 
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+
 /**
  * 真实数值离线战局模拟：不启动游戏，但直接加载 Mindustry 的内容定义，
  * 用真实成本、钻速、熔炉配方、发电机耗煤和传送带吞吐跑 AI 的建造顺序。
  *
- * 数据来源（全部从游戏内容读取）：
- * - Block.requirements：建造材料
- * - Drill.getDrillTime：钻速（含矿石硬度）
- * - GenericCrafter.craftTime / consumes / outputItems：熔炉配方
- * - ConsumeGenerator.powerProduction / itemDuration：发电与耗煤
- * - Conveyor.speed 与固定间距 0.4：单条传送带吞吐
+ * 对比两种矿线：
+ * - 机械钻机：12 铜，2x2（4 格矿），drillTime 600
+ * - 气动钻机：18 铜 + 10 石墨，同样 2x2（4 格矿），drillTime 400，约为机械的 1.5 倍
+ *
+ * 两者都可以用水 boost，这里按无水计算；warmup 起步阶段也忽略，取稳定速度。
  *
  * 施工时间用“3 台工程单位 + 建造成本”折算，不是逐格搬运模拟。
  */
@@ -33,7 +37,6 @@ public final class GameLogicSimulation {
     private static final float SIM_SECONDS = 900f;
     private static final int BUILDERS = 3;
     private static final float BELT_SPACING = 0.4f;
-    /** 施工速度假设：每台工程单位每秒完成多少建造成本。 */
     private static final float BUILD_RATE = 30f;
 
     private static final ObjectMap<Item, Double> pool = new ObjectMap<>();
@@ -49,16 +52,21 @@ public final class GameLogicSimulation {
         beltRate = ((Conveyor) Blocks.conveyor).speed * 60f / BELT_SPACING;
 
         printRealStats();
-        buildPlan();
 
-        pool.put(Items.copper, 500d);
-        pool.put(Items.lead, 500d);
+        Run mechanical = run(false);
+        Run pneumatic = run(true);
 
-        run();
+        printComparison(mechanical, pneumatic);
+
+        try {
+            SimChart.write("reports", mechanical, pneumatic);
+            System.out.println("\n图表：reports/sim-resources.png、reports/sim-milestones.png");
+        } catch (Exception error) {
+            System.out.println("图表输出失败：" + error.getMessage());
+        }
     }
 
     private static void initContent() {
-        // 只初始化内容定义，不创建窗口、不加载贴图、不进入游戏循环。
         Vars.headless = true;
         Vars.content = new ContentLoader();
         Vars.content.createBaseContent();
@@ -67,12 +75,16 @@ public final class GameLogicSimulation {
     private static void printRealStats() {
         System.out.println("\n-- 从游戏内容读取的真实数值 --");
         Drill drill = (Drill) Blocks.mechanicalDrill;
-        System.out.printf("机械钻机：成本 %s，钻速 %.2f 物品/秒（4 格矿）%n",
-                cost(Blocks.mechanicalDrill), 60f / drill.getDrillTime(Items.copper) * 4);
+        int drillTiles = drill.size * drill.size;
+        System.out.printf("机械钻机：成本 %s，%dx%d，钻速 %.2f 物品/秒（%d 格矿）%n",
+                cost(Blocks.mechanicalDrill), drill.size, drill.size,
+                60f / drill.getDrillTime(Items.copper) * drillTiles, drillTiles);
+
         Drill pneumatic = (Drill) Blocks.pneumaticDrill;
-        System.out.printf("气动钻机：成本 %s，钻速 %.2f 物品/秒（9 格矿），耗电 %.2f%n",
-                cost(Blocks.pneumaticDrill), 60f / pneumatic.getDrillTime(Items.copper) * 9,
-                usage(Blocks.pneumaticDrill));
+        int pneumaticTiles = pneumatic.size * pneumatic.size;
+        System.out.printf("气动钻机：成本 %s，%dx%d，钻速 %.2f 物品/秒（%d 格矿）%n",
+                cost(Blocks.pneumaticDrill), pneumatic.size, pneumatic.size,
+                60f / pneumatic.getDrillTime(Items.copper) * pneumaticTiles, pneumaticTiles);
 
         GenericCrafter press = (GenericCrafter) Blocks.graphitePress;
         System.out.printf("石墨压机：成本 %s，配方 %s -> %s，%.2f 秒/次%n",
@@ -87,48 +99,89 @@ public final class GameLogicSimulation {
         System.out.printf("燃烧发电机：成本 %s，发电 %.1f，烧煤 %.2f 秒/个%n",
                 cost(Blocks.combustionGenerator), generator.powerProduction,
                 generator.itemDuration / 60f);
-        System.out.printf("传送带：%.2f 物品/秒（速度 %.3f 格/tick）%n",
-                beltRate, ((Conveyor) Blocks.conveyor).speed);
-        System.out.printf("施工假设：%d 台工程单位，每台 %.0f 建造成本/秒%n",
-                BUILDERS, BUILD_RATE);
+        System.out.printf("传送带：%.2f 物品/秒；施工假设：%d 台工程单位，每台 %.0f 成本/秒%n",
+                beltRate, BUILDERS, BUILD_RATE);
     }
 
-    private static void buildPlan() {
-        plan.add(new Step("铜钻机", Blocks.mechanicalDrill, Items.copper, 1));
-        plan.add(new Step("铅钻机", Blocks.mechanicalDrill, Items.lead, 1));
-        plan.add(new Step("石墨压机", Blocks.graphitePress, null, 1));
-        plan.add(new Step("压机煤线", Blocks.mechanicalDrill, Items.coal, 1));
-        plan.add(new Step("硅熔炉", Blocks.siliconSmelter, null, 1));
-        plan.add(new Step("熔炉沙线", Blocks.mechanicalDrill, Items.sand, 1));
-        plan.add(new Step("熔炉煤线", Blocks.mechanicalDrill, Items.coal, 1));
-        plan.add(new Step("燃烧发电机", Blocks.combustionGenerator, null, 2));
-        plan.add(new Step("发电机煤线", Blocks.mechanicalDrill, Items.coal, 2));
-        plan.add(new Step("电网节点", Blocks.powerNode, null, 2));
-        plan.add(new Step("地面工厂", Blocks.groundFactory, null, 1));
-        plan.add(new Step("第二沙钻机", Blocks.mechanicalDrill, Items.sand, 1));
-        plan.add(new Step("第二铜钻机", Blocks.mechanicalDrill, Items.copper, 1));
-        plan.add(new Step("第二铅钻机", Blocks.mechanicalDrill, Items.lead, 1));
-        plan.add(new Step("散射炮", Blocks.scatter, null, 4));
-        plan.add(new Step("双管炮", Blocks.duo, null, 2));
-        plan.add(new Step("第二石墨压机", Blocks.graphitePress, null, 1));
-        plan.add(new Step("第二硅熔炉", Blocks.siliconSmelter, null, 1));
-        plan.add(new Step("第三沙钻机", Blocks.mechanicalDrill, Items.sand, 1));
-        plan.add(new Step("第三煤钻机", Blocks.mechanicalDrill, Items.coal, 1));
-        plan.add(new Step("气动钻机（铜）", Blocks.pneumaticDrill, Items.copper, 1));
-        plan.add(new Step("气动钻机（铅）", Blocks.pneumaticDrill, Items.lead, 1));
+    private static void buildPlan(boolean pneumatic) {
+        plan.clear();
+        Block coalDrill = pneumatic ? Blocks.pneumaticDrill : Blocks.mechanicalDrill;
+        Block sandDrill = pneumatic ? Blocks.pneumaticDrill : Blocks.mechanicalDrill;
+        boolean prefer = pneumatic;
+
+        plan.add(new Step("铜钻机", Blocks.mechanicalDrill, Items.copper, 1, false));
+        plan.add(new Step("铅钻机", Blocks.mechanicalDrill, Items.lead, 1, false));
+        plan.add(new Step("石墨压机", Blocks.graphitePress, null, 1, false));
+        // 第一条煤线必须先产出石墨，否则没有材料上气动钻机。
+        plan.add(new Step("压机煤线", Blocks.mechanicalDrill, Items.coal, 2, false));
+        plan.add(new Step("硅熔炉", Blocks.siliconSmelter, null, 1, false));
+        plan.add(new Step("熔炉沙线", sandDrill, Items.sand, 3, prefer));
+        plan.add(new Step("熔炉煤线", coalDrill, Items.coal, 2, prefer));
+        plan.add(new Step("燃烧发电机", Blocks.combustionGenerator, null, 2, false));
+        plan.add(new Step("发电机煤线", coalDrill, Items.coal, 2, prefer));
+        plan.add(new Step("电网节点", Blocks.powerNode, null, 2, false));
+        plan.add(new Step("地面工厂", Blocks.groundFactory, null, 1, false));
+        plan.add(new Step("第二沙钻机", sandDrill, Items.sand, 1, prefer));
+        plan.add(new Step("第二铜钻机", Blocks.mechanicalDrill, Items.copper, 1, false));
+        plan.add(new Step("第二铅钻机", Blocks.mechanicalDrill, Items.lead, 1, false));
+        plan.add(new Step("散射炮", Blocks.scatter, null, 4, false));
+        plan.add(new Step("双管炮", Blocks.duo, null, 2, false));
+        plan.add(new Step("第二石墨压机", Blocks.graphitePress, null, 1, false));
+        plan.add(new Step("第二硅熔炉", Blocks.siliconSmelter, null, 1, false));
+        plan.add(new Step("第三沙钻机", sandDrill, Items.sand, 1, prefer));
+        plan.add(new Step("第三煤钻机", coalDrill, Items.coal, 1, prefer));
+        plan.add(new Step("气动钻机（铜）", Blocks.pneumaticDrill, Items.copper, 1, false));
+        plan.add(new Step("气动钻机（铅）", Blocks.pneumaticDrill, Items.lead, 1, false));
     }
 
-    private static void run() {
+    public static final class Sample {
+        public final float time;
+        public final double copper, lead, coal, sand, graphite, silicon;
+        public final float power;
+
+        Sample(float time, double copper, double lead, double coal, double sand,
+               double graphite, double silicon, float power) {
+            this.time = time;
+            this.copper = copper;
+            this.lead = lead;
+            this.coal = coal;
+            this.sand = sand;
+            this.graphite = graphite;
+            this.silicon = silicon;
+            this.power = power;
+        }
+    }
+
+    public static final class Run {
+        public final String name;
+        public final boolean pneumatic;
+        public final List<Sample> samples = new ArrayList<>();
+        public final Map<String, Float> milestones = new LinkedHashMap<>();
+        public boolean complete;
+        public float finishTime = SIM_SECONDS;
+        public double finalCopper, finalLead, finalCoal, finalSand, finalGraphite, finalSilicon;
+        public float minPower = 1f;
+
+        Run(String name, boolean pneumatic) {
+            this.name = name;
+            this.pneumatic = pneumatic;
+        }
+    }
+
+    private static Run run(boolean pneumatic) {
+        reset();
+        buildPlan(pneumatic);
+
+        Run result = new Run(pneumatic ? "气动钻机" : "机械钻机", pneumatic);
+
         int ticks = (int) (SIM_SECONDS * 60f);
         int stepIndex = 0;
         int builtInStep = 0;
         float builtProgress = 0f;
         float buildSeconds = 0f;
         boolean started = false;
-        float lastReport = -60f;
-
-        System.out.println("\n-- 建造与资源时间线 --");
-        System.out.println(" 时间    铜    铅    煤    沙   石墨    硅   电力满足   当前目标");
+        Block building = null;
+        float nextSample = 0f;
 
         for (int tick = 0; tick < ticks; tick++) {
             float time = tick / 60f;
@@ -139,11 +192,20 @@ public final class GameLogicSimulation {
             if (stepIndex < plan.size) {
                 Step step = plan.get(stepIndex);
 
-                if (!started && hasCost(step.block)) {
-                    consumeCost(step.block);
-                    started = true;
-                    builtProgress = 0f;
-                    buildSeconds = 2f + totalCost(step.block) / (BUILDERS * BUILD_RATE);
+                if (!started) {
+                    // 气动钻机需要石墨：石墨不够时按真实逻辑退回机械钻机，避免死锁。
+                    building = step.block;
+                    if (step.preferPneumatic && get(Items.graphite) < 10d * step.count) {
+                        building = Blocks.mechanicalDrill;
+                    }
+                    if (!hasCost(building)) {
+                        building = null;
+                    } else {
+                        consumeCost(building);
+                        started = true;
+                        builtProgress = 0f;
+                        buildSeconds = 2f + totalCost(building) / (BUILDERS * BUILD_RATE);
+                    }
                 }
 
                 if (started) {
@@ -151,44 +213,74 @@ public final class GameLogicSimulation {
                     if (builtProgress >= buildSeconds) {
                         started = false;
                         builtInStep++;
-                        System.out.printf("  [%4.0fs] 完成 %s（%d/%d）%n",
-                                time, step.name, builtInStep, step.count);
-                        install(step);
+                        install(step, building);
 
                         if (builtInStep >= step.count) {
+                            result.milestones.putIfAbsent(step.name, time);
                             builtInStep = 0;
                             stepIndex++;
                         }
                     }
                 }
+            } else if (!result.complete) {
+                result.complete = true;
+                result.finishTime = time;
+                result.milestones.put("全部阶段", time);
             }
 
-            if (time - lastReport >= 60f) {
-                lastReport = time;
-                report(time, stepIndex);
+            if (time >= nextSample) {
+                nextSample += 5f;
+                result.samples.add(new Sample(time, get(Items.copper), get(Items.lead),
+                        get(Items.coal), get(Items.sand), get(Items.graphite),
+                        get(Items.silicon), satisfaction()));
+                if (time > 10f) {
+                    result.minPower = Math.min(result.minPower, satisfaction());
+                }
             }
         }
 
-        System.out.println("\n-- 结果 --");
-        if (stepIndex >= plan.size) {
-            System.out.println("全部阶段完成。");
-        } else {
-            System.out.printf("完成 %d/%d 个阶段，卡在：%s%n",
-                    stepIndex, plan.size, plan.get(stepIndex).name);
-        }
-        System.out.printf("最终库存：铜 %.0f / 铅 %.0f / 煤 %.0f / 沙 %.0f / 石墨 %.0f / 硅 %.0f%n",
-                get(Items.copper), get(Items.lead), get(Items.coal),
-                get(Items.sand), get(Items.graphite), get(Items.silicon));
-        System.out.printf("最终电力：供给 %.2f / 需求 %.2f%n", powerSupply(), powerDemand());
-        System.out.printf("传送带单线吞吐上限：%.2f 物品/秒%n", beltRate);
+        result.finalCopper = get(Items.copper);
+        result.finalLead = get(Items.lead);
+        result.finalCoal = get(Items.coal);
+        result.finalSand = get(Items.sand);
+        result.finalGraphite = get(Items.graphite);
+        result.finalSilicon = get(Items.silicon);
+
+        System.out.printf("\n[%s] 完成 %d/%d 阶段，总耗时 %.0fs，最低电力 %.0f%%，最终硅 %.0f%n",
+                result.name, Math.min(stepIndex, plan.size), plan.size,
+                result.complete ? result.finishTime : SIM_SECONDS,
+                result.minPower * 100f, result.finalSilicon);
+        return result;
     }
 
-    private static void report(float time, int stepIndex) {
-        String target = stepIndex >= plan.size ? "维护" : plan.get(stepIndex).name;
-        System.out.printf("%5.0fs %5.0f %5.0f %5.0f %5.0f %5.0f %5.0f   %5.0f%%   %s%n",
-                time, get(Items.copper), get(Items.lead), get(Items.coal),
-                get(Items.sand), get(Items.graphite), get(Items.silicon),
-                satisfaction() * 100f, target);
+    private static void reset() {
+        pool.clear();
+        producers.clear();
+        pool.put(Items.copper, 500d);
+        pool.put(Items.lead, 500d);
+    }
+
+    private static void printComparison(Run mechanical, Run pneumatic) {
+        System.out.println("\n-- 机械钻机 vs 气动钻机（同一建造顺序）--");
+        System.out.printf("%-12s %-10s %-10s%n", "指标", "机械", "气动");
+
+        milestoneRow(mechanical, pneumatic, "硅熔炉");
+        milestoneRow(mechanical, pneumatic, "地面工厂");
+        milestoneRow(mechanical, pneumatic, "第二硅熔炉");
+        milestoneRow(mechanical, pneumatic, "全部阶段");
+
+        System.out.printf("%-12s %-10.0f %-10.0f%n", "最终硅",
+                mechanical.finalSilicon, pneumatic.finalSilicon);
+        System.out.printf("%-12s %-10.0f %-10.0f%n", "最低电力%",
+                mechanical.minPower * 100f, pneumatic.minPower * 100f);
+    }
+
+    private static void milestoneRow(Run a, Run b, String name) {
+        Float first = a.milestones.get(name);
+        Float second = b.milestones.get(name);
+        System.out.printf("%-12s %-10s %-10s%n", name,
+                first == null ? "-" : String.format("%.0fs", first),
+                second == null ? "-" : String.format("%.0fs", second));
     }
 
     private static void updatePower() {
@@ -219,7 +311,6 @@ public final class GameLogicSimulation {
             float rate = Math.min(producer.rate * producer.count, beltRate);
             double output = rate * DT * efficiency;
 
-            // 输入不够就按最缺的材料等比缩减。
             for (ObjectMap.Entry<Item, Float> need : producer.inputs) {
                 float perOutput = need.value;
                 if (perOutput <= 0f) {
@@ -243,34 +334,34 @@ public final class GameLogicSimulation {
         }
     }
 
-    private static void install(Step step) {
-        if (step.block == Blocks.mechanicalDrill || step.block == Blocks.pneumaticDrill) {
-            Drill drill = (Drill) step.block;
-            int size = step.block.size;
+    private static void install(Step step, Block block) {
+        if (block == Blocks.mechanicalDrill || block == Blocks.pneumaticDrill) {
+            Drill drill = (Drill) block;
+            int size = block.size;
             float rate = 60f / drill.getDrillTime(step.item) * (size * size);
-            Kind kind = step.block == Blocks.pneumaticDrill ? Kind.POWERED_DRILL : Kind.DRILL;
-            Producer producer = new Producer(kind, step.block, step.item, rate, 1);
+            Kind kind = block == Blocks.pneumaticDrill ? Kind.POWERED_DRILL : Kind.DRILL;
+            Producer producer = new Producer(kind, block, step.item, rate, 1);
             if (kind == Kind.POWERED_DRILL) {
-                producer.powerUse = usage(step.block);
+                producer.powerUse = usage(block);
             }
             producers.add(producer);
-        } else if (step.block == Blocks.graphitePress) {
-            GenericCrafter crafter = (GenericCrafter) step.block;
-            Producer producer = new Producer(Kind.CRAFTER, step.block, Items.graphite,
+        } else if (block == Blocks.graphitePress) {
+            GenericCrafter crafter = (GenericCrafter) block;
+            Producer producer = new Producer(Kind.CRAFTER, block, Items.graphite,
                     1f / (crafter.craftTime / 60f), 1);
             producer.inputs.put(Items.coal, 1f);
             producers.add(producer);
-        } else if (step.block == Blocks.siliconSmelter) {
-            GenericCrafter crafter = (GenericCrafter) step.block;
-            Producer producer = new Producer(Kind.CRAFTER, step.block, Items.silicon,
+        } else if (block == Blocks.siliconSmelter) {
+            GenericCrafter crafter = (GenericCrafter) block;
+            Producer producer = new Producer(Kind.CRAFTER, block, Items.silicon,
                     1f / (crafter.craftTime / 60f), 1);
             producer.inputs.put(Items.sand, 2f);
             producer.inputs.put(Items.coal, 1f);
-            producer.powerUse = usage(step.block);
+            producer.powerUse = usage(block);
             producers.add(producer);
-        } else if (step.block == Blocks.combustionGenerator) {
-            ConsumeGenerator generator = (ConsumeGenerator) step.block;
-            Producer producer = new Producer(Kind.GENERATOR, step.block, null, 0f, 1);
+        } else if (block == Blocks.combustionGenerator) {
+            ConsumeGenerator generator = (ConsumeGenerator) block;
+            Producer producer = new Producer(Kind.GENERATOR, block, null, 0f, 1);
             producer.craftSeconds = generator.itemDuration / 60f;
             producer.power = generator.powerProduction;
             producers.add(producer);
@@ -404,12 +495,14 @@ public final class GameLogicSimulation {
         final Block block;
         final Item item;
         final int count;
+        final boolean preferPneumatic;
 
-        Step(String name, Block block, Item item, int count) {
+        Step(String name, Block block, Item item, int count, boolean preferPneumatic) {
             this.name = name;
             this.block = block;
             this.item = item;
             this.count = count;
+            this.preferPneumatic = preferPneumatic;
         }
     }
 }
