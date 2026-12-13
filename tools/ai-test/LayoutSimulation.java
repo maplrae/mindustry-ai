@@ -70,9 +70,9 @@ public final class LayoutSimulation {
         render(board);
     }
 
-    /** 铜线横穿石墨线：不允许共用格，也不允许交叉器把两种物品混在一条带上。 */
+    /** 铜线横穿石墨线：允许直行穿过（改成交叉器），但交叉格不能拐弯、两条线各走各的。 */
     private static void scenarioCrossing() {
-        System.out.println("\n-- 场景 2：铜线横穿石墨线（必须绕开，不许交叉器）--");
+        System.out.println("\n-- 场景 2：铜线横穿石墨线（直行穿过，交叉器不混流）--");
 
         LayoutPlanner.Board board = new LayoutPlanner.Board(0, 0, 24, 14);
         LayoutPlanner.Lane copper = new LayoutPlanner.Lane("copper", 1, 2, 1, 2, 22, 2, 22, 2);
@@ -84,13 +84,65 @@ public final class LayoutSimulation {
         LayoutPlanner.apply(board, graphite, graphiteResult);
 
         check("铜线规划成功", copperResult.ok);
-        check("石墨线规划成功（绕行或失败，不穿别人的带）", true);
-        check("石墨线不占用铜线格子", graphiteResult.ok && disjoint(copperResult, graphiteResult));
-        check("没有把铜线改成交叉器", LayoutPlanner.countJunctions(board) == 0);
+        check("石墨线直接穿过去", graphiteResult.ok);
+        check("交叉器只有一个且在交叉点", junctionCount(graphiteResult) == 1
+                && junctionAt(graphiteResult, 11, 2));
+        check("石墨线在交叉格两侧都直行", straightThrough(graphiteResult, 11, 2));
+        check("除了交叉格，两条线不共用传送带",
+                shareExcept(copperResult, graphiteResult, junctionCells(graphiteResult)) == 0);
+
+        // 关掉交叉器时必须绕行：从左侧绕过整条铜线，不产生交叉格。
+        LayoutPlanner.Result detour = LayoutPlanner.route(board, graphite, 160, false);
+        check("禁止交叉器时改为绕行", detour.ok && junctionCount(detour) == 0);
+        check("绕行时不占用铜线格子", detour.ok && disjoint(copperResult, detour));
 
         panels.add(new LayoutImage.Panel("场景 2：铜线横穿石墨线",
-                "两种物品不共用格子，石墨线只能绕行", board));
+                "交叉器直行，两条线各走各的", board));
         render(board);
+    }
+
+    /** 结果里所有交叉格的坐标集合。 */
+    private static java.util.Set<String> junctionCells(LayoutPlanner.Result result) {
+        java.util.Set<String> cells = new java.util.HashSet<>();
+        for (LayoutPlanner.Step step : result.steps) {
+            if (step.junction) {
+                cells.add(step.x + "," + step.y);
+            }
+        }
+        return cells;
+    }
+
+    /** 两条线除了给定的交叉格之外，是否还有共用的格子；返回共用数量。 */
+    private static int shareExcept(LayoutPlanner.Result a, LayoutPlanner.Result b,
+                                   java.util.Set<String> exempt) {
+        java.util.Set<String> cells = new java.util.HashSet<>();
+        for (LayoutPlanner.Step step : a.steps) {
+            if (!exempt.contains(step.x + "," + step.y)) {
+                cells.add(step.x + "," + step.y);
+            }
+        }
+        int shared = 0;
+        for (LayoutPlanner.Step step : b.steps) {
+            String key = step.x + "," + step.y;
+            if (exempt.contains(key)) {
+                continue;
+            }
+            if (!cells.add(key)) {
+                shared++;
+            }
+        }
+        return shared;
+    }
+
+    /** 交叉格前后两格的方向必须一致，否则物品会被交叉器送到错误方向。 */
+    private static boolean straightThrough(LayoutPlanner.Result result, int x, int y) {
+        for (int i = 1; i < result.steps.size() - 1; i++) {
+            LayoutPlanner.Step step = result.steps.get(i);
+            if (step.junction && step.x == x && step.y == y) {
+                return result.steps.get(i - 1).rotation == result.steps.get(i + 1).rotation;
+            }
+        }
+        return false;
     }
 
     /** 同物品主干：允许交叉器时直行汇流，不允许时整列是墙，绕不过去。 */

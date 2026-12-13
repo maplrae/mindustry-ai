@@ -3035,9 +3035,9 @@ public final class SimpleBrain {
                 if(existing.block == Blocks.junction){
                     continue;
                 }
-                // 只允许把“同物品”的传送带改成交叉器汇流；异类带必须绕行。
-                if(step.junction && existing.block == Blocks.conveyor
-                        && BeltLedger.itemAt(team, step.x, step.y) == item){
+                // 传送带改交叉器：同物品是汇流，异物品是直行穿越；两种情况都由布局规划器
+                // 保证“穿过时直行”，落地这里只负责把计划换成交叉器。
+                if(step.junction && existing.block == Blocks.conveyor){
                     continue;
                 }
                 if(existing.block == Blocks.conveyor
@@ -3074,8 +3074,7 @@ public final class SimpleBrain {
                     BeltLedger.setJunction(team, step.x, step.y);
                     continue;
                 }
-                if(step.junction && existing.block == Blocks.conveyor
-                        && BeltLedger.itemAt(team, step.x, step.y) == item){
+                if(step.junction && existing.block == Blocks.conveyor){
                     Item previous = BeltLedger.itemAt(team, step.x, step.y);
                     restored.add(new RestoredPlan(existing, previous));
                     team.data().plans.remove(existing);

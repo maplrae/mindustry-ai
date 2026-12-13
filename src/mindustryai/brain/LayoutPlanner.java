@@ -9,8 +9,9 @@ import java.util.List;
  *
  * 目标是把“人类的摆法”变成可执行规则：
  * - 一条传送带只负责一种物品，路线按物品登记，避免混线；
- * - 已有的传送带/交叉器一律当墙：从别人的带上穿过去会断线，改成交叉器又会串味，
- *   所以只能绕行或走传送带桥（0.4.23 起的行为）；
+ * - 已有传送带允许“直行交叉”：交叉器按来源方向的对面送出物品，
+ *   两条线都直行时同物品是汇流、异物品是各走各的，都不会混流；
+ *   交叉格不允许拐弯，已有交叉器不碰（只处理计划中的传送带）；
  * - 线路终点必须是紧贴目标建筑的空地，接不上就判失败，不留断头带；
  * - 传送带不要贴着别的建筑的产出面走，否则会吃到别的物品（由调用方把这类格子标成危险/阻挡）；
  * - 路径尽量直，减少拐弯，拐弯有额外代价。
@@ -190,8 +191,10 @@ public final class LayoutPlanner {
     /**
      * 规划一条线路。
      *
-     * @param allowJunction true 时允许把同物品传送带在直行交叉处改成交叉器（汇流）；
-     *                      false 时同物品带也当墙，只能绕行。不同物品的带在任何情况下都是墙。
+     * @param allowJunction true 时允许直行穿过已有传送带，并把那一格改成交叉器：
+     *                      同物品是汇流，异物品是各走各的（交叉器按来源方向的对面送出，
+     *                      两边都直行就不会混流）。false 时任何已有传送带都当墙，只能绕行。
+     *                      交叉格不允许拐弯，这一点两种模式都一样。
      */
     public static Result route(Board board, Lane lane, int maxPath, boolean allowJunction) {
         int w = board.width, h = board.height;
@@ -209,12 +212,12 @@ public final class LayoutPlanner {
 
         // 从目标建筑四周开始，路径最终从这些格子流入目标。
         for (int x = lane.dstX0; x <= lane.dstX1; x++) {
-            seed(board, lane, x, lane.dstY0 - 1, dist, queue);
-            seed(board, lane, x, lane.dstY1 + 1, dist, queue);
+            seed(board, lane, x, lane.dstY0 - 1, allowJunction, dist, queue);
+            seed(board, lane, x, lane.dstY1 + 1, allowJunction, dist, queue);
         }
         for (int y = lane.dstY0; y <= lane.dstY1; y++) {
-            seed(board, lane, lane.dstX0 - 1, y, dist, queue);
-            seed(board, lane, lane.dstX1 + 1, y, dist, queue);
+            seed(board, lane, lane.dstX0 - 1, y, allowJunction, dist, queue);
+            seed(board, lane, lane.dstX1 + 1, y, allowJunction, dist, queue);
         }
 
         int goalState = -1;
@@ -243,10 +246,9 @@ public final class LayoutPlanner {
                 continue;
             }
 
-            // 交叉格只能直行通过：交叉器只会把物品送到对面，想拐弯就会走错方向。
-            // 同物品带允许进入（会改成交叉器汇流），异类带和已有交叉器都是墙。
-            boolean crossing = allowJunction && cellData.kind == BELT
-                    && lane.item.equals(cellData.item);
+            // 交叉格只能直行通过：交叉器会把物品按“来源方向的对面”送出，
+            // 想在这里拐弯就会把物品送到错误方向，所以只允许直行穿越。
+            boolean crossing = allowJunction && cellData.kind == BELT;
             boolean straightOnly = cellData.kind == JUNCTION || crossing;
 
             for (int dir = 0; dir < 4; dir++) {
@@ -268,21 +270,25 @@ public final class LayoutPlanner {
                     // 不能把传送带铺进建筑内部。
                     continue;
                 }
-                // 已有交叉器一律不碰；传送带只有“同物品 + 允许交叉”才能穿过去。
+                // 已有交叉器一律不碰；普通传送带允许直行穿过（改成交叉器），
+                // 同物品是汇流，异物品是各走各的——交叉器两边都直行就不会混。
                 if (next.kind == JUNCTION) {
                     continue;
                 }
                 boolean nextCrossing = false;
+                int crossCost = 0;
                 if (next.kind == BELT) {
-                    if (!allowJunction || !lane.item.equals(next.item)) {
+                    if (!allowJunction) {
                         continue;
                     }
                     nextCrossing = true;
+                    // 异类线穿越要多花一点：能绕开时优先绕开，减少对既有产线的切割。
+                    crossCost = lane.item.equals(next.item) ? CROSS_COST : CROSS_COST + 2;
                 }
 
                 int nextCell = (ny - board.minY) * w + (nx - board.minX);
                 int nextState = nextCell * 5 + dir;
-                int nextCost = cost + costStep + (nextCrossing ? CROSS_COST : 0);
+                int nextCost = cost + costStep + crossCost;
                 if (nextCost < dist[nextState]) {
                     dist[nextState] = nextCost;
                     prev[nextState] = state;
@@ -315,9 +321,8 @@ public final class LayoutPlanner {
                 return new Result(false, "路径越界", List.of());
             }
 
-            // 只有同物品带能被穿过去，所以带物品的格子就是“改成同物品交叉器汇流”。
-            boolean junction = cellData.kind == BELT
-                    && (cellData.item == null || lane.item.equals(cellData.item));
+            // 带物品的格子会被改成交叉器：同物品是汇流，异物品是直行穿过。
+            boolean junction = cellData.kind == BELT;
             int rotation;
 
             if (junction || cellData.kind == JUNCTION) {
@@ -343,7 +348,7 @@ public final class LayoutPlanner {
         return new Result(true, "ok", steps);
     }
 
-    private static void seed(Board board, Lane lane, int x, int y,
+    private static void seed(Board board, Lane lane, int x, int y, boolean allowJunction,
                              int[] dist, IntHeap queue) {
         Cell cell = board.at(x, y);
         if (cell == null || cell.kind == BLOCKED) {
@@ -352,7 +357,8 @@ public final class LayoutPlanner {
         if (inside(lane, x, y)) {
             return;
         }
-        if (cell.kind == BELT && !lane.item.equals(cell.item)) {
+        // 不允许交叉时，任何传送带都不能作为起点；交叉器则永远不碰。
+        if (cell.kind == BELT && !allowJunction) {
             return;
         }
         if (cell.kind == JUNCTION) {
