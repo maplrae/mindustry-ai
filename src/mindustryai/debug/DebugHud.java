@@ -50,7 +50,7 @@ public final class DebugHud {
         root.setFillParent(true);
         root.top().right();
         root.touchable = Touchable.childrenOnly;
-        root.add(button).size(104f, 42f).padTop(96f).padRight(10f);
+        root.add(button).size(104f, 42f).padTop(140f).padRight(10f);
 
         Vars.ui.hudGroup.addChild(root);
     }

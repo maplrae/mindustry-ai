@@ -1,6 +1,7 @@
 package mindustryai.ui;
 
 import arc.Events;
+import arc.input.KeyCode;
 import arc.scene.event.Touchable;
 import arc.scene.ui.Dialog;
 import arc.scene.ui.Label;
@@ -62,7 +63,7 @@ public final class MainHud {
         root.setFillParent(true);
         root.top().right();
         root.touchable = Touchable.childrenOnly;
-        root.add(button).size(104f, 42f).padTop(96f).padRight(120f);
+        root.add(button).size(104f, 42f).padTop(140f).padRight(120f);
 
         Vars.ui.hudGroup.addChild(root);
 
@@ -151,6 +152,7 @@ public final class MainHud {
         out.cont.add(hint).width(560f).left().padTop(6f).row();
 
         out.addCloseButton();
+        out.keyDown(KeyCode.escape, out::hide);
         dialog = out;
     }
 

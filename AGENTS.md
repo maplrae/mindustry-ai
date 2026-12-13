@@ -52,8 +52,9 @@ Mindustry v8（build 160.8，桌面端）Java mod，源码在 `src/mindustryai/`
 
 ## 当前状态
 
-- 最新归档：`0.4.18`（2026-12-13）。
+- 最新归档：`0.4.19`（2026-12-13）。
 - 已验证：编译、打包、`test-ai.ps1` 离线逻辑测试（51 项，留出集准确率 96%）、`sim-ai.ps1` 离线战局模拟（23 + 3 项）、`sim-layout.ps1` 产线布局模拟（15 项）、`sim-layout-ai.ps1` 布局策略对比（80 图，网络 80/80、成本低 26%）、`sim-game.ps1` 真实数值模拟（22 阶段，689s/714s）、`analyze-recordings.ps1` 录制/存档解析（5 + 3 份）、`dist/` 归档。
+- 0.4.19 修改：HUD 的“AI 面板”“AI 调试”按钮 `padTop` 96 → 140；`MainHud` 主面板加 `keyDown(KeyCode.escape, hide)`，ESC 直接关闭。
 - 0.4.18 新增：传送带桥、太阳能 x8、Lancer x2、前线防御墙 x10；窑炉去水（沙 + 铅，不吃水）；输入检测按 `BeltLedger` 识别物品；维护补全缺料线、太阳能/Lancer/墙、前线电网；阶段表 58 → 61。
 - 0.4.17 新增：`maybeUpgradeDrills` 把煤/沙线上的机械钻机原地替换成气动钻机（同 `BlockGroup.drills`，`Build.validPlace` 放行覆盖），石墨 ≥ 100 才升、每轮最多 2 台、已排队的升级占配额；`mineLine` 仍先给目标铺新钻机。
 - 0.4.7 新增：`Role.DUEL` 双方托管（每队独立 `TeamState` / `Cmd`）、`SpeedControl` 1x~8x、录制/存档离线分析。
