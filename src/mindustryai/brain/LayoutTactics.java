@@ -3,10 +3,10 @@ package mindustryai.brain;
 import java.util.Random;
 
 /**
- * 产线布局策略网络：在“直达、交叉器、绕行、分配器枢纽”四种摆法里做选择。
+ * 产线布局策略网络：在“直达、交叉器、绕行、路由器枢纽”四种摆法里做选择。
  *
  * 训练标签来自人类摆法的简化规则：
- * - 多台设备能围住一个分配器时，优先一对多（HUB）；
+ * - 多台设备能围住一个路由器时，优先一对多（HUB）；
  * - 没有异类线路横穿、且直线真的畅通时，才直接拉直线（DIRECT）；
  * - 障碍不密、过路需求明确时，用交叉器穿过（JUNCTION）；
  * - 障碍密集、直线被挡或交叉代价高时，绕行（DETOUR）。
@@ -19,7 +19,7 @@ public final class LayoutTactics {
         DIRECT("直达"),
         JUNCTION("交叉器"),
         DETOUR("绕行"),
-        HUB("分配器");
+        HUB("路由器");
 
         public final String title;
 

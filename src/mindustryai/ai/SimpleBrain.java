@@ -131,7 +131,7 @@ public final class SimpleBrain {
     private static final int COAL_LINE_DRILLS = 2;
     /** 硅熔炉要 2 沙/次，沙线一次铺 3 台钻头。 */
     private static final int SAND_LINE_DRILLS = 3;
-    /** 分配器枢纽建成后，再补几台钻头一起喂它。 */
+    /** 路由器枢纽建成后，再补几台钻头一起喂它。 */
     private static final int HUB_EXTRA_DRILLS = 2;
     /** 核心石墨存到这个数才把机械钻机升级成气动钻机，避免抢占前期建设材料。 */
     private static final int UPGRADE_GRAPHITE_RESERVE = 100;
@@ -970,7 +970,7 @@ public final class SimpleBrain {
         return feedGenerators(team);
     }
 
-    /** 给所有缺煤的发电机补线；多台相邻时共用一个分配器。 */
+    /** 给所有缺煤的发电机补线；多台相邻时共用一个路由器。 */
     private static boolean feedGenerators(Team team) {
         Seq<Box> need = new Seq<>();
         for(Box generator : structureBoxes(team, Blocks.combustionGenerator)){
@@ -982,7 +982,7 @@ public final class SimpleBrain {
             return true;
         }
 
-        // 人类摆法：多台发电机围着一个分配器，只给分配器接一条煤线。
+        // 人类摆法：多台发电机围着一个路由器，只给路由器接一条煤线。
         if(feedCluster(team, need, Items.coal)){
             return true;
         }
@@ -990,17 +990,32 @@ public final class SimpleBrain {
     }
 
     /**
-     * 用一台分配器/路由器给多台相邻建筑供料，省掉“每台机器各开一口矿”。
-     * 优先 2x2 分配器（最多服务 4 台），放不下时退回 1x1 路由器。
+     * 用路由器给多台相邻建筑供料，省掉“每台机器各开一口矿”。
+     *
+     * 只用 1x1 路由器，不用 2x2 分配器：路由器便宜、1 格就能塞进设备缝隙。
+     * 一台路由器最多贴 3 台设备，设备更多时分第二个路由器。
      */
     private static boolean feedCluster(Team team, Seq<Box> need, Item item) {
-        if(need.size < 2){
-            return false;
+        boolean any = false;
+        Seq<Box> remaining = need;
+
+        for(int round = 0; round < 2 && remaining.size >= 2; round++){
+            if(!tryHub(team, remaining, item, Blocks.router)){
+                break;
+            }
+            any = true;
+
+            // 重新收集还没接上料的设备，交给下一个路由器。
+            Seq<Box> left = new Seq<>();
+            for(Box box : remaining){
+                if(!hasInput(team, box, item)){
+                    left.add(box);
+                }
+            }
+            remaining = left;
         }
-        if(tryHub(team, need, item, Blocks.distributor)){
-            return true;
-        }
-        return tryHub(team, need, item, Blocks.router);
+
+        return any;
     }
 
     private static boolean tryHub(Team team, Seq<Box> need, Item item, Block hub) {
@@ -1013,12 +1028,12 @@ public final class SimpleBrain {
         }
 
         if(!feedFromDrill(team, item, spot.box)){
-            // 接不上料就撤掉分配器，避免占着位置却不出货。
+            // 接不上料就撤掉路由器，避免占着位置却不出货。
             removePlannedAt(team, spot.x, spot.y);
             return false;
         }
 
-        // 煤/沙消耗大：一个分配器只接一条线喂不饱几台机器，再补几条矿线。
+        // 煤/沙消耗大：一个路由器只接一条线喂不饱几台机器，再补几条矿线。
         int extra = item == Items.coal ? HUB_EXTRA_DRILLS : item == Items.sand ? HUB_EXTRA_DRILLS : 0;
         int added = 0;
         for(int i = 0; i < extra; i++){
@@ -1062,7 +1077,7 @@ public final class SimpleBrain {
     private static boolean canPlaceHub(Team team, Block hub, int x, int y, Item item) {
         return Build.validPlace(hub, team, x, y, 0)
                 && !Actuator.overlapsPlanned(team, hub, x, y)
-                // 分配器/路由器会把收到的物品倒给所有能接的邻居；
+                // 路由器会把收到的物品倒给所有能接的邻居；
                 // 旁边有别的物品的传送带时，那些物品就会被倒进去混带。
                 && !pollutingNeighbor(team, x, y, hub, item);
     }
@@ -1966,7 +1981,7 @@ public final class SimpleBrain {
         return null;
     }
 
-    /** 目标建筑是否有一条运指定物品的输入线（分配器/路由器转接也算）。 */
+    /** 目标建筑是否有一条运指定物品的输入线（路由器转接也算）。 */
     private static boolean hasInput(Team team, Box box, Item item) {
         return conveyorInputCount(team, box, item) > 0;
     }
@@ -1983,7 +1998,7 @@ public final class SimpleBrain {
             return count;
         }
 
-        // 贴着分配器/路由器也算有输入，前提是分配器自己已经接上这种料线。
+        // 贴着路由器也算有输入，前提是路由器自己已经接上这种料线。
         for(Box hub : hubBoxes(team)){
             if(touches(box, hub) && directConveyorInputCount(team, hub, item) > 0){
                 return 1;
@@ -1992,7 +2007,7 @@ public final class SimpleBrain {
         return 0;
     }
 
-    /** 只统计直接朝目标输入的传送带，不递归分配器。 */
+    /** 只统计直接朝目标输入的传送带，不递归路由器。 */
     private static int directConveyorInputCount(Team team, Box box, @Nullable Item item) {
         int count = 0;
 
@@ -2064,7 +2079,7 @@ public final class SimpleBrain {
         return false;
     }
 
-    /** 已建成或已计划的分配器/路由器。 */
+    /** 已建成或已计划的路由器；旧存档里的 2x2 分配器也一起认。 */
     private static Seq<Box> hubBoxes(Team team) {
         Seq<Box> out = new Seq<>(4);
 
@@ -2669,7 +2684,7 @@ public final class SimpleBrain {
             return true;
         }
 
-        // 多台炮塔围着一个分配器，只开一口矿、接一条弹药线。
+        // 多台炮塔围着一个路由器，只开一口矿、接一条弹药线。
         if(feedCluster(team, need, item)){
             return true;
         }
@@ -2895,7 +2910,7 @@ public final class SimpleBrain {
      * 多台钻机共用一条主干：在附近找一条同物品的已有传送带，
      * 在它背面那格放路由器，钻机把矿直接倒进路由器，由路由器并进主干。
      *
-     * 这样多台钻机不会各铺一条平行带，后续再由分配器/路由器从主干分给多台设备。
+     * 这样多台钻机不会各铺一条平行带，后续再由路由器从主干分给多台设备。
      */
     private static boolean tryMergeIntoTrunk(Team team, Item item, int drillX, int drillY, Block drill) {
         int size = drill.size;

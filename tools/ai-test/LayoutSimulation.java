@@ -10,7 +10,7 @@ import java.util.List;
  * 1. 两种物品进入同一建筑，线路各自独立、不混线；
  * 2. 不同物品的线相交时不共用格子，也不允许用交叉器把两种物品混在一起；
  * 3. 传送带不会贴着别的建筑的产出面走，会主动绕开；
- * 4. 一台分配器服务多台设备，只拉一条料线；
+ * 4. 一台路由器服务多台设备，只拉一条料线；
  * 5. 同物品主干可以用交叉器直行汇流（允许时成功、禁止时绕不过去）；
  * 6. 规划结果能渲染成 ASCII，方便人工检查。
  */
@@ -219,36 +219,36 @@ public final class LayoutSimulation {
         render(board);
     }
 
-    /** 一台分配器服务多台消费者：只拉一条料线，其余三面直接贴着设备。 */
+    /** 一台 1x1 路由器服务多台消费者：只拉一条料线，其余几面直接贴着设备。 */
     private static void scenarioHub() {
-        System.out.println("\n-- 场景 5：分配器一对多（一条料线喂 3 台设备）--");
+        System.out.println("\n-- 场景 5：路由器一对多（一条料线喂 3 台设备）--");
 
         LayoutPlanner.Board board = new LayoutPlanner.Board(0, 0, 24, 14);
-        // 分配器 2x2
-        block(board, 12, 6, 2);
+        // 路由器 1x1
+        block(board, 12, 6, 1);
         // 三台消费者：上、左、右各一台，下方留出入口接料线。
-        block(board, 12, 4, 2);
+        block(board, 11, 4, 2);
         block(board, 10, 6, 2);
-        block(board, 14, 6, 2);
+        block(board, 13, 6, 2);
 
-        LayoutPlanner.Lane copper = new LayoutPlanner.Lane("copper", 1, 10, 1, 10, 12, 6, 13, 7);
+        LayoutPlanner.Lane copper = new LayoutPlanner.Lane("copper", 1, 10, 1, 10, 12, 6, 12, 6);
         LayoutPlanner.Result result = LayoutPlanner.route(board, copper, 160);
         LayoutPlanner.apply(board, copper, result);
 
         int served = 0;
-        int[][] consumers = {{12, 4}, {10, 6}, {14, 6}};
+        int[][] consumers = {{11, 4}, {10, 6}, {13, 6}};
         for (int[] consumer : consumers) {
-            if (touches(12, 6, 2, consumer[0], consumer[1], 2)) {
+            if (touches(12, 6, 1, consumer[0], consumer[1], 2)) {
                 served++;
             }
         }
 
-        check("分配器料线规划成功", result.ok);
+        check("路由器料线规划成功", result.ok);
         check("料线只含铜", lineOnly(board, result, "copper"));
-        check("分配器服务 3 台消费者", served == 3);
-        check("料线从留出的下方入口接入", endsAdjacentTo(result, 12, 6, 13, 7));
+        check("路由器服务 3 台消费者", served == 3);
+        check("料线从留出的下方入口接入", endsAdjacentTo(result, 12, 6, 12, 6));
 
-        panels.add(new LayoutImage.Panel("场景 5：分配器一对多",
+        panels.add(new LayoutImage.Panel("场景 5：路由器一对多",
                 "一条铜线喂 3 台设备", board));
         render(board);
     }

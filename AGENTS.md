@@ -59,7 +59,7 @@ Mindustry v8（build 160.8，桌面端）Java mod，源码在 `src/mindustryai/`
 ## 当前状态
 
 - 最新归档：`0.4.28`（2026-12-13）。
-- 0.4.28 修复：**异类线也可以直行穿过交叉器**（交叉器按来源方向对面送出，两边直行不混流，异类交叉 +2 成本；交叉格禁止拐弯、已有交叉器不碰、终点必须空地）；`pollutingNeighbor` 禁止分配器/并线路由器贴着异类带；`producerItem` 对钻机按覆盖最多的矿判断；`LayoutImage` 按物品着色。`sim-layout.ps1` 23 项，`sim-layout-ai.ps1` 网络 77/80、成本 53.6，规则 70/80、72.1。
+- 0.4.28 修复：**异类线也可以直行穿过交叉器**（交叉器按来源方向对面送出，两边直行不混流，异类交叉 +2 成本；交叉格禁止拐弯、已有交叉器不碰、终点必须空地）；**供料枢纽只用 1x1 路由器**（一台贴 3 台设备，多了分第二个；旧存档分配器仍识别）；`pollutingNeighbor` 禁止路由器贴着异类带；`producerItem` 对钻机按覆盖最多的矿判断；`LayoutImage` 按物品着色。`sim-layout.ps1` 23 项，`sim-layout-ai.ps1` 网络 77/80、成本 53.6，规则 70/80、72.1。
 - 0.4.27 变更：`LayoutPlanner` 重新允许**同物品**传送带直行交叉（改成交叉器汇流，`CROSS_COST = 6`），异类带仍是墙；交叉格只能直行；`SimpleBrain` 的交叉器转换加物品校验；布局网络重新参与布线（DETOUR 禁用交叉器，失败回退）。`sim-layout.ps1` 15 → 20 项，`sim-layout-ai.ps1` 80 图：网络 77/80、成本 55.1，规则 70/80、73.6。
 - 0.4.26 修复：`tryBridgeConnection` 不再把“布线额度用尽返回 null”当成“不需要接带”，避免留下孤桥；`ArmyCommander` 的战术网络输入改用 `wasRecentlyDamaged()`（`damaged()` 永久为真会让军队一直防守）；`LayoutPlanner` 注释与死代码清理。
 - 0.4.25 修复：`queueChain` 先整线校验再下钻机；每轮最多 16 次 A*（`ROUTE_BUDGET`），失败位置 15 轮内不重试；`reconcilePlans` 每轮清掉建不成的旧计划；桥带限制 16 格且桥端不再互相接力；`directionToLane` 找不到方向时判失败；`Actuator.queue` 不再逐格写 `plan` 事件（旧版一局 21 万条 / 27 MB）。
