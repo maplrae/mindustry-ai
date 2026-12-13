@@ -55,8 +55,8 @@ public final class Actuator {
 
         BlockPlan plan = new BlockPlan(x, y, (short)rotation, block, config);
         team.data().plans.add(plan);
-        JsonlLog.event("plan", "team", team.name, "block", block.name,
-                "x", x, "y", y, "rotation", rotation);
+        // 这里不再逐格写 JSONL：一条矿线就是几十格，旧版一局能写出 20 万条
+        // “plan” 事件（27 MB），既占磁盘又拖慢主循环。汇总事件由调用方记。
         return true;
     }
 

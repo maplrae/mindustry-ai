@@ -471,7 +471,11 @@ public final class LayoutPlanner {
         if (x - 1 >= lane.dstX0 && x - 1 <= lane.dstX1 && y >= lane.dstY0 && y <= lane.dstY1) {
             return 2;
         }
-        return 3;
+        if (y - 1 >= lane.dstY0 && y - 1 <= lane.dstY1 && x >= lane.dstX0 && x <= lane.dstX1) {
+            return 3;
+        }
+        // 最后一格其实没贴着目标：宁可判失败，也不要朝错误方向铺一条断头带。
+        return -1;
     }
 
     private static int dx(int dir) {

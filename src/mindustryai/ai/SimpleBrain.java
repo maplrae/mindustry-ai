@@ -19,6 +19,7 @@ import mindustry.type.Item;
 import mindustry.world.Block;
 import mindustry.world.Build;
 import mindustry.world.Tile;
+import mindustry.world.blocks.ConstructBlock.ConstructBuild;
 import mindustry.world.blocks.distribution.ItemBridge;
 import mindustry.world.blocks.storage.CoreBlock;
 import mindustry.world.blocks.storage.CoreBlock.CoreBuild;
@@ -84,6 +85,17 @@ public final class SimpleBrain {
     private static final int MAX_CHAIN_ATTEMPTS = 256;
     /** 远距离分矿每次只尝试这么多候选钻机位置，避免每秒重复跑完所有 BFS。 */
     private static final int MAX_DISTANT_ATTEMPTS = 24;
+    /**
+     * 一次建造更新里最多做多少次 A* 布线。
+     *
+     * 之前没有任何上限：目标接不上时，一次更新会对着同一个矿点跑几百次布线，
+     * 每次都是“下钻机 -> 铺带失败 -> 撤回”，日志里出现过单次更新 395 条计划。
+     */
+    private static final int ROUTE_BUDGET = 16;
+    /** 同一个钻机位置失败后隔多少轮再试，避免每 20 tick 重撞同一堵墙。 */
+    private static final int CHAIN_RETRY_ROUNDS = 15;
+    /** 桥带只跨近处障碍；源和目标太远时用普通传送带绕，不许拿桥链横穿基地。 */
+    private static final float BRIDGE_MAX_SPAN = 16f;
     private static final int PLAN_LIMIT = 64;
     private static final int MAX_STAGE_ATTEMPTS = 300;
     /** 一次推进最多批量下单几台建筑。 */
@@ -168,6 +180,12 @@ public final class SimpleBrain {
     private static int titaniumCoreX = Integer.MIN_VALUE, titaniumCoreY = Integer.MIN_VALUE;
     /** 最近一次局势判断结果，给 HUD 显示。 */
     private static BuildSituation.Need situation = BuildSituation.Need.NONE;
+    /** 建造更新轮次，用来给失败位置设置“隔几轮再试”。 */
+    private static int attemptRound;
+    /** 本轮还剩多少次布线额度。 */
+    private static int routeBudget;
+    /** 钻机位置 -> 可以重试的轮次；短时间内在同一处反复失败不再重撞。 */
+    private static HashMap<Long, Integer> chainFailures = new HashMap<>();
     /** 最近一次布局网络决策，给 HUD 显示。 */
     private static @Nullable Team layoutTeam;
     private static @Nullable LayoutTactics.Strategy layoutStrategy;
@@ -200,6 +218,9 @@ public final class SimpleBrain {
         boolean titaniumFound;
         int titaniumCoreX = Integer.MIN_VALUE, titaniumCoreY = Integer.MIN_VALUE;
         BuildSituation.Need situation = BuildSituation.Need.NONE;
+        int attemptRound;
+        int routeBudget;
+        HashMap<Long, Integer> chainFailures = new HashMap<>();
 
         void load() {
             SimpleBrain.timer = timer;
@@ -224,6 +245,9 @@ public final class SimpleBrain {
             SimpleBrain.titaniumCoreX = titaniumCoreX;
             SimpleBrain.titaniumCoreY = titaniumCoreY;
             SimpleBrain.situation = situation;
+            SimpleBrain.attemptRound = attemptRound;
+            SimpleBrain.routeBudget = routeBudget;
+            SimpleBrain.chainFailures = chainFailures;
         }
 
         void save() {
@@ -244,6 +268,9 @@ public final class SimpleBrain {
             this.titaniumCoreX = SimpleBrain.titaniumCoreX;
             this.titaniumCoreY = SimpleBrain.titaniumCoreY;
             this.situation = SimpleBrain.situation;
+            this.attemptRound = SimpleBrain.attemptRound;
+            this.routeBudget = SimpleBrain.routeBudget;
+            this.chainFailures = SimpleBrain.chainFailures;
         }
     }
 
@@ -326,6 +353,10 @@ public final class SimpleBrain {
             return;
         }
 
+        // 新一轮：重算布线额度，并推进失败重试计数的轮次。
+        attemptRound++;
+        routeBudget = ROUTE_BUDGET;
+
         peakCores = Math.max(peakCores, team.cores().size);
 
         // 显式状态机：阶段表每推进一格就重新算一次大阶段，切换时记日志。
@@ -354,6 +385,9 @@ public final class SimpleBrain {
         if(pruneTimer.get(0, 1200f)){
             BeltLedger.prune(team);
         }
+        // 清掉已经建不成的计划：旧计划一直留在队列里时，工程单位会反复跳过它，
+        // 后来的传送带只能绕着这些“幽灵工地”布线，基地越铺越乱。
+        reconcilePlans(team);
 
         if(stage >= STAGE_NAMES.length){
             maintain(team, snapshot.core);
@@ -395,24 +429,27 @@ public final class SimpleBrain {
             Log.info("[mindustry-ai] @ 完成建造阶段：@", team.name, STAGE_NAMES[stage]);
             JsonlLog.event("stage-done", "team", team.name, "stage", stage,
                     "name", STAGE_NAMES[stage]);
-            stage++;
-            stageAttempts = 0;
-            noOreLogged = false;
+            nextStage();
         }else if(noOreThisRound){
             // 地图上没有这种矿，重试也不会成功，直接跳到下一阶段。
             Log.warn("[mindustry-ai] @ 阶段 @（@）缺矿，跳过", team.name, stage, STAGE_NAMES[stage]);
             JsonlLog.event("stage-skip", "team", team.name, "stage", stage,
                     "name", STAGE_NAMES[stage], "reason", "no-ore");
-            stage++;
-            stageAttempts = 0;
-            noOreLogged = false;
+            nextStage();
         }else if(++stageAttempts > MAX_STAGE_ATTEMPTS){
             Log.warn("[mindustry-ai] @ 阶段 @（@）连续失败，跳过", team.name, stage, STAGE_NAMES[stage]);
             JsonlLog.event("stage-skip", "team", team.name, "stage", stage,
                     "name", STAGE_NAMES[stage]);
-            stage++;
-            stageAttempts = 0;
+            nextStage();
         }
+    }
+
+    /** 推进到下一阶段；新阶段重新给旧位置一次机会。 */
+    private static void nextStage() {
+        stage++;
+        stageAttempts = 0;
+        noOreLogged = false;
+        chainFailures.clear();
     }
 
     private static boolean isHeavyStage(int value) {
@@ -821,6 +858,9 @@ public final class SimpleBrain {
                             }
 
                             int px = tile.x - ox, py = tile.y - oy;
+                            if(chainFailedRecently(item, px, py)){
+                                continue;
+                            }
                             if(!Build.validPlace(drill, team, px, py, 0)){
                                 continue;
                             }
@@ -834,11 +874,13 @@ public final class SimpleBrain {
                             Box source = box(px, py, drill);
                             LayoutPlanner.Result plan = planConveyor(team, item, target, source);
                             if(plan == null || !plan.ok){
+                                markChainFailed(item, px, py);
                                 continue;
                             }
                             if(queueChain(team, item, px, py, plan, drill, hasInput(team, target, item))){
                                 return true;
                             }
+                            markChainFailed(item, px, py);
                         }
                     }
                 }
@@ -878,6 +920,9 @@ public final class SimpleBrain {
                             }
 
                             int px = tile.x - ox, py = tile.y - oy;
+                            if(chainFailedRecently(item, px, py)){
+                                continue;
+                            }
                             if(!Build.validPlace(Blocks.mechanicalDrill, team, px, py, 0)){
                                 continue;
                             }
@@ -891,6 +936,7 @@ public final class SimpleBrain {
                             Box source = box(px, py, Blocks.mechanicalDrill);
                             LayoutPlanner.Result plan = planConveyor(team, item, target, source);
                             if(plan == null || !plan.ok){
+                                markChainFailed(item, px, py);
                                 continue;
                             }
                             if(queueChain(team, item, px, py, plan, Blocks.mechanicalDrill,
@@ -1137,6 +1183,12 @@ public final class SimpleBrain {
         Seq<int[]> toCells = perimeterCells(target);
         float sourceX = centerX(source), sourceY = centerY(source);
         float targetX = centerX(target), targetY = centerY(target);
+
+        // 桥只跨近处的障碍/水面。源和目标隔得远时，说明普通传送带是绕不过去
+        // 或者根本没规划出来，这时候接桥只会沿着基地铺出一条“桥链”，纯浪费。
+        if(Math.abs(sourceX - targetX) + Math.abs(sourceY - targetY) > BRIDGE_MAX_SPAN){
+            return false;
+        }
         int attempts = 0;
 
         for(int[] from : fromCells){
@@ -1152,6 +1204,11 @@ public final class SimpleBrain {
                     continue;
                 }
                 if(!bridgePlaceable(team, to[0], to[1])){
+                    continue;
+                }
+                // 桥端紧挨着另一座桥时会自动接力，几次之后就成了一条横穿基地的桥链，
+                // 所以两端附近已经有桥就不再用桥。
+                if(bridgeAdjacent(team, from[0], from[1]) || bridgeAdjacent(team, to[0], to[1])){
                     continue;
                 }
 
@@ -1219,6 +1276,24 @@ public final class SimpleBrain {
                 && !Actuator.overlapsPlanned(team, Blocks.itemBridge, x, y);
     }
 
+    /** 这一格四边有没有本队已经建好或在计划里的传送带桥。 */
+    private static boolean bridgeAdjacent(Team team, int x, int y) {
+        for(int dir = 0; dir < 4; dir++){
+            int nx = x + Geometry.d4x(dir), ny = y + Geometry.d4y(dir);
+            if(Vars.world.build(nx, ny) instanceof ItemBridge.ItemBridgeBuild bridge
+                    && bridge.team == team){
+                return true;
+            }
+        }
+        for(BlockPlan plan : team.data().plans){
+            if(plan.block == Blocks.itemBridge
+                    && Math.abs(plan.x - x) + Math.abs(plan.y - y) <= 1){
+                return true;
+            }
+        }
+        return false;
+    }
+
     private static Seq<int[]> perimeterCells(Box box) {
         Seq<int[]> cells = new Seq<>(8);
         for(int x = box.x0 - 1; x <= box.x1 + 1; x++){
@@ -1277,6 +1352,13 @@ public final class SimpleBrain {
      */
     private static @Nullable LayoutPlanner.Result planConveyor(Team team, Item item,
                                                                Box target, Box source) {
+        // 一次更新只有固定几次布线额度：额度用完后这一轮直接放弃，
+        // 下一轮再试，避免目标接不上时每 20 tick 跑几百次 A*。
+        if(routeBudget <= 0){
+            return null;
+        }
+        routeBudget--;
+
         int minX = Math.max(0, Math.min(target.x0, source.x0) - 24);
         int maxX = Math.min(Vars.world.width() - 1, Math.max(target.x1, source.x1) + 24);
         int minY = Math.max(0, Math.min(target.y0, source.y0) - 24);
@@ -2829,8 +2911,37 @@ public final class SimpleBrain {
         return false;
     }
 
+    // ---------------- 失败位置备忘 ----------------
+
+    private static long chainKey(Item item, int x, int y) {
+        return ((long) item.id << 48) | ((long) (x & 0xFFFFFF) << 24) | (y & 0xFFFFFF);
+    }
+
+    /** 这个位置刚失败过，先不要重试，避免每轮都撞同一堵墙。 */
+    private static boolean chainFailedRecently(Item item, int x, int y) {
+        Integer until = chainFailures.get(chainKey(item, x, y));
+        return until != null && attemptRound < until;
+    }
+
+    private static void markChainFailed(Item item, int x, int y) {
+        if(chainFailures.size() > 512){
+            chainFailures.clear();
+        }
+        chainFailures.put(chainKey(item, x, y), attemptRound + CHAIN_RETRY_ROUNDS);
+    }
+
+    /** 布线失败的钻机位置记一笔，下一轮先跳过，别在原地反复下单。 */
     private static boolean queueChain(Team team, Item item, int drillX, int drillY,
                                       LayoutPlanner.Result plan, Block drill, boolean allowMerge) {
+        boolean ok = queueChainInner(team, item, drillX, drillY, plan, drill, allowMerge);
+        if(!ok){
+            markChainFailed(item, drillX, drillY);
+        }
+        return ok;
+    }
+
+    private static boolean queueChainInner(Team team, Item item, int drillX, int drillY,
+                                           LayoutPlanner.Result plan, Block drill, boolean allowMerge) {
         if(!canQueue(team, drill, drillX, drillY, 0)){
             return false;
         }
@@ -2839,6 +2950,10 @@ public final class SimpleBrain {
             return true;
         }
         if(plan == null || !plan.ok){
+            return false;
+        }
+        // 先把整条线校验一遍：铺不下去就直接放弃，不再“先下钻机再撤回”。
+        if(!canApplyConveyorPlan(team, item, plan)){
             return false;
         }
         if(!Actuator.queue(team, drill, drillX, drillY, 0)){
@@ -2858,11 +2973,12 @@ public final class SimpleBrain {
     }
 
     /**
-     * 把布局结果写入计划：普通格铺传送带，交叉格把原传送带换成交叉器。
-     * 先整体校验，再统一下单；任何一步失败都会回滚。
+     * 只做校验、不改任何计划。
+     *
+     * 0.4.25 起在“下钻机”之前先跑一遍：以前是先下钻机再铺带，铺带失败就撤回，
+     * 目标接不上时一次更新能重复几百遍，日志里全是同一格的钻机计划。
      */
-    private static boolean applyConveyorPlan(Team team, Item item, LayoutPlanner.Result plan,
-                                             String label) {
+    private static boolean canApplyConveyorPlan(Team team, Item item, LayoutPlanner.Result plan) {
         for(LayoutPlanner.Step step : plan.steps){
             BlockPlan existing = plannedAt(team, step.x, step.y);
             if(existing != null){
@@ -2881,6 +2997,18 @@ public final class SimpleBrain {
             if(!canQueue(team, Blocks.conveyor, step.x, step.y, step.rotation)){
                 return false;
             }
+        }
+        return true;
+    }
+
+    /**
+     * 把布局结果写入计划：普通格铺传送带，交叉格把原传送带换成交叉器。
+     * 先整体校验，再统一下单；任何一步失败都会回滚。
+     */
+    private static boolean applyConveyorPlan(Team team, Item item, LayoutPlanner.Result plan,
+                                             String label) {
+        if(!canApplyConveyorPlan(team, item, plan)){
+            return false;
         }
 
         List<long[]> added = new ArrayList<>();
@@ -2919,6 +3047,33 @@ public final class SimpleBrain {
         }
 
         return true;
+    }
+
+    /**
+     * 清掉已经建不成的计划。
+     *
+     * 原版 BuilderAI 遇到放不下去的计划只会把它挪到队尾再试，永远不会删除；
+     * 地图变化、被别的东西占了位置、被敌人推平之后，这些计划就变成永久幽灵工地，
+     * 既占队列名额，又让后续布线绕着它们走。这里每轮清一次。
+     */
+    private static void reconcilePlans(Team team) {
+        var plans = team.data().plans;
+        for(int i = plans.size - 1; i >= 0; i--){
+            BlockPlan plan = plans.get(i);
+            if(plan.block == null){
+                continue;
+            }
+            Building existing = Vars.world.build(plan.x, plan.y);
+            if(existing instanceof ConstructBuild cons && cons.current == plan.block){
+                continue;
+            }
+            if(Build.validPlace(plan.block, team, plan.x, plan.y, plan.rotation)){
+                continue;
+            }
+
+            plans.removeIndex(i);
+            BeltLedger.clearCell(team, plan.x, plan.y);
+        }
     }
 
     private static @Nullable BlockPlan plannedAt(Team team, int x, int y) {
