@@ -76,6 +76,8 @@ public final class SimpleBrain {
     private static boolean noOreThisRound;
     /** 缺矿警告每阶段只记一次。 */
     private static boolean noOreLogged;
+    /** 台账清理节流：20 秒一次，避免传送带台账只增不减。 */
+    private static Interval pruneTimer = new Interval(2);
 
     private static final int SEARCH_RADIUS = 30;
     private static final int MAX_PATH = 160;
@@ -183,6 +185,7 @@ public final class SimpleBrain {
         final Interval heavyTimer = new Interval(2);
         final Interval reactionTimer = new Interval(2);
         final Interval upgradeTimer = new Interval(2);
+        final Interval pruneTimer = new Interval(2);
         int stage;
         int stageAttempts;
         int stuckTicks;
@@ -203,6 +206,7 @@ public final class SimpleBrain {
             SimpleBrain.heavyTimer = heavyTimer;
             SimpleBrain.reactionTimer = reactionTimer;
             SimpleBrain.upgradeTimer = upgradeTimer;
+            SimpleBrain.pruneTimer = pruneTimer;
             SimpleBrain.stage = stage;
             SimpleBrain.stageAttempts = stageAttempts;
             SimpleBrain.stuckTicks = stuckTicks;
@@ -345,6 +349,10 @@ public final class SimpleBrain {
         // 石墨有余量时，把早期铺的机械钻机原地升级成气动钻机（钻速约 1.5 倍）。
         if(upgradeTimer.get(0, 60f)){
             maybeUpgradeDrills(team, snapshot.core);
+        }
+        // 每 20 秒清一次传送带台账，长时间游戏也不会只增不减。
+        if(pruneTimer.get(0, 1200f)){
+            BeltLedger.prune(team);
         }
 
         if(stage >= STAGE_NAMES.length){

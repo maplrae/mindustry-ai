@@ -136,7 +136,13 @@ public final class ArmyCommander {
         float avgHealth = cmd.army == 0 ? 0f : healthSum / cmd.army;
 
         int[] enemies = {0};
-        Units.nearbyEnemies(team, core.x, core.y, THREAT_RADIUS, unit -> enemies[0]++);
+        // 半径放大到 1.7 倍：远程炮台和空军常在 420 像素外就压着核心打。
+        Units.nearbyEnemies(team, core.x, core.y, THREAT_RADIUS * 1.7f, unit -> enemies[0]++);
+        // 核心最近 5 秒确实挨打但附近没有可数单位（远程火力）时，至少算 1 个威胁，
+        // 避免威胁显示为 0，也让军队别在挨打时还以为局势平静。
+        if(enemies[0] == 0 && core.wasRecentlyDamaged()){
+            enemies[0] = 1;
+        }
         cmd.threat = enemies[0];
 
         Building enemyCore = nearestEnemyCore(team, core);

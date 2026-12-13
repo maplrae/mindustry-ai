@@ -192,12 +192,14 @@ public final class LayoutPlanner {
         int cellCount = w * h;
         int stateCount = cellCount * 5;
 
-        int[] dist = new int[stateCount];
-        int[] prev = new int[stateCount];
-        Arrays.fill(dist, INF);
-        Arrays.fill(prev, -1);
+        // 复用临时数组与堆，避免每次布线都分配几百 KB（远距离矿线尤其明显）。
+        int[] dist = scratchDist(stateCount);
+        int[] prev = scratchPrev(stateCount);
+        Arrays.fill(dist, 0, stateCount, INF);
+        Arrays.fill(prev, 0, stateCount, -1);
 
-        PriorityQueue<long[]> queue = new PriorityQueue<>((a, b) -> Long.compare(a[0], b[0]));
+        IntHeap queue = heap;
+        queue.clear();
 
         // 从目标建筑四周开始，路径最终从这些格子流入目标。
         for (int x = lane.dstX0; x <= lane.dstX1; x++) {
@@ -211,9 +213,8 @@ public final class LayoutPlanner {
 
         int goalState = -1;
         while (!queue.isEmpty()) {
-            long[] head = queue.poll();
-            int cost = (int) head[0];
-            int state = (int) head[1];
+            int cost = queue.peekCost();
+            int state = queue.popState();
             if (cost > dist[state]) {
                 continue;
             }
@@ -267,7 +268,7 @@ public final class LayoutPlanner {
                 if (nextCost < dist[nextState]) {
                     dist[nextState] = nextCost;
                     prev[nextState] = state;
-                    queue.add(new long[]{nextCost, nextState});
+                    queue.push(nextCost, nextState);
                 }
             }
         }
@@ -323,7 +324,7 @@ public final class LayoutPlanner {
     }
 
     private static void seed(Board board, Lane lane, int x, int y,
-                             int[] dist, PriorityQueue<long[]> queue) {
+                             int[] dist, IntHeap queue) {
         Cell cell = board.at(x, y);
         if (cell == null || cell.kind == BLOCKED) {
             return;
@@ -341,7 +342,108 @@ public final class LayoutPlanner {
         int state = ((y - board.minY) * board.width + (x - board.minX)) * 5 + 4;
         if (dist[state] > 0) {
             dist[state] = 0;
-            queue.add(new long[]{0, state});
+            queue.push(0, state);
+        }
+    }
+
+    // ---------------- 复用缓冲，减少 GC 压力 ----------------
+
+    private static int[] distBuf = new int[0];
+    private static int[] prevBuf = new int[0];
+    private static final IntHeap heap = new IntHeap();
+
+    private static int[] scratchDist(int size) {
+        if (distBuf.length < size) {
+            distBuf = new int[Math.max(size, distBuf.length * 2)];
+        }
+        return distBuf;
+    }
+
+    private static int[] scratchPrev(int size) {
+        if (prevBuf.length < size) {
+            prevBuf = new int[Math.max(size, prevBuf.length * 2)];
+        }
+        return prevBuf;
+    }
+
+    /** 最小堆，直接存 (cost, state)，避免每次布线 new 一堆 long[]。 */
+    private static final class IntHeap {
+        private int[] cost = new int[256];
+        private int[] state = new int[256];
+        private int size;
+
+        void clear() {
+            size = 0;
+        }
+
+        boolean isEmpty() {
+            return size == 0;
+        }
+
+        int peekCost() {
+            return cost[0];
+        }
+
+        int popState() {
+            int out = state[0];
+            size--;
+            if (size > 0) {
+                cost[0] = cost[size];
+                state[0] = state[size];
+                down(0);
+            }
+            return out;
+        }
+
+        void push(int c, int s) {
+            if (size == cost.length) {
+                int[] nc = new int[size * 2];
+                int[] ns = new int[size * 2];
+                System.arraycopy(cost, 0, nc, 0, size);
+                System.arraycopy(state, 0, ns, 0, size);
+                cost = nc;
+                state = ns;
+            }
+            cost[size] = c;
+            state[size] = s;
+            up(size);
+            size++;
+        }
+
+        private void up(int index) {
+            while (index > 0) {
+                int parent = (index - 1) / 2;
+                if (cost[parent] <= cost[index]) {
+                    break;
+                }
+                swap(parent, index);
+                index = parent;
+            }
+        }
+
+        private void down(int index) {
+            while (true) {
+                int left = index * 2 + 1;
+                if (left >= size) {
+                    return;
+                }
+                int right = left + 1;
+                int best = right < size && cost[right] < cost[left] ? right : left;
+                if (cost[index] <= cost[best]) {
+                    return;
+                }
+                swap(index, best);
+                index = best;
+            }
+        }
+
+        private void swap(int a, int b) {
+            int c = cost[a];
+            cost[a] = cost[b];
+            cost[b] = c;
+            int s = state[a];
+            state[a] = state[b];
+            state[b] = s;
         }
     }
 
