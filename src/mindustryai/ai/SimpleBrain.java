@@ -71,6 +71,10 @@ public final class SimpleBrain {
     private static int stuckTicks;
     /** 当前经济状态机阶段，供 HUD 与日志显示。 */
     private static Phase phase = Phase.BOOTSTRAP;
+    /** 本拍是否因为地图上没有对应矿而卡住；用来快速跳过该阶段。 */
+    private static boolean noOreThisRound;
+    /** 缺矿警告每阶段只记一次。 */
+    private static boolean noOreLogged;
 
     private static final int SEARCH_RADIUS = 30;
     private static final int MAX_PATH = 160;
@@ -182,6 +186,7 @@ public final class SimpleBrain {
         int stageAttempts;
         int stuckTicks;
         Phase phase = Phase.BOOTSTRAP;
+        boolean noOreLogged;
         int peakCores;
         int[] coreZones;
         int coreZoneX = Integer.MIN_VALUE, coreZoneY = Integer.MIN_VALUE;
@@ -201,6 +206,7 @@ public final class SimpleBrain {
             SimpleBrain.stageAttempts = stageAttempts;
             SimpleBrain.stuckTicks = stuckTicks;
             SimpleBrain.phase = phase;
+            SimpleBrain.noOreLogged = noOreLogged;
             SimpleBrain.peakCores = peakCores;
             SimpleBrain.coreZones = coreZones;
             SimpleBrain.coreZoneX = coreZoneX;
@@ -220,6 +226,7 @@ public final class SimpleBrain {
             this.stageAttempts = SimpleBrain.stageAttempts;
             this.stuckTicks = SimpleBrain.stuckTicks;
             this.phase = SimpleBrain.phase;
+            this.noOreLogged = SimpleBrain.noOreLogged;
             this.peakCores = SimpleBrain.peakCores;
             this.coreZones = SimpleBrain.coreZones;
             this.coreZoneX = SimpleBrain.coreZoneX;
@@ -367,6 +374,7 @@ public final class SimpleBrain {
         }
 
         boolean done;
+        noOreThisRound = false;
         try{
             done = runStage(team, snapshot.core);
         }catch(Throwable error){
@@ -380,6 +388,15 @@ public final class SimpleBrain {
                     "name", STAGE_NAMES[stage]);
             stage++;
             stageAttempts = 0;
+            noOreLogged = false;
+        }else if(noOreThisRound){
+            // 地图上没有这种矿，重试也不会成功，直接跳到下一阶段。
+            Log.warn("[mindustry-ai] @ 阶段 @（@）缺矿，跳过", team.name, stage, STAGE_NAMES[stage]);
+            JsonlLog.event("stage-skip", "team", team.name, "stage", stage,
+                    "name", STAGE_NAMES[stage], "reason", "no-ore");
+            stage++;
+            stageAttempts = 0;
+            noOreLogged = false;
         }else if(++stageAttempts > MAX_STAGE_ATTEMPTS){
             Log.warn("[mindustry-ai] @ 阶段 @（@）连续失败，跳过", team.name, stage, STAGE_NAMES[stage]);
             JsonlLog.event("stage-skip", "team", team.name, "stage", stage,
@@ -657,12 +674,47 @@ public final class SimpleBrain {
             return 0;
         }
 
+        // 地图上根本没有这种矿时，别把 300 次重试耗光，直接标记本阶段跳过。
+        if(!hasOreNearCore(team, item)){
+            if(!noOreLogged){
+                noOreLogged = true;
+                Log.warn("[mindustry-ai] @ 地图上没有 @ 矿，跳过相关阶段", team.name, item.name);
+                JsonlLog.event("stage-no-ore", "team", team.name, "item", item.name, "stage", stage);
+            }
+            noOreThisRound = true;
+            return 0;
+        }
+
         int placed = mineToBoxMultiple(team, item, target, count, Blocks.pneumaticDrill);
         if(placed < count){
             // 石墨还不够时，至少先把机械钻机铺起来。
             placed += mineToBoxMultiple(team, item, target, count - placed, Blocks.mechanicalDrill);
         }
         return placed;
+    }
+
+    /** 核心周围有没有这种矿（只扫 SEARCH_RADIUS 范围，和分矿扫描一致）。 */
+    private static boolean hasOreNearCore(Team team, Item item) {
+        CoreBuild core = team.core();
+        if(core == null){
+            return true;
+        }
+
+        int cx = core.tile.x, cy = core.tile.y;
+        for(int radius = 2; radius <= SEARCH_RADIUS; radius++){
+            for(int dx = -radius; dx <= radius; dx++){
+                for(int dy = -radius; dy <= radius; dy++){
+                    if(Math.max(Math.abs(dx), Math.abs(dy)) != radius){
+                        continue;
+                    }
+                    Tile tile = Vars.world.tile(cx + dx, cy + dy);
+                    if(tile != null && tile.drop() == item){
+                        return true;
+                    }
+                }
+            }
+        }
+        return false;
     }
 
     /**
