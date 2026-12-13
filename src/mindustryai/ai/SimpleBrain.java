@@ -1,5 +1,6 @@
 package mindustryai.ai;
 
+import arc.math.geom.Geometry;
 import arc.math.geom.Point2;
 import arc.struct.IntSeq;
 import arc.struct.Seq;
@@ -827,7 +828,7 @@ public final class SimpleBrain {
                             if(plan == null || !plan.ok){
                                 continue;
                             }
-                            if(queueChain(team, item, px, py, plan, drill)){
+                            if(queueChain(team, item, px, py, plan, drill, hasInput(team, target, item))){
                                 return true;
                             }
                         }
@@ -884,7 +885,8 @@ public final class SimpleBrain {
                             if(plan == null || !plan.ok){
                                 continue;
                             }
-                            if(queueChain(team, item, px, py, plan, Blocks.mechanicalDrill)){
+                            if(queueChain(team, item, px, py, plan, Blocks.mechanicalDrill,
+                                    hasInput(team, target, item))){
                                 JsonlLog.event("expansion", "team", team.name, "item", item.name,
                                         "x", px, "y", py);
                                 return true;
@@ -2753,9 +2755,82 @@ public final class SimpleBrain {
         return Build.validPlace(transport, team, x, y, 0);
     }
 
+    /**
+     * 多台钻机共用一条主干：在附近找一条同物品的已有传送带，
+     * 在它背面那格放路由器，钻机把矿直接倒进路由器，由路由器并进主干。
+     *
+     * 这样多台钻机不会各铺一条平行带，后续再由分配器/路由器从主干分给多台设备。
+     */
+    private static boolean tryMergeIntoTrunk(Team team, Item item, int drillX, int drillY, Block drill) {
+        int size = drill.size;
+
+        for(int radius = 1; radius <= 6; radius++){
+            for(int dx = -radius; dx <= radius; dx++){
+                for(int dy = -radius; dy <= radius; dy++){
+                    if(Math.max(Math.abs(dx), Math.abs(dy)) != radius){
+                        continue;
+                    }
+
+                    int bx = drillX + dx, by = drillY + dy;
+                    if(BeltLedger.itemAt(team, bx, by) != item){
+                        continue;
+                    }
+                    BlockPlan belt = plannedAt(team, bx, by);
+                    if(belt == null || belt.block != Blocks.conveyor){
+                        continue;
+                    }
+
+                    int rx = bx - Geometry.d4x(belt.rotation);
+                    int ry = by - Geometry.d4y(belt.rotation);
+                    if(!touches(drillX, drillY, size, rx, ry) || plannedAt(team, rx, ry) != null){
+                        continue;
+                    }
+                    if(!canQueue(team, Blocks.router, rx, ry, 0)
+                            || !canQueue(team, drill, drillX, drillY, 0)){
+                        continue;
+                    }
+
+                    if(!Actuator.queue(team, Blocks.router, rx, ry, 0)){
+                        return false;
+                    }
+                    if(!Actuator.queue(team, drill, drillX, drillY, 0)){
+                        removePlannedAt(team, rx, ry);
+                        return false;
+                    }
+
+                    Log.info("[mindustry-ai] @ @ 钻机并入主干：(@, @) -> 路由器 (@, @)",
+                            team.name, item.name, drillX, drillY, rx, ry);
+                    JsonlLog.event("belt-merge", "team", team.name, "item", item.name,
+                            "x", drillX, "y", drillY, "routerX", rx, "routerY", ry);
+                    return true;
+                }
+            }
+        }
+        return false;
+    }
+
+    /** 路由器是否与钻机占地正交相邻（钻机只往四个方向倒矿）。 */
+    private static boolean touches(int x, int y, int size, int rx, int ry) {
+        for(int dx = 0; dx < size; dx++){
+            for(int dy = 0; dy < size; dy++){
+                if(Math.abs(rx - (x + dx)) + Math.abs(ry - (y + dy)) == 1){
+                    return true;
+                }
+            }
+        }
+        return false;
+    }
+
     private static boolean queueChain(Team team, Item item, int drillX, int drillY,
-                                      LayoutPlanner.Result plan, Block drill) {
-        if(plan == null || !plan.ok || !canQueue(team, drill, drillX, drillY, 0)){
+                                      LayoutPlanner.Result plan, Block drill, boolean allowMerge) {
+        if(!canQueue(team, drill, drillX, drillY, 0)){
+            return false;
+        }
+        // 目标已经有这种料线时，新钻机用路由器并入主干，不再铺第二条平行线。
+        if(allowMerge && tryMergeIntoTrunk(team, item, drillX, drillY, drill)){
+            return true;
+        }
+        if(plan == null || !plan.ok){
             return false;
         }
         if(!Actuator.queue(team, drill, drillX, drillY, 0)){

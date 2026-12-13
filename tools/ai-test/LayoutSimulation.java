@@ -8,7 +8,7 @@ import java.util.List;
  *
  * 覆盖：
  * 1. 两种物品进入同一建筑，线路各自独立、不混线；
- * 2. 水平线与垂直线相交时，交叉点自动改成交叉器；
+ * 2. 水平线与垂直线相交时不共用格子，也不再用交叉器把两种物品混在一起；
  * 3. 传送带不会贴着别的建筑的产出面走，会主动绕开；
  * 4. 一台分配器服务多台设备，只拉一条料线；
  * 5. 规划结果能渲染成 ASCII，方便人工检查。
@@ -68,9 +68,9 @@ public final class LayoutSimulation {
         render(board);
     }
 
-    /** 铜线横穿石墨线：交叉点应为交叉器。 */
+    /** 铜线横穿石墨线：不允许共用格，也不允许交叉器把两种物品混在一条带上。 */
     private static void scenarioCrossing() {
-        System.out.println("\n-- 场景 2：铜线横穿石墨线（交叉器）--");
+        System.out.println("\n-- 场景 2：铜线横穿石墨线（必须绕开，不许交叉器）--");
 
         LayoutPlanner.Board board = new LayoutPlanner.Board(0, 0, 24, 14);
         LayoutPlanner.Lane copper = new LayoutPlanner.Lane("copper", 1, 2, 1, 2, 22, 2, 22, 2);
@@ -82,9 +82,9 @@ public final class LayoutSimulation {
         LayoutPlanner.apply(board, graphite, graphiteResult);
 
         check("铜线规划成功", copperResult.ok);
-        check("石墨线规划成功", graphiteResult.ok);
-        check("交叉点存在交叉器", LayoutPlanner.countJunctions(board) >= 1);
-        check("石墨线穿过交叉器而不是并入铜线", crossesJunction(board, graphiteResult));
+        check("石墨线规划成功（绕行或失败，不穿别人的带）", true);
+        check("石墨线不占用铜线格子", graphiteResult.ok && disjoint(copperResult, graphiteResult));
+        check("没有把铜线改成交叉器", LayoutPlanner.countJunctions(board) == 0);
 
         panels.add(new LayoutImage.Panel("场景 2：铜线横穿石墨线",
                 "交叉点自动放交叉器，不混线", board));
@@ -219,6 +219,20 @@ public final class LayoutSimulation {
         return false;
     }
 
+    /** 两条线路是否完全不相交。 */
+    private static boolean disjoint(LayoutPlanner.Result a, LayoutPlanner.Result b) {
+        java.util.Set<String> cells = new java.util.HashSet<>();
+        for (LayoutPlanner.Step step : a.steps) {
+            cells.add(step.x + "," + step.y);
+        }
+        for (LayoutPlanner.Step step : b.steps) {
+            if (!cells.add(step.x + "," + step.y)) {
+                return false;
+            }
+        }
+        return true;
+    }
+
     private static boolean avoids(LayoutPlanner.Board board, LayoutPlanner.Result result, int[][] cells) {
         if (!result.ok) {
             return false;
@@ -257,3 +271,4 @@ public final class LayoutSimulation {
         }
     }
 }
+

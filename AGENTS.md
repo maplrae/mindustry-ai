@@ -58,7 +58,8 @@ Mindustry v8（build 160.8，桌面端）Java mod，源码在 `src/mindustryai/`
 
 ## 当前状态
 
-- 最新归档：`0.4.22`（2026-12-13）。
+- 最新归档：`0.4.23`（2026-12-13）。
+- 0.4.23 修复：`LayoutPlanner.route` 把已有传送带/交叉器一律当墙（不再穿别人的带、不再放交叉器混物品），线路终点必须是空地；`tryMergeIntoTrunk` 让多钻机在主干背面放路由器并入同物品主干（`belt-merge`），目标没接料线时不合并。
 - 0.4.22 新增：`sim-maps-game.ps1` + `tools/game-map/GameMapProbe.java`，直接用 `SaveIO` / `SaveVersion` / `Blocks` / `Items` 读地图并判定（114 张：可跑 72 / 不足 42 / 失败 0，与手写解析器结论一致）。
 - 0.4.21 新增：`sim-maps.ps1` + `tools/map-sim/MapProbe.java` 纯 JDK 解析官方 `.msav`，体检 114 张地图（可跑 72 / 不足 42 / 解析失败 0）；`mineLine` 在核心 30 格内没有对应矿时直接跳过阶段（`stage-no-ore`）。
 - 0.4.20 修改：代打只在核心附近亲自开火；`AllyOrders` 把队友采矿/维修翻译成真实建造；`Difficulty` 四档（简单/标准/困难/残酷）影响工程并发、阶段间隔与进攻兵力；`Phase` 显式状态机（启动→经济→工业→军事→扩张→维持）；物流兜底只补建造（核心不出料）；`SaveLoadEvent` 读档重挂；`freebuild/ModuleLibrary` + `freebuild/FreeBuilder` 自由建造（连线走 `LayoutPlanner.route`）。

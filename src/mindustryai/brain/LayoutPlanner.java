@@ -225,8 +225,7 @@ public final class LayoutPlanner {
 
             if (adjacentToSource(lane, cx, cy)) {
                 Cell cellData = board.at(cx, cy);
-                if (cellData != null && (cellData.kind == EMPTY
-                        || (cellData.kind == BELT && lane.item.equals(cellData.item)))) {
+                if (cellData != null && cellData.kind == EMPTY) {
                     goalState = state;
                     break;
                 }
@@ -242,10 +241,6 @@ public final class LayoutPlanner {
                     || (cellData.kind == BELT && !lane.item.equals(cellData.item));
 
             for (int dir = 0; dir < 4; dir++) {
-                if (straightOnly && cameDir != 4 && dir != cameDir) {
-                    continue;
-                }
-
                 int costStep = 1;
                 if (cameDir != 4 && dir != cameDir) {
                     costStep += TURN_COST;
@@ -260,16 +255,10 @@ public final class LayoutPlanner {
                     // 不能把传送带铺进建筑内部。
                     continue;
                 }
-                if (next.kind == JUNCTION) {
-                    if (!allowJunction) {
-                        continue;
-                    }
-                    costStep += 1;
-                } else if (next.kind == BELT && !lane.item.equals(next.item)) {
-                    if (!allowJunction) {
-                        continue;
-                    }
-                    costStep += JUNCTION_COST;
+                // 已有传送带和交叉器一律当墙：从别人的带上穿过去只会断线，
+                // 改成交叉器又会把两种物品混在同一条带上，所以只能绕行或走桥。
+                if (next.kind == BELT || next.kind == JUNCTION) {
+                    continue;
                 }
 
                 int nextCell = (ny - board.minY) * w + (nx - board.minX);
