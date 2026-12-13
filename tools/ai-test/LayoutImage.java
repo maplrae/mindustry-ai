@@ -32,6 +32,30 @@ public final class LayoutImage {
     private LayoutImage() {
     }
 
+    /** 不同物品用不同颜色画，否则两条线看起来一模一样，没法判断有没有混线。 */
+    private static Color itemColor(String item) {
+        if (item == null) {
+            return BELT;
+        }
+        return switch (item) {
+            case "copper" -> new Color(0xd98b3a);
+            case "lead" -> new Color(0x9b8fc4);
+            case "graphite" -> new Color(0x8fa3b8);
+            case "silicon" -> new Color(0x7c8797);
+            case "coal" -> new Color(0x5b6472);
+            case "sand" -> new Color(0xd9c08a);
+            case "titanium" -> new Color(0x7d92d6);
+            case "metaglass" -> new Color(0xa9c7c9);
+            default -> {
+                int hash = item.hashCode();
+                yield new Color(
+                        0x80 + Math.abs(hash % 0x60),
+                        0x80 + Math.abs((hash / 7) % 0x60),
+                        0x80 + Math.abs((hash / 53) % 0x60));
+            }
+        };
+    }
+
     public record Panel(String title, String note, LayoutPlanner.Board board) {
     }
 
@@ -68,7 +92,7 @@ public final class LayoutImage {
             drawPanel(g, panel, x, y, panelWidth, boardHeight);
         }
 
-        drawLegend(g, PAD, height - LEGEND + 8, panels.get(0).board());
+        drawLegend(g, PAD, height - LEGEND + 8, panels);
 
         File file = new File(path);
         File parent = file.getParentFile();
@@ -123,7 +147,7 @@ public final class LayoutImage {
     private static Color color(LayoutPlanner.Cell cell) {
         return switch (cell.kind) {
             case LayoutPlanner.BLOCKED -> BLOCK;
-            case LayoutPlanner.BELT -> BELT;
+            case LayoutPlanner.BELT -> itemColor(cell.item);
             case LayoutPlanner.JUNCTION -> JUNCTION;
             default -> EMPTY;
         };
@@ -141,7 +165,7 @@ public final class LayoutImage {
         double dx = Math.cos(angle);
         double dy = Math.sin(angle);
 
-        g.setColor(new Color(0x2a2116));
+        g.setColor(new Color(0x14181f));
         g.setStroke(new BasicStroke(3f, BasicStroke.CAP_ROUND, BasicStroke.JOIN_ROUND));
         g.drawLine((int)(cx - dx * 7), (int)(cy - dy * 7),
                 (int)(cx + dx * 6), (int)(cy + dy * 6));
@@ -168,12 +192,28 @@ public final class LayoutImage {
         g.setStroke(new BasicStroke(1f));
     }
 
-    private static void drawLegend(Graphics2D g, int x, int y, LayoutPlanner.Board board) {
+    private static void drawLegend(Graphics2D g, int x, int y, List<Panel> panels) {
         g.setFont(font(Font.PLAIN, 13));
         int cursor = x;
 
-        cursor = legendItem(g, cursor, y, BELT, "传送带（箭头=输出方向）");
-        cursor = legendItem(g, cursor, y, JUNCTION, "交叉器（两种物品直行通过）");
+        // 图例按实际出现的物品逐个列出，两种线颜色不同才看得出有没有混线。
+        java.util.LinkedHashSet<String> items = new java.util.LinkedHashSet<>();
+        for (Panel panel : panels) {
+            LayoutPlanner.Board board = panel.board();
+            for (int ty = 0; ty < board.height; ty++) {
+                for (int tx = 0; tx < board.width; tx++) {
+                    LayoutPlanner.Cell cell = board.at(board.minX + tx, board.minY + ty);
+                    if (cell != null && cell.kind == LayoutPlanner.BELT && cell.item != null) {
+                        items.add(cell.item);
+                    }
+                }
+            }
+        }
+        for (String item : items) {
+            cursor = legendItem(g, cursor, y, itemColor(item), "传送带：" + item);
+        }
+        cursor = legendItem(g, cursor, y, BELT, "未标物品的带");
+        cursor = legendItem(g, cursor, y, JUNCTION, "交叉器（只用于同物品直行）");
         cursor = legendItem(g, cursor, y, BLOCK, "建筑 / 障碍");
         legendItem(g, cursor, y, EMPTY, "空地");
     }

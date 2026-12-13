@@ -1004,7 +1004,7 @@ public final class SimpleBrain {
     }
 
     private static boolean tryHub(Team team, Seq<Box> need, Item item, Block hub) {
-        HubSpot spot = findHubSpot(team, need, hub);
+        HubSpot spot = findHubSpot(team, need, hub, item);
         if(spot == null){
             return false;
         }
@@ -1035,11 +1035,11 @@ public final class SimpleBrain {
         return true;
     }
 
-    private static @Nullable HubSpot findHubSpot(Team team, Seq<Box> need, Block hub) {
+    private static @Nullable HubSpot findHubSpot(Team team, Seq<Box> need, Block hub, Item item) {
         for(Box box : need){
             for(int x = box.x0 - hub.size; x <= box.x1; x++){
                 for(int y = box.y0 - hub.size; y <= box.y1; y++){
-                    if(!canPlaceHub(team, hub, x, y)){
+                    if(!canPlaceHub(team, hub, x, y, item)){
                         continue;
                     }
 
@@ -1059,9 +1059,42 @@ public final class SimpleBrain {
         return null;
     }
 
-    private static boolean canPlaceHub(Team team, Block hub, int x, int y) {
+    private static boolean canPlaceHub(Team team, Block hub, int x, int y, Item item) {
         return Build.validPlace(hub, team, x, y, 0)
-                && !Actuator.overlapsPlanned(team, hub, x, y);
+                && !Actuator.overlapsPlanned(team, hub, x, y)
+                // 分配器/路由器会把收到的物品倒给所有能接的邻居；
+                // 旁边有别的物品的传送带时，那些物品就会被倒进去混带。
+                && !pollutingNeighbor(team, x, y, hub, item);
+    }
+
+    /**
+     * 一个 1x1/2x2 的分发建筑四周，有没有“别的物品”的传送带。
+     *
+     * 台账里没有记录的带（别人手铺的）也按会污染处理：宁可少一个摆放点，
+     * 也不要把铜倒进石墨线里。
+     */
+    private static boolean pollutingNeighbor(Team team, int x, int y, Block block, Item item) {
+        int x0 = x + block.sizeOffset, y0 = y + block.sizeOffset;
+        int x1 = x0 + block.size - 1, y1 = y0 + block.size - 1;
+
+        for(int tx = x0 - 1; tx <= x1 + 1; tx++){
+            for(int ty = y0 - 1; ty <= y1 + 1; ty++){
+                if(tx >= x0 && tx <= x1 && ty >= y0 && ty <= y1){
+                    continue;
+                }
+                Building neighbor = Vars.world.build(tx, ty);
+                if(neighbor == null || neighbor.team != team
+                        || neighbor.block.group != BlockGroup.transportation){
+                    continue;
+                }
+                // 交叉器没有物品归属，台账也查不到；保守当成“会串味”，不让分发建筑贴着它。
+                Item carried = BeltLedger.itemAt(team, tx, ty);
+                if(carried != item){
+                    return true;
+                }
+            }
+        }
+        return false;
     }
 
     private record HubSpot(int x, int y, Box box, int served) {
@@ -1573,7 +1606,7 @@ public final class SimpleBrain {
         return box.x0 <= x1 && box.x1 >= x0 && box.y0 <= y1 && box.y1 >= y0;
     }
 
-    /** 已知生产建筑的产出物品；钻机按脚下矿物判断。 */
+    /** 已知生产建筑的产出物品；钻机按脚下覆盖最多的矿物判断（和游戏的 dominantItem 一致）。 */
     private static @Nullable Item producerItem(Block block, int x, int y) {
         Item known = outputItem(block);
         if(known != null){
@@ -1581,14 +1614,22 @@ public final class SimpleBrain {
         }
         if(block.group == BlockGroup.drills){
             Box area = box(x, y, block);
+            int[] counts = new int[Vars.content.items().size];
+            int best = -1;
             for(int tx = area.x0; tx <= area.x1; tx++){
                 for(int ty = area.y0; ty <= area.y1; ty++){
                     Tile tile = Vars.world.tile(tx, ty);
-                    if(tile != null && tile.drop() != null){
-                        return tile.drop();
+                    if(tile == null || tile.drop() == null){
+                        continue;
+                    }
+                    int id = tile.drop().id;
+                    counts[id]++;
+                    if(best < 0 || counts[id] > counts[best]){
+                        best = id;
                     }
                 }
             }
+            return best < 0 ? null : Vars.content.item(best);
         }
         return null;
     }
@@ -2882,6 +2923,10 @@ public final class SimpleBrain {
                     }
                     if(!canQueue(team, Blocks.router, rx, ry, 0)
                             || !canQueue(team, drill, drillX, drillY, 0)){
+                        continue;
+                    }
+                    // 路由器的另外几边如果贴着别的物品的带，会把矿倒进去混带。
+                    if(pollutingNeighbor(team, rx, ry, Blocks.router, item)){
                         continue;
                     }
 

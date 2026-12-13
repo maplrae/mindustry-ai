@@ -89,7 +89,7 @@ public final class LayoutSimulation {
         check("没有把铜线改成交叉器", LayoutPlanner.countJunctions(board) == 0);
 
         panels.add(new LayoutImage.Panel("场景 2：铜线横穿石墨线",
-                "交叉点自动放交叉器，不混线", board));
+                "两种物品不共用格子，石墨线只能绕行", board));
         render(board);
     }
 
