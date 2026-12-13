@@ -34,6 +34,9 @@ New-Item -ItemType Directory -Force -Path $outputDir | Out-Null
 
 $sources = @(Get-ChildItem -Path (Join-Path $root 'src\mindustryai\brain') -Filter *.java |
     ForEach-Object { $_.FullName })
+# 操控层的纯逻辑（Order / OrderBus / Squad / SquadManager）也要能离线测试。
+$sources += @(Get-ChildItem -Path (Join-Path $root 'src\mindustryai\order') -Filter *.java |
+    ForEach-Object { $_.FullName })
 $sources += Join-Path $root 'tools\ai-test\AiBrainTest.java'
 
 [Console]::WriteLine("Compile $($sources.Count) sources -> build/ai-test")

@@ -6,6 +6,10 @@ import mindustryai.brain.BuildSituation;
 import mindustryai.brain.GridPathfinder;
 import mindustryai.brain.TinyNetwork;
 import mindustryai.brain.UnitPathfinder;
+import mindustryai.order.Order;
+import mindustryai.order.OrderBus;
+import mindustryai.order.Squad;
+import mindustryai.order.SquadManager;
 
 /**
  * 离线 AI 逻辑测试：只跑纯 Java 的 brain 包，不启动 Mindustry 进程。
@@ -41,6 +45,8 @@ public final class AiBrainTest {
         testUnitPathBlocked();
         testUnitPathNoCornerCut();
         testUnitPathNodeLimit();
+        testOrderBus();
+        testSquads();
 
         long millis = (System.nanoTime() - start) / 1_000_000;
         System.out.println();
@@ -425,6 +431,91 @@ public final class AiBrainTest {
         }catch(RuntimeException error){
             return true;
         }
+    }
+
+    /** 指令优先级、TTL、编队/全队回落、取消与非法参数。 */
+    private static void testOrderBus() {
+        section("指令总线");
+        OrderBus.resetAll();
+        int team = 200;
+        int other = 201;
+
+        Order ai = Order.ai(Order.Type.ATTACK_MOVE, 1, 100f, 100f, 5f, 0f);
+        check("AI 指令可以提交", OrderBus.submit(team, ai));
+        check("AI 指令能被取到", OrderBus.current(team, 1, 0f) == ai);
+
+        Order player = Order.player(Order.Type.HOLD, 1, 10f, 10f, 1f);
+        check("玩家指令覆盖 AI", OrderBus.submit(team, player)
+                && OrderBus.current(team, 1, 1f) == player);
+
+        Order ai2 = Order.ai(Order.Type.MOVE, 1, 5f, 5f, 5f, 2f);
+        check("AI 不能覆盖玩家指令", !OrderBus.submit(team, ai2)
+                && OrderBus.current(team, 1, 2f) == player);
+
+        Order ai3 = Order.ai(Order.Type.MOVE, 2, 0f, 0f, 5f, 0f);
+        OrderBus.submit(team, ai3);
+        check("AI 指令未到 TTL 仍有效", OrderBus.current(team, 2, 4.9f) == ai3);
+        check("AI 指令超过 TTL 自动失效", OrderBus.current(team, 2, 5.1f) == null);
+        check("玩家指令永不过期", OrderBus.current(team, 1, 999f) == player);
+
+        Order all = Order.player(Order.Type.RALLY, Order.ALL_SQUADS, 50f, 50f, 10f);
+        OrderBus.submit(team, all);
+        check("没编队指令时回落到全队指令", OrderBus.current(team, 3, 10f) == all);
+
+        Order squad3 = Order.player(Order.Type.HOLD, 3, 1f, 2f, 10f);
+        OrderBus.submit(team, squad3);
+        check("编队指令优先于全队指令", OrderBus.current(team, 3, 10f) == squad3);
+        check("exact 不回落到全队", OrderBus.exact(team, 4, 10f) == null);
+
+        Order cancel = Order.player(Order.Type.CANCEL, 3, Order.NO_POSITION,
+                Order.NO_POSITION, 10f);
+        OrderBus.submit(team, cancel);
+        check("取消只清指定编队", OrderBus.exact(team, 3, 10f) == null
+                && OrderBus.current(team, 3, 10f) == all);
+
+        Order stance = Order.playerStance(Order.Stance.DEFENSIVE, 10f);
+        OrderBus.submit(team, stance);
+        check("姿态被记录", OrderBus.stance(team) == Order.Stance.DEFENSIVE);
+        check("姿态指令不占编队槽位", OrderBus.exact(team, 1, 10f) == player);
+
+        check("teamId 越界被拒", !OrderBus.submit(-1, ai));
+        check("squad 越界会被夹到 1~4",
+                new Order(Order.Type.MOVE, 9, 0f, 0f, -1, null, null, 0f, 0f).squad == 4);
+        check("指令按队伍隔离", OrderBus.current(other, 1, 10f) == null);
+        check("接受/拒绝都有计数",
+                OrderBus.acceptedCount() > 0 && OrderBus.rejectedCount() > 0);
+
+        OrderBus.resetAll();
+    }
+
+    /** 编队归属、换队、阵亡清理与队长。 */
+    private static void testSquads() {
+        section("编队管理");
+        SquadManager.resetAll();
+        int team = 210;
+
+        Squad s1 = SquadManager.assign(team, 1, 101);
+        Squad s2 = SquadManager.assign(team, 2, 102);
+        check("编队 1/2 各有 1 个单位", s1.size() == 1 && s2.size() == 1);
+        check("队长是第一个单位", s1.leaderId() == 101);
+
+        SquadManager.assign(team, 2, 101);
+        check("换队会从原编队移除", s1.isEmpty() && SquadManager.squadIndex(101) == 2);
+
+        SquadManager.release(102);
+        check("移除单位后编队变小", s2.size() == 1 && SquadManager.squadIndex(102) == 0);
+
+        SquadManager.assign(team, 3, 103);
+        SquadManager.assign(team, 4, 104);
+        check("活跃编队数量", SquadManager.activeSquads(team) == 3);
+        check("总人数", SquadManager.total(team) == 3);
+
+        s2.leader(999);
+        check("队长只能是自己编队成员", s2.leaderId() == 101);
+
+        SquadManager.clearTeam(team);
+        check("清空队伍后人数为 0", SquadManager.total(team) == 0);
+        SquadManager.resetAll();
     }
 
     private static void section(String title) {

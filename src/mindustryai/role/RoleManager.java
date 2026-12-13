@@ -14,8 +14,11 @@ import mindustryai.ai.AllyOrders;
 import mindustryai.act.Actuator;
 import mindustryai.ai.ArmyCommander;
 import mindustryai.ai.CompanionAI;
+import mindustryai.ai.OrderExecutor;
 import mindustryai.ai.SimpleBrain;
 import mindustryai.log.JsonlLog;
+import mindustryai.order.OrderBus;
+import mindustryai.order.SquadManager;
 
 import java.util.EnumSet;
 
@@ -144,11 +147,16 @@ public final class RoleManager {
             if(player != null){
                 SimpleBrain.reset(player);
                 ArmyCommander.reset(player);
+                OrderBus.clear(player.id);
+                SquadManager.clearTeam(player.id);
             }
             if(enemy != null){
                 SimpleBrain.reset(enemy);
                 ArmyCommander.reset(enemy);
+                OrderBus.clear(enemy.id);
+                SquadManager.clearTeam(enemy.id);
             }
+            OrderExecutor.reset();
 
             Log.info("[mindustry-ai] 双方托管关闭");
             JsonlLog.event("duel-stop");
@@ -202,6 +210,14 @@ public final class RoleManager {
         }
         if(enabled.contains(Role.ALLY)){
             updateAlly();
+
+            // 队友模式下玩家队没有 ArmyCommander，编队指令仍然可以直接执行。
+            if(!enabled.contains(Role.DUEL)){
+                Team player = playerTeam();
+                if(player != null && player.core() != null){
+                    OrderExecutor.update(player);
+                }
+            }
         }
     }
 
@@ -220,6 +236,7 @@ public final class RoleManager {
 
         SimpleBrain.update(team);
         ArmyCommander.update(team);
+        OrderExecutor.update(team);
     }
 
     /** 双方托管：玩家队和敌方队各跑一份建造和军队状态。 */
@@ -234,6 +251,7 @@ public final class RoleManager {
             if(player.core() != null){
                 SimpleBrain.update(player);
                 ArmyCommander.update(player);
+                OrderExecutor.update(player);
             }
         }
 
@@ -242,6 +260,7 @@ public final class RoleManager {
             if(enemy.core() != null){
                 SimpleBrain.update(enemy);
                 ArmyCommander.update(enemy);
+                OrderExecutor.update(enemy);
             }
         }
     }
@@ -343,6 +362,9 @@ public final class RoleManager {
         AvatarManager.disable();
         SimpleBrain.reset();
         ArmyCommander.reset();
+        OrderBus.resetAll();
+        SquadManager.resetAll();
+        OrderExecutor.reset();
         timer.clear();
         wasInGame = true;
         Log.info("[mindustry-ai] 读档完成：AI 控制器已重挂，经济与军队状态重置");
@@ -362,6 +384,9 @@ public final class RoleManager {
         timer.clear();
         SimpleBrain.reset();
         ArmyCommander.reset();
+        OrderBus.resetAll();
+        SquadManager.resetAll();
+        OrderExecutor.reset();
         JsonlLog.event("role-reset");
     }
 

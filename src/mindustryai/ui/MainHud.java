@@ -1,6 +1,7 @@
 package mindustryai.ui;
 
 import arc.Events;
+import arc.Core;
 import arc.input.KeyCode;
 import arc.scene.event.Touchable;
 import arc.scene.ui.Dialog;
@@ -8,6 +9,7 @@ import arc.scene.ui.Label;
 import arc.scene.ui.TextButton;
 import arc.scene.ui.layout.Table;
 import arc.util.Nullable;
+import arc.util.Time;
 import mindustry.Vars;
 import mindustry.game.EventType.Trigger;
 import mindustry.game.Team;
@@ -18,10 +20,16 @@ import mindustryai.Difficulty;
 import mindustryai.SpeedControl;
 import mindustryai.act.Actuator;
 import mindustryai.ai.ArmyCommander;
+import mindustryai.ai.CommandInput;
+import mindustryai.ai.OrderExecutor;
 import mindustryai.ai.SimpleBrain;
 import mindustryai.map.SymmetricTestMap;
 import mindustryai.observe.Observer;
 import mindustryai.observe.TeamSnapshot;
+import mindustryai.order.Order;
+import mindustryai.order.OrderBus;
+import mindustryai.order.Squad;
+import mindustryai.order.SquadManager;
 import mindustryai.role.Role;
 import mindustryai.role.RoleManager;
 
@@ -46,6 +54,11 @@ public final class MainHud {
     private static TextButton difficultyButton;
     private static Table overlayRoot;
     private static Label overlayLabel;
+    private static TextButton commandTargetButton;
+    private static final TextButton[] squadButtons = new TextButton[5];
+    private static final Map<Order.Stance, TextButton> stanceButtons =
+            new EnumMap<>(Order.Stance.class);
+    private static Label commandStatusLabel;
 
     private MainHud() {
     }
@@ -57,6 +70,7 @@ public final class MainHud {
         installed = true;
 
         Events.run(Trigger.update, MainHud::tick);
+        Events.run(Trigger.update, MainHud::hotkeys);
 
         TextButton button = new TextButton("AI 面板", Styles.defaultt);
         button.clicked(MainHud::showDialog);
@@ -152,6 +166,63 @@ public final class MainHud {
         });
         out.cont.add(difficultyButton).size(270f, 40f).padTop(4f).row();
 
+        out.cont.image().color(arc.graphics.Color.gray).height(1f).growX().pad(8f).row();
+
+        Table command = new Table();
+        command.add(new Label("指挥（编队 1–4，快捷键 1–4）", Styles.defaultLabel))
+                .left().colspan(2).row();
+
+        commandTargetButton = new TextButton("", Styles.defaultt);
+        commandTargetButton.clicked(() -> {
+            CommandInput.toggleTargetTeam();
+            refreshDialog();
+        });
+        command.add(commandTargetButton).size(548f, 38f).pad(3f).colspan(2).row();
+
+        for (int i = 1; i <= 4; i++) {
+            int squadIndex = i;
+            TextButton button = new TextButton("", Styles.defaultt);
+            button.clicked(() -> {
+                CommandInput.selectSquad(squadIndex);
+                refreshDialog();
+            });
+            squadButtons[i] = button;
+            command.add(button).size(134f, 36f).pad(3f);
+            if (i % 4 == 0) {
+                command.row();
+            }
+        }
+
+        int stanceIndex = 0;
+        for (Order.Stance stance : Order.Stance.values()) {
+            TextButton button = new TextButton("", Styles.defaultt);
+            button.clicked(() -> {
+                CommandInput.stance(stance);
+                refreshDialog();
+            });
+            stanceButtons.put(stance, button);
+            command.add(button).size(134f, 36f).pad(3f);
+            if (++stanceIndex % 4 == 0) {
+                command.row();
+            }
+        }
+
+        command.button("集结", Styles.defaultt, CommandInput::rally).size(134f, 36f).pad(3f);
+        command.button("进攻", Styles.defaultt, CommandInput::attack).size(134f, 36f).pad(3f);
+        command.button("防守", Styles.defaultt, CommandInput::defend).size(134f, 36f).pad(3f);
+        command.button("跟随", Styles.defaultt, CommandInput::follow).size(134f, 36f).pad(3f);
+        command.row();
+        command.button("移动", Styles.defaultt, CommandInput::moveToPlayer).size(134f, 36f).pad(3f);
+        command.button("采矿", Styles.defaultt, CommandInput::mine).size(134f, 36f).pad(3f);
+        command.button("维修", Styles.defaultt, CommandInput::repair).size(134f, 36f).pad(3f);
+        command.button("取消", Styles.defaultt, CommandInput::cancel).size(134f, 36f).pad(3f);
+        command.row();
+
+        commandStatusLabel = new Label("", Styles.defaultLabel);
+        commandStatusLabel.setWrap(true);
+        command.add(commandStatusLabel).width(548f).left().colspan(2).padTop(4f).row();
+        out.cont.add(command).row();
+
         statusLabel = new Label("", Styles.defaultLabel);
         statusLabel.setWrap(true);
         out.cont.add(statusLabel).width(560f).left().padTop(8f).row();
@@ -178,6 +249,79 @@ public final class MainHud {
         refreshOverlay();
     }
 
+    /** 刷新指挥页：编队人数、当前指令、姿态高亮。 */
+    private static void refreshCommand() {
+        if (commandTargetButton == null) {
+            return;
+        }
+        if (!Vars.state.isGame()) {
+            commandTargetButton.setText("指挥：未进入游戏");
+            return;
+        }
+
+        Team target = CommandInput.team();
+        if (target == null) {
+            commandTargetButton.setText("指挥对象：无");
+            return;
+        }
+
+        boolean playerTeam = target == RoleManager.playerTeam();
+        commandTargetButton.setText("指挥对象：" + target.name
+                + (playerTeam ? "（玩家队）" : "（AI 队伍）") + " · 点击切换");
+
+        float now = Time.time;
+        for (int i = 1; i <= 4; i++) {
+            TextButton button = squadButtons[i];
+            if (button == null) {
+                continue;
+            }
+            Squad squad = SquadManager.peek(target.id, i);
+            int size = squad == null ? 0 : squad.size();
+            Order order = OrderBus.exact(target.id, i, now);
+            String mark = CommandInput.squad() == i ? "▶ " : "";
+            String type = order == null ? "" : " · " + order.type.title;
+            button.setText(mark + "编队 " + i + "（" + size + type + "）");
+        }
+
+        Order.Stance stance = OrderBus.stance(target.id);
+        for (Map.Entry<Order.Stance, TextButton> entry : stanceButtons.entrySet()) {
+            boolean active = entry.getKey() == stance;
+            entry.getValue().setText((active ? "● " : "") + entry.getKey().title);
+        }
+
+        Order order = OrderBus.current(target.id, CommandInput.squad(), now);
+        commandStatusLabel.setText("当前指令："
+                + (order == null ? "无（自动决策）" : order.describe())
+                + "  ·  " + OrderExecutor.status(target));
+    }
+
+    /** 快捷键 1–4 选编队；聊天框打开时不抢按键。 */
+    private static void hotkeys() {
+        if (!Vars.state.isGame() || Vars.ui == null) {
+            return;
+        }
+        if (Vars.ui.chatfrag != null && Vars.ui.chatfrag.shown()) {
+            return;
+        }
+
+        if (Core.input.keyTap(KeyCode.num1)) {
+            selectSquad(1);
+        } else if (Core.input.keyTap(KeyCode.num2)) {
+            selectSquad(2);
+        } else if (Core.input.keyTap(KeyCode.num3)) {
+            selectSquad(3);
+        } else if (Core.input.keyTap(KeyCode.num4)) {
+            selectSquad(4);
+        }
+    }
+
+    private static void selectSquad(int index) {
+        CommandInput.selectSquad(index);
+        if (dialog != null && dialog.isShown()) {
+            refreshDialog();
+        }
+    }
+
     private static void refreshDialog() {
         for (Role role : Role.values()) {
             TextButton button = roleButtons.get(role);
@@ -195,6 +339,8 @@ public final class MainHud {
         if (difficultyButton != null) {
             difficultyButton.setText("AI 难度：" + Difficulty.current().title);
         }
+
+        refreshCommand();
 
         if (statusLabel == null) {
             return;

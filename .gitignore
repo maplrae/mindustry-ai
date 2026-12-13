@@ -8,3 +8,6 @@ build/
 *.iml
 Thumbs.db
 .DS_Store
+
+# 临时记录（本地用，不提交）
+tmp-next-steps.md

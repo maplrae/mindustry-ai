@@ -5,6 +5,7 @@ import arc.struct.Seq;
 import arc.util.Interval;
 import arc.util.Log;
 import arc.util.Nullable;
+import arc.util.Time;
 import mindustry.Vars;
 import mindustry.ai.UnitCommand;
 import mindustry.ai.types.CommandAI;
@@ -20,6 +21,9 @@ import mindustry.world.meta.BlockFlag;
 import mindustryai.Difficulty;
 import mindustryai.brain.ArmyTactics;
 import mindustryai.log.JsonlLog;
+import mindustryai.order.Order;
+import mindustryai.order.OrderBus;
+import mindustryai.order.SquadManager;
 
 import java.util.HashMap;
 
@@ -173,6 +177,21 @@ public final class ArmyCommander {
             case GATHER -> State.GATHER;
         };
 
+        // 玩家/LLM 的全队指令优先于战术网络：进攻、坚守、集结直接覆盖决策。
+        Order cue = OrderBus.current(team.id, Order.ALL_SQUADS, Time.time);
+        if(cue != null && cue.source != Order.Source.AI && cue.type != Order.Type.STANCE){
+            State forced = switch(cue.type){
+                case ATTACK_MOVE, ATTACK_TARGET ->
+                        cmd.army > 0 && enemyCore != null ? State.ATTACK : null;
+                case HOLD -> State.DEFEND;
+                case RALLY -> State.GATHER;
+                default -> null;
+            };
+            if(forced != null){
+                next = forced;
+            }
+        }
+
         if(next != cmd.state){
             if(next == State.ATTACK){
                 cmd.waves++;
@@ -210,6 +229,14 @@ public final class ArmyCommander {
         }
 
         for(Unit unit : units){
+            // 编队有玩家/LLM 指令时，这个单位交给 OrderExecutor，自动逻辑不再覆盖。
+            int squadIndex = SquadManager.squadIndex(unit.id);
+            Order squadOrder = OrderBus.current(team.id, squadIndex, Time.time);
+            if(squadOrder != null && squadOrder.source != Order.Source.AI
+                    && squadOrder.type != Order.Type.STANCE){
+                continue;
+            }
+
             // 已经在前往重构器的单位不再接受军队指令，否则会反复打断升级。
             if(unit.command().command == UnitCommand.enterPayloadCommand){
                 if(reconstructor == null){
