@@ -1,5 +1,6 @@
 package mindustryai.ai;
 
+import arc.math.geom.Point2;
 import arc.struct.IntSeq;
 import arc.struct.Seq;
 import arc.util.Interval;
@@ -17,6 +18,7 @@ import mindustry.type.Item;
 import mindustry.world.Block;
 import mindustry.world.Build;
 import mindustry.world.Tile;
+import mindustry.world.blocks.distribution.ItemBridge;
 import mindustry.world.blocks.storage.CoreBlock;
 import mindustry.world.blocks.storage.CoreBlock.CoreBuild;
 import mindustry.world.blocks.production.Drill.DrillBuild;
@@ -110,6 +112,12 @@ public final class SimpleBrain {
     private static final int UPGRADE_GRAPHITE_RESERVE = 100;
     /** 每轮最多升级几台，避免一次把石墨花光。 */
     private static final int UPGRADE_BATCH = 2;
+    /** 太阳能板目标数量。单块 0.12 电力，主要用来补电网待机损耗。 */
+    private static final int SOLAR_TARGET = 8;
+    /** Lancer 目标数量。2x2、6 电力、无弹药，后期对地远程炮塔。 */
+    private static final int LANCER_TARGET = 2;
+    /** 前线防御墙目标数量，中段留门给己方地面单位出入。 */
+    private static final int WALL_TARGET = 10;
 
     private static final String[] STAGE_NAMES = {
             "铜矿线", "铅矿线", "石墨压机", "压机煤线",
@@ -126,7 +134,8 @@ public final class SimpleBrain {
             "电池组", "前推电网", "前线电弧炮群", "钛矿线",
             "双管炮", "双管弹药线", "第二地面工厂", "地面工厂补给",
             "第二空军工厂", "空军工厂补给", "多钻头（铜铅）", "多钻头（煤沙）",
-            "气动钻机", "第二 T2 重构器", "第二重构器补给"
+            "气动钻机", "第二 T2 重构器", "第二重构器补给",
+            "太阳能", "Lancer 炮塔", "前线防御墙"
     };
 
     // 静态工作区：update() 时由当前队伍的状态换入，所有建造逻辑仍然只写这些字段。
@@ -374,8 +383,8 @@ public final class SimpleBrain {
             case 13 -> ensureStructure(team, coreBox, Blocks.scatter, false, 4, 8)
                     && ensureStructureCount(team, Blocks.duo, 2, coreBox, false, 2, 6);
             // 散射炮要铅，双管要铜；两条弹药线一起接。
-            case 14 -> mineInputLine(team, Blocks.scatter, 1, Items.lead)
-                    && feedTurrets(team, Blocks.duo, Items.copper, 1);
+            case 14 -> mineInputLine(team, Blocks.scatter, Items.lead)
+                    && feedTurrets(team, Blocks.duo, Items.copper);
             // M3：电力扩容 -> 电网扩展 -> 维修覆盖 -> 远距离分矿 -> 第二核心 -> 分矿矿线
             case 15 -> ensureGenerators(team, core, GENERATOR_TARGET);
             case 16 -> ensurePowerNodes(team, core);
@@ -401,18 +410,18 @@ public final class SimpleBrain {
             case 28 -> mineToBox(team, Items.copper, coreBox);
             case 29 -> mineToBox(team, Items.lead, coreBox);
             case 30 -> ensureStructureCount(team, Blocks.graphitePress, 2, coreBox, false, 2, 6);
-            case 31 -> mineInputLine(team, Blocks.graphitePress, 1, Items.coal);
+            case 31 -> mineInputLine(team, Blocks.graphitePress, Items.coal);
             case 32 -> ensureStructureCount(team, Blocks.siliconSmelter, 2, coreBox, false, 2, 6);
-            case 33 -> mineInputLine(team, Blocks.siliconSmelter, 2, Items.sand);
-            case 34 -> mineInputLine(team, Blocks.siliconSmelter, 2, Items.coal);
-            case 35 -> ensureKiln(team, core);
+            case 33 -> mineInputLine(team, Blocks.siliconSmelter, Items.sand);
+            case 34 -> mineInputLine(team, Blocks.siliconSmelter, Items.coal);
+            case 35 -> ensureKiln(team);
             case 36 -> kilnInput(team, core, Items.sand);
             case 37 -> kilnInput(team, core, Items.lead);
             case 38 -> kilnOutput(team, core);
             case 39 -> ensurePump(team, core);
-            case 40 -> ensureSteamGenerator(team);
+            case 40 -> ensureSteamGenerator(team, core);
             // 蒸汽发电机烧煤 + 水，两条输入都要接。
-            case 41 -> mineInputLine(team, Blocks.steamGenerator, 1, Items.coal);
+            case 41 -> mineInputLine(team, Blocks.steamGenerator, Items.coal);
             case 42 -> ensureWaterPipe(team, core);
             case 43 -> ensureStructuresNearNodes(team, Blocks.battery, BATTERY_TARGET);
             case 44 -> ensureFrontPower(team, core);
@@ -420,13 +429,13 @@ public final class SimpleBrain {
             case 46 -> ensureTitaniumLine(team, core);
             // 0.4.6：先造双管炮并接铜弹药，再扩工厂、钻头与 T2。
             case 47 -> ensureStructureCount(team, Blocks.duo, DUO_TARGET, coreBox, false, 2, 6);
-            case 48 -> feedTurrets(team, Blocks.duo, Items.copper, 1);
+            case 48 -> feedTurrets(team, Blocks.duo, Items.copper);
             case 49 -> ensureStructureCount(team, Blocks.groundFactory, FACTORY_TARGET,
                     powerReference(team, core), false, 2, 6);
-            case 50 -> feedFactories(team, Blocks.groundFactory, 2);
+            case 50 -> feedFactories(team, Blocks.groundFactory, Items.silicon, Items.lead);
             case 51 -> ensureStructureCount(team, Blocks.airFactory, FACTORY_TARGET,
                     powerReference(team, core), false, 2, 6);
-            case 52 -> feedFactories(team, Blocks.airFactory, 1);
+            case 52 -> feedFactories(team, Blocks.airFactory, Items.silicon);
             case 53 -> ensureDrillCount(team, Items.copper, 3, coreBox)
                     && ensureDrillCount(team, Items.lead, 3, coreBox);
             case 54 -> ensureDrillCount(team, Items.coal, 2, coreBox)
@@ -436,6 +445,13 @@ public final class SimpleBrain {
             case 56 -> ensureStructureCount(team, Blocks.additiveReconstructor,
                     RECONSTRUCTOR_TARGET, powerReference(team, core), false, 2, 6);
             case 57 -> feedReconstructors(team);
+            // 0.4.18：太阳能补电网待机损耗，Lancer 补后期对地火力，最后围一圈前线墙。
+            // 先确认电网节点还在，节点被拆光时先补节点，太阳能/Lancer 才有地方接电。
+            case 58 -> ensurePowerNodes(team, core)
+                    && ensureStructuresNearNodes(team, Blocks.solarPanel, SOLAR_TARGET);
+            case 59 -> ensurePowerNodes(team, core)
+                    && ensureStructuresNearNodes(team, Blocks.lancer, LANCER_TARGET);
+            case 60 -> ensureFrontWalls(team, core);
             default -> true;
         };
     }
@@ -508,6 +524,16 @@ public final class SimpleBrain {
                 break;
             }
             missing -= placeStructures(team, node, block, true, 1, 3, Math.min(missing, BATCH));
+        }
+
+        // 节点四周被电弧炮/维修器占满时，放宽到节点供电范围内继续找位置。
+        if(missing > 0){
+            for(Box node : nodes){
+                if(missing <= 0){
+                    break;
+                }
+                missing -= placeStructures(team, node, block, false, 2, 4, Math.min(missing, BATCH));
+            }
         }
 
         return countStructures(team, block) >= target;
@@ -780,7 +806,7 @@ public final class SimpleBrain {
         return false;
     }
 
-    /** 电力扩容：保证地图上有足够多的发电机，并给最新的一台接上煤线。 */
+    /** 电力扩容：保证地图上有足够多的发电机，并给缺煤的发电机接上煤线。 */
     private static boolean ensureGenerators(Team team, CoreBuild core, int target) {
         Seq<Box> generators = structureBoxes(team, Blocks.combustionGenerator);
 
@@ -793,9 +819,14 @@ public final class SimpleBrain {
             return false;
         }
 
+        return feedGenerators(team);
+    }
+
+    /** 给所有缺煤的发电机补线；多台相邻时共用一个分配器。 */
+    private static boolean feedGenerators(Team team) {
         Seq<Box> need = new Seq<>();
-        for(Box generator : generators){
-            if(!hasConveyorInput(team, generator)){
+        for(Box generator : structureBoxes(team, Blocks.combustionGenerator)){
+            if(!hasInput(team, generator, Items.coal)){
                 need.add(generator);
             }
         }
@@ -939,17 +970,16 @@ public final class SimpleBrain {
 
         if(item != null && transport == Blocks.conveyor){
             LayoutPlanner.Result plan = planConveyor(team, item, target, source);
-            if(plan == null || !plan.ok){
-                return false;
+            if(plan != null && plan.ok && applyConveyorPlan(team, item, plan, label)){
+                Log.info("[mindustry-ai] @ @：@ 格（@ 单物品线）", team.name, label, plan.length,
+                        item.name);
+                JsonlLog.event("factory-link", "team", team.name, "source", label,
+                        "blocks", plan.length, "item", item.name);
+                return true;
             }
-            if(!applyConveyorPlan(team, item, plan, label)){
-                return false;
-            }
-            Log.info("[mindustry-ai] @ @：@ 格（@ 单物品线）", team.name, label, plan.length,
-                    item.name);
-            JsonlLog.event("factory-link", "team", team.name, "source", label,
-                    "blocks", plan.length, "item", item.name);
-            return true;
+
+            // 普通传送带绕不过去时，再用一对传送带桥跨水/跨障碍。
+            return tryBridgeConnection(team, item, source, target, label);
         }
 
         int[] path = findPath(team, target, source, transport);
@@ -984,6 +1014,154 @@ public final class SimpleBrain {
         JsonlLog.event("factory-link", "team", team.name, "source", label,
                 "blocks", path.length);
         return true;
+    }
+
+    // ---------------- 传送带桥：跨水 / 跨障碍 ----------------
+
+    /**
+     * 普通传送带规划失败后的兜底：在源建筑和目标建筑外侧找一对直线距离 1~4 格的
+     * 传送带桥（`Blocks.itemBridge`），两端各接一条普通传送带。
+     *
+     * 桥带用 BlockPlan 的 config 记录相对位置，施工完成后由 ConstructBlock 调
+     * playerPlaced 自动建立链接；这里只规划，不直接改地图。
+     */
+    private static boolean tryBridgeConnection(Team team, Item item, Box source, Box target,
+                                                String label) {
+        if(team.data().plans.size >= PLAN_LIMIT - 8){
+            return false;
+        }
+
+        Seq<int[]> fromCells = perimeterCells(source);
+        Seq<int[]> toCells = perimeterCells(target);
+        float sourceX = centerX(source), sourceY = centerY(source);
+        float targetX = centerX(target), targetY = centerY(target);
+        int attempts = 0;
+
+        for(int[] from : fromCells){
+            if(!bridgePlaceable(team, from[0], from[1])){
+                continue;
+            }
+            for(int[] to : toCells){
+                if(from[0] != to[0] && from[1] != to[1]){
+                    continue;
+                }
+                int distance = Math.abs(from[0] - to[0]) + Math.abs(from[1] - to[1]);
+                if(distance < 2 || distance > ((ItemBridge)Blocks.itemBridge).range){
+                    continue;
+                }
+                if(!bridgePlaceable(team, to[0], to[1])){
+                    continue;
+                }
+
+                // 桥不能架在源/目标建筑背面，否则物品从错误一侧进了桥，桥会拒收。
+                float dx = to[0] - from[0], dy = to[1] - from[1];
+                if((from[0] - sourceX) * dx + (from[1] - sourceY) * dy < 0){
+                    continue;
+                }
+                if((to[0] - targetX) * -dx + (to[1] - targetY) * -dy < 0){
+                    continue;
+                }
+
+                // 中间全是可铺传送带的平地时不值得用桥，直接用普通线就好。
+                if(!hasBlockedBetween(team, from, to)){
+                    continue;
+                }
+                if(++attempts > 24){
+                    return false;
+                }
+
+                int before = team.data().plans.size;
+                if(!Actuator.queue(team, Blocks.itemBridge, from[0], from[1], 0,
+                        new Point2(to[0] - from[0], to[1] - from[1]))){
+                    continue;
+                }
+                if(!Actuator.queue(team, Blocks.itemBridge, to[0], to[1], 0)){
+                    rollbackPlans(team, before);
+                    continue;
+                }
+
+                Box fromBox = box(from[0], from[1], Blocks.itemBridge);
+                Box toBox = box(to[0], to[1], Blocks.itemBridge);
+                // 桥直接贴着建筑时不需要再接一条传送带，建筑会直接进出货。
+                boolean preTouches = touches(source, fromBox);
+                boolean postTouches = touches(target, toBox);
+                LayoutPlanner.Result preBridge = preTouches
+                        ? null : planConveyor(team, item, fromBox, source);
+                LayoutPlanner.Result postBridge = postTouches
+                        ? null : planConveyor(team, item, target, toBox);
+
+                if((preBridge != null && (!preBridge.ok || !onlyNewCells(team, preBridge)))
+                        || (postBridge != null && (!postBridge.ok || !onlyNewCells(team, postBridge)))
+                        || (preBridge != null
+                                && !applyConveyorPlan(team, item, preBridge, label + " 桥前"))
+                        || (postBridge != null
+                                && !applyConveyorPlan(team, item, postBridge, label + " 桥后"))){
+                    rollbackPlans(team, before);
+                    continue;
+                }
+
+                Log.info("[mindustry-ai] @ @：桥带 (@, @) -> (@, @)，@ 格",
+                        team.name, label, from[0], from[1], to[0], to[1], distance);
+                JsonlLog.event("bridge-link", "team", team.name, "source", label,
+                        "fromX", from[0], "fromY", from[1], "toX", to[0], "toY", to[1],
+                        "length", distance, "item", item.name);
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    private static boolean bridgePlaceable(Team team, int x, int y) {
+        return Build.validPlace(Blocks.itemBridge, team, x, y, 0)
+                && !Actuator.overlapsPlanned(team, Blocks.itemBridge, x, y);
+    }
+
+    private static Seq<int[]> perimeterCells(Box box) {
+        Seq<int[]> cells = new Seq<>(8);
+        for(int x = box.x0 - 1; x <= box.x1 + 1; x++){
+            cells.add(new int[]{x, box.y0 - 1});
+            cells.add(new int[]{x, box.y1 + 1});
+        }
+        for(int y = box.y0; y <= box.y1; y++){
+            cells.add(new int[]{box.x0 - 1, y});
+            cells.add(new int[]{box.x1 + 1, y});
+        }
+        return cells;
+    }
+
+    /** 两个桥位之间至少有一格铺不了普通传送带，桥才有意义。 */
+    private static boolean hasBlockedBetween(Team team, int[] from, int[] to) {
+        int dx = Integer.signum(to[0] - from[0]);
+        int dy = Integer.signum(to[1] - from[1]);
+        int x = from[0] + dx, y = from[1] + dy;
+
+        while(x != to[0] || y != to[1]){
+            if(!Build.validPlace(Blocks.conveyor, team, x, y, 0)
+                    || Actuator.overlapsPlanned(team, Blocks.conveyor, x, y)){
+                return true;
+            }
+            x += dx;
+            y += dy;
+        }
+        return false;
+    }
+
+    /** 桥前/桥后两条线都只允许铺新格子，避免和已有交叉器/传送带互相覆盖。 */
+    private static boolean onlyNewCells(Team team, LayoutPlanner.Result plan) {
+        for(LayoutPlanner.Step step : plan.steps){
+            if(plannedAt(team, step.x, step.y) != null){
+                return false;
+            }
+        }
+        return true;
+    }
+
+    private static void rollbackPlans(Team team, int count) {
+        while(team.data().plans.size > count){
+            BlockPlan plan = team.data().plans.removeLast();
+            BeltLedger.clearCell(team, plan.x, plan.y);
+        }
     }
 
     // ---------------- 单物品产线布局 ----------------
@@ -1318,12 +1496,11 @@ public final class SimpleBrain {
             return;
         }
 
-        // 工厂被拆后重建时，原来的铅线/硅线也会一起没掉，需要重新接。
-        Box factory = structureBox(team, Blocks.groundFactory);
-        if(factory != null && conveyorInputCount(team, factory) < 2){
-            boolean queued = mineToBox(team, Items.lead, factory);
-            queued |= connectStructures(team, Blocks.siliconSmelter, factory);
-            if(queued){
+        // 工厂被拆后重建时，原来的铅线/硅线也会一起没掉，需要按物品重新接。
+        if(structureBox(team, Blocks.groundFactory) != null){
+            int before = team.data().plans.size;
+            feedFactories(team, Blocks.groundFactory, Items.silicon, Items.lead);
+            if(team.data().plans.size > before){
                 return;
             }
         }
@@ -1334,9 +1511,12 @@ public final class SimpleBrain {
                 && placeStructure(team, powerReference(team, core), Blocks.airFactory, false, 2, 6)){
             return;
         }
-        if(airFactory != null && conveyorInputCount(team, airFactory) < 1
-                && connectStructures(team, Blocks.siliconSmelter, airFactory)){
-            return;
+        if(airFactory != null){
+            int before = team.data().plans.size;
+            feedFactories(team, Blocks.airFactory, Items.silicon);
+            if(team.data().plans.size > before){
+                return;
+            }
         }
 
         Box reconstructor = structureBox(team, Blocks.additiveReconstructor);
@@ -1344,10 +1524,10 @@ public final class SimpleBrain {
                 && placeStructure(team, powerReference(team, core), Blocks.additiveReconstructor, false, 2, 6)){
             return;
         }
-        if(reconstructor != null && conveyorInputCount(team, reconstructor) < 2){
-            boolean queued = connectStructures(team, Blocks.siliconSmelter, reconstructor);
-            queued |= connectStructures(team, Blocks.graphitePress, reconstructor);
-            if(queued){
+        if(reconstructor != null){
+            int before = team.data().plans.size;
+            feedReconstructors(team);
+            if(team.data().plans.size > before){
                 return;
             }
         }
@@ -1360,9 +1540,12 @@ public final class SimpleBrain {
 
         Box coreBox = box(core.tile.x, core.tile.y, core.block);
 
-        if(countStructures(team, Blocks.combustionGenerator) < GENERATOR_TARGET
-                && placeStructure(team, coreBox, Blocks.combustionGenerator, true, 1, 4)){
-            return;
+        if(countStructures(team, Blocks.combustionGenerator) < POWER_EXPANSION_TARGET){
+            int before = team.data().plans.size;
+            ensureGenerators(team, core, POWER_EXPANSION_TARGET);
+            if(team.data().plans.size > before){
+                return;
+            }
         }
         if(structureBox(team, Blocks.groundFactory) == null
                 && placeStructure(team, coreBox, Blocks.groundFactory, true, 1, 5)){
@@ -1370,6 +1553,12 @@ public final class SimpleBrain {
         }
         if(countStructures(team, Blocks.powerNode) < POWER_NODE_TARGET
                 && ensurePowerNodes(team, core)){
+            return;
+        }
+        // 前线电网节点被拆后沿着原方向补回去，别让前线电弧炮失去供电。
+        int beforeFrontPower = team.data().plans.size;
+        ensureFrontPower(team, core);
+        if(team.data().plans.size > beforeFrontPower){
             return;
         }
 
@@ -1407,23 +1596,66 @@ public final class SimpleBrain {
                 && placeStructure(team, coreBox, Blocks.siliconSmelter, true, 1, 6)){
             return;
         }
-        if(waterAvailable(core)){
-            if(structureBox(team, Blocks.kiln) == null
-                    && placeStructureNearAnyNode(team, Blocks.kiln, true, 1, 4)){
+        // 压机/熔炉的煤、沙、铅线被拆后也按物品补回来；每轮只下一单，避免维护时一次花光材料。
+        for(Box press : structureBoxes(team, Blocks.graphitePress)){
+            if(!hasInput(team, press, Items.coal) && mineToBox(team, Items.coal, press)){
                 return;
             }
+        }
+        for(Box smelter : structureBoxes(team, Blocks.siliconSmelter)){
+            if(!hasInput(team, smelter, Items.sand)
+                    && mineToBox(team, Items.sand, smelter)){
+                return;
+            }
+            if(!hasInput(team, smelter, Items.coal)
+                    && mineToBox(team, Items.coal, smelter)){
+                return;
+            }
+        }
+
+        // 窑炉只吃沙 + 铅，不吃水；水源只影响后面的抽水泵和蒸汽发电机。
+        Box kiln = structureBox(team, Blocks.kiln);
+        if(kiln == null){
+            if(placeStructureNearAnyNode(team, Blocks.kiln, true, 1, 4)){
+                return;
+            }
+        }else{
+            if(!hasInput(team, kiln, Items.sand) && mineToBox(team, Items.sand, kiln)){
+                return;
+            }
+            if(!hasInput(team, kiln, Items.lead) && mineToBox(team, Items.lead, kiln)){
+                return;
+            }
+        }
+
+        if(waterAvailable(core)){
             Box pump = structureBox(team, Blocks.mechanicalPump);
             if(pump == null && ensurePump(team, core)){
                 return;
             }
             Box steam = structureBox(team, Blocks.steamGenerator);
-            if(steam == null && ensureSteamGenerator(team)){
+            if(steam == null && ensureSteamGenerator(team, core)){
                 return;
             }
-            if(steam != null && conveyorInputCount(team, steam) < 1
+            if(steam != null && !hasInput(team, steam, Items.coal)
                     && mineToBox(team, Items.coal, steam)){
                 return;
             }
+            if(pump != null && steam != null && ensureWaterPipe(team, core)){
+                return;
+            }
+        }
+
+        // 发电机被拆了一条煤线就补一条；缺电插队时也会走这里。
+        int beforeGeneratorFeed = team.data().plans.size;
+        feedGenerators(team);
+        if(team.data().plans.size > beforeGeneratorFeed){
+            return;
+        }
+        // 散射炮的铅弹线被拆后补回来。
+        Box scatter = structureMissingInput(team, Blocks.scatter, Items.lead);
+        if(scatter != null && feedFromDrill(team, Items.lead, scatter)){
+            return;
         }
 
         // 0.4.6：双管炮、第二工厂、第二重构器被拆后补建，并保证双管一直有铜弹药。
@@ -1431,8 +1663,9 @@ public final class SimpleBrain {
                 && placeStructures(team, coreBox, Blocks.duo, false, 2, 6, BATCH) > 0){
             return;
         }
-        Box duo = structureWithInputs(team, Blocks.duo, 1);
-        if(duo != null && feedFromDrill(team, Items.copper, duo)){
+        int beforeDuoFeed = team.data().plans.size;
+        feedTurrets(team, Blocks.duo, Items.copper);
+        if(team.data().plans.size > beforeDuoFeed){
             return;
         }
         if(countStructures(team, Blocks.groundFactory) < FACTORY_TARGET
@@ -1448,6 +1681,19 @@ public final class SimpleBrain {
         if(countStructures(team, Blocks.additiveReconstructor) < RECONSTRUCTOR_TARGET
                 && placeStructure(team, powerReference(team, core), Blocks.additiveReconstructor,
                 false, 2, 6)){
+            return;
+        }
+
+        // 0.4.18：太阳能、Lancer 和前线墙被拆后补建。
+        if(countStructures(team, Blocks.solarPanel) < SOLAR_TARGET
+                && ensureStructuresNearNodes(team, Blocks.solarPanel, SOLAR_TARGET)){
+            return;
+        }
+        if(countStructures(team, Blocks.lancer) < LANCER_TARGET
+                && ensureStructuresNearNodes(team, Blocks.lancer, LANCER_TARGET)){
+            return;
+        }
+        if(wallCount(team) < WALL_TARGET && ensureFrontWalls(team, core)){
             return;
         }
     }
@@ -1490,21 +1736,26 @@ public final class SimpleBrain {
         return null;
     }
 
-    /** 目标建筑边上是否已经有朝着它输入的传送带（建筑或计划）。 */
-    private static boolean hasConveyorInput(Team team, Box box) {
-        return conveyorInputCount(team, box) > 0;
+    /** 目标建筑是否有一条运指定物品的输入线（分配器/路由器转接也算）。 */
+    private static boolean hasInput(Team team, Box box, Item item) {
+        return conveyorInputCount(team, box, item) > 0;
     }
 
-    /** 统计目标建筑四周有多少条朝内的传送带，用来判断工厂的两条输入线是否还在。 */
-    private static int conveyorInputCount(Team team, Box box) {
-        int count = directConveyorInputCount(team, box);
+    /**
+     * 统计目标建筑四周朝内的输入线。
+     *
+     * item 不为空时只数台账里运这种物品的传送带，避免“两条沙线”被误判成
+     * “沙 + 煤都接好了”。旧存档没有台账时退化为不区分物品，宁可少补一次。
+     */
+    private static int conveyorInputCount(Team team, Box box, @Nullable Item item) {
+        int count = directConveyorInputCount(team, box, item);
         if(count > 0){
             return count;
         }
 
-        // 贴着分配器/路由器也算有输入，前提是分配器自己已经接上料线。
+        // 贴着分配器/路由器也算有输入，前提是分配器自己已经接上这种料线。
         for(Box hub : hubBoxes(team)){
-            if(touches(box, hub) && directConveyorInputCount(team, hub) > 0){
+            if(touches(box, hub) && directConveyorInputCount(team, hub, item) > 0){
                 return 1;
             }
         }
@@ -1512,7 +1763,7 @@ public final class SimpleBrain {
     }
 
     /** 只统计直接朝目标输入的传送带，不递归分配器。 */
-    private static int directConveyorInputCount(Team team, Box box) {
+    private static int directConveyorInputCount(Team team, Box box, @Nullable Item item) {
         int count = 0;
 
         for(int x = box.x0 - 1; x <= box.x1 + 1; x++){
@@ -1529,19 +1780,58 @@ public final class SimpleBrain {
                 Tile tile = Vars.world.tile(x, y);
                 if(tile != null && tile.block() == Blocks.conveyor
                         && tile.build != null && tile.build.rotation == direction){
-                    count++;
+                    if(beltCarries(team, x, y, item)){
+                        count++;
+                    }
                     continue;
                 }
                 for(BlockPlan plan : team.data().plans){
                     if(plan.block == Blocks.conveyor && plan.x == x && plan.y == y
                             && plan.rotation == direction){
-                        count++;
+                        if(beltCarries(team, x, y, item)){
+                            count++;
+                        }
                         break;
                     }
                 }
             }
         }
         return count;
+    }
+
+    /**
+     * 这条传送带是否在运指定物品。
+     *
+     * 台账里没有记录的旧传送带（读档后、玩家手铺）按“可能运这种物品”处理，
+     * 宁可少补一条线，也不要每次维护都重复铺一条并行传送带。
+     */
+    private static boolean beltCarries(Team team, int x, int y, @Nullable Item item) {
+        if(item == null){
+            return true;
+        }
+        Item carried = BeltLedger.itemAt(team, x, y);
+        return carried == null || carried == item;
+    }
+
+    /** 建筑四周是否已经贴着某种建筑（比如水管）。 */
+    private static boolean hasAdjacentBlock(Team team, Box box, Block block) {
+        for(int x = box.x0 - 1; x <= box.x1 + 1; x++){
+            for(int y = box.y0 - 1; y <= box.y1 + 1; y++){
+                if(x >= box.x0 && x <= box.x1 && y >= box.y0 && y <= box.y1){
+                    continue;
+                }
+                Tile tile = Vars.world.tile(x, y);
+                if(tile != null && tile.block() == block){
+                    return true;
+                }
+                for(BlockPlan plan : team.data().plans){
+                    if(plan.block == block && plan.x == x && plan.y == y){
+                        return true;
+                    }
+                }
+            }
+        }
+        return false;
     }
 
     /** 已建成或已计划的分配器/路由器。 */
@@ -1595,26 +1885,45 @@ public final class SimpleBrain {
         return count;
     }
 
-    /** 找到第一个还缺输入传送带的同类建筑。 */
-    private static @Nullable Box structureWithInputs(Team team, Block block, int required) {
+    /** 找到第一个缺少指定物品输入线的同类建筑。 */
+    private static @Nullable Box structureMissingInput(Team team, Block block, Item... items) {
         for(Box box : structureBoxes(team, block)){
-            if(conveyorInputCount(team, box) < required){
-                return box;
+            for(Item item : items){
+                if(!hasInput(team, box, item)){
+                    return box;
+                }
             }
         }
         return null;
     }
 
-    /** 给“还缺输入线”的同类建筑接一条矿线，全部接满时返回 true。 */
-    private static boolean mineInputLine(Team team, Block block, int required, Item item) {
-        Box target = structureWithInputs(team, block, required);
-        if(target == null){
-            return true;
-        }
-
+    /** 给“还缺某种料”的同类建筑接矿线，全部接满时返回 true。 */
+    private static boolean mineInputLine(Team team, Block block, Item item) {
+        boolean missing = false;
         int drills = item == Items.coal ? COAL_LINE_DRILLS
                 : item == Items.sand ? SAND_LINE_DRILLS : 1;
-        return mineLine(team, item, target, drills) > 0;
+
+        // 一次只接一条，但要从所有缺料建筑里找能接上的那台；
+        // 只有全部接满才让阶段通过，避免第二台熔炉/压机建好后永远缺料。
+        for(Box target : structureBoxes(team, block)){
+            if(hasInput(team, target, item)){
+                continue;
+            }
+            missing = true;
+            if(mineLine(team, item, target, drills) > 0){
+                return !hasMissingInput(team, block, item);
+            }
+        }
+        return !missing;
+    }
+
+    private static boolean hasMissingInput(Team team, Block block, Item item) {
+        for(Box box : structureBoxes(team, block)){
+            if(!hasInput(team, box, item)){
+                return true;
+            }
+        }
+        return false;
     }
 
     // ---------------- 水线：玻璃窑炉 -> 抽水泵 -> 蒸汽发电机 ----------------
@@ -1669,28 +1978,27 @@ public final class SimpleBrain {
         return false;
     }
 
-    private static boolean ensureKiln(Team team, CoreBuild core) {
-        if(!waterAvailable(core)){
-            Log.info("[mindustry-ai] @ 没有水面，跳过蒸汽发电与水线", team.name);
-            JsonlLog.event("water-none", "team", team.name);
-            return true;
-        }
+    /**
+     * 玻璃窑炉：2x2、0.6 电力、沙 + 铅 -> 玻璃，不吃水。
+     * 源码里只有抽水泵和蒸汽发电机需要水，窑炉本身不需要。
+     */
+    private static boolean ensureKiln(Team team) {
         // 窑炉需要接电，必须贴着电力节点建。
         return placeStructureNearAnyNode(team, Blocks.kiln, true, 1, 4);
     }
 
     private static boolean kilnInput(Team team, CoreBuild core, Item item) {
-        if(!waterAvailable(core)){
+        Box kiln = structureBox(team, Blocks.kiln);
+        if(kiln == null){
             return true;
         }
-        Box kiln = structureBox(team, Blocks.kiln);
-        return kiln == null || mineToBox(team, item, kiln);
+        if(hasInput(team, kiln, item)){
+            return true;
+        }
+        return mineToBox(team, item, kiln);
     }
 
     private static boolean kilnOutput(Team team, CoreBuild core) {
-        if(!waterAvailable(core)){
-            return true;
-        }
         if(structureBox(team, Blocks.kiln) == null){
             return true;
         }
@@ -1731,8 +2039,14 @@ public final class SimpleBrain {
         return true;
     }
 
-    private static boolean ensureSteamGenerator(Team team) {
+    private static boolean ensureSteamGenerator(Team team, CoreBuild core) {
         if(structureBox(team, Blocks.steamGenerator) != null){
+            return true;
+        }
+        // 蒸汽发电机要水；没有水面时直接跳过，别建一台永远不工作的发电机。
+        if(!waterAvailable(core)){
+            Log.info("[mindustry-ai] @ 没有水面，跳过蒸汽发电机", team.name);
+            JsonlLog.event("water-none", "team", team.name);
             return true;
         }
         // 蒸汽发电机是电源，必须贴着电力节点才能把电送进电网。
@@ -1745,6 +2059,11 @@ public final class SimpleBrain {
         if(pump == null || generator == null){
             return true;
         }
+        // 两端都已经有水管就别重复铺线，否则维护阶段会一圈一圈加并行管道。
+        if(hasAdjacentBlock(team, pump, Blocks.conduit)
+                && hasAdjacentBlock(team, generator, Blocks.conduit)){
+            return true;
+        }
         if(core.items.get(Items.metaglass) < 20){
             return false;
         }
@@ -1753,7 +2072,7 @@ public final class SimpleBrain {
 
     // ---------------- 前线：电网前推 + 电弧炮群 ----------------
 
-    /** 朝敌方核心方向前推电网，最多推到离核心 18 格。 */
+    /** 朝敌方核心方向前推电网，最多推到离核心 12 格。 */
     private static boolean ensureFrontPower(Team team, CoreBuild core) {
         Seq<Box> nodes = structureBoxes(team, Blocks.powerNode);
         if(nodes.isEmpty()){
@@ -1806,6 +2125,58 @@ public final class SimpleBrain {
 
         Box front = farthestNode(nodes, core, direction[0], direction[1]);
         return front != null && projection(front, core, direction[0], direction[1]) >= FRONT_DISTANCE;
+    }
+
+    /**
+     * 前线防御墙：朝敌方核心方向、离核心 9 格处拉一条 10 格宽的墙线，
+     * 中间留 3 格门给己方地面单位出入。钛够 60 时用钛墙，否则用铜墙。
+     */
+    private static boolean ensureFrontWalls(Team team, CoreBuild core) {
+        int count = wallCount(team);
+        if(count >= WALL_TARGET){
+            return true;
+        }
+
+        float[] direction = frontDirection(team, core);
+        float perpX = -direction[1], perpY = direction[0];
+        Block wall = core.items.get(Items.titanium) >= 60
+                ? Blocks.titaniumWall : Blocks.copperWall;
+        int cx = core.tile.x, cy = core.tile.y;
+        int distance = 9;
+        int placed = 0;
+
+        for(int offset = -8; offset <= 8; offset++){
+            if(Math.abs(offset) <= 1){
+                continue;
+            }
+
+            int x = Math.round(cx + direction[0] * distance + perpX * offset);
+            int y = Math.round(cy + direction[1] * distance + perpY * offset);
+            if(!Build.validPlace(wall, team, x, y, 0)){
+                continue;
+            }
+            if(Actuator.overlapsPlanned(team, wall, x, y)){
+                continue;
+            }
+            if(Actuator.queue(team, wall, x, y, 0)){
+                placed++;
+                if(count + placed >= WALL_TARGET){
+                    break;
+                }
+            }
+        }
+
+        if(placed > 0){
+            Log.info("[mindustry-ai] @ 规划前线防御墙 @ 段", team.name, placed);
+            JsonlLog.event("front-wall", "team", team.name, "blocks", placed,
+                    "material", wall.name);
+        }
+        return placed > 0 && wallCount(team) >= WALL_TARGET;
+    }
+
+    private static int wallCount(Team team) {
+        return countStructures(team, Blocks.copperWall)
+                + countStructures(team, Blocks.titaniumWall);
     }
 
     /** 在前推电网的节点旁边建电弧炮群。 */
@@ -1945,8 +2316,12 @@ public final class SimpleBrain {
             case ANTI_AIR -> placeStructures(team, coreBox, Blocks.scatter, false, 3, 7, 2);
             case GROUND_DEFENSE -> placeStructures(team, coreBox, Blocks.duo, false, 2, 6,
                     Math.min(2, Math.max(1, DUO_TARGET - countStructures(team, Blocks.duo))));
-            case POWER -> ensureGenerators(team, core,
-                    Math.min(countStructures(team, Blocks.combustionGenerator) + 2, POWER_CAP));
+            case POWER -> {
+                ensureGenerators(team, core,
+                        Math.min(countStructures(team, Blocks.combustionGenerator) + 2, POWER_CAP));
+                // 太阳能不烧煤，缺电时顺手补几块，减轻电池消耗。
+                ensureStructuresNearNodes(team, Blocks.solarPanel, SOLAR_TARGET);
+            }
             case ECONOMY -> {
                 if(countAllDrills(team) < DRILL_CAP){
                     ensureEconomy(team, core, coreBox);
@@ -1999,13 +2374,16 @@ public final class SimpleBrain {
         int graphite = core.items.get(Items.graphite);
 
         if(silicon <= graphite){
-            Box smelter = structureWithInputs(team, Blocks.siliconSmelter, 2);
+            Box smelter = structureMissingInput(team, Blocks.siliconSmelter, Items.sand, Items.coal);
             if(smelter != null){
-                // 熔炉缺料：先补沙，再补煤。
-                if(mineToBox(team, Items.sand, smelter)){
+                // 熔炉缺料：先补缺的那一种，再退回固定顺序。
+                if(!hasInput(team, smelter, Items.sand)
+                        && mineToBox(team, Items.sand, smelter)){
                     return;
                 }
-                mineToBox(team, Items.coal, smelter);
+                if(!hasInput(team, smelter, Items.coal)){
+                    mineToBox(team, Items.coal, smelter);
+                }
                 return;
             }
             if(countStructures(team, Blocks.siliconSmelter) < ECONOMY_SMELTER_CAP){
@@ -2014,7 +2392,7 @@ public final class SimpleBrain {
             return;
         }
 
-        Box press = structureWithInputs(team, Blocks.graphitePress, 1);
+        Box press = structureMissingInput(team, Blocks.graphitePress, Items.coal);
         if(press != null && mineToBox(team, Items.coal, press)){
             return;
         }
@@ -2026,10 +2404,10 @@ public final class SimpleBrain {
     // ---------------- 双管炮、工厂与多钻头 ----------------
 
     /** 给还缺弹药的炮塔接一条供弹线；全部接满时返回 true。 */
-    private static boolean feedTurrets(Team team, Block turret, Item item, int required) {
+    private static boolean feedTurrets(Team team, Block turret, Item item) {
         Seq<Box> need = new Seq<>();
         for(Box box : structureBoxes(team, turret)){
-            if(!hasConveyorInput(team, box)){
+            if(!hasInput(team, box, item)){
                 need.add(box);
             }
         }
@@ -2042,7 +2420,7 @@ public final class SimpleBrain {
             return true;
         }
 
-        Box target = structureWithInputs(team, turret, required);
+        Box target = structureMissingInput(team, turret, item);
         if(target == null){
             return true;
         }
@@ -2050,7 +2428,7 @@ public final class SimpleBrain {
             return false;
         }
         // 排队后计划也算输入，重新检查一遍确认所有炮塔都接上了。
-        return structureWithInputs(team, turret, required) == null;
+        return structureMissingInput(team, turret, item) == null;
     }
 
     /**
@@ -2177,32 +2555,46 @@ public final class SimpleBrain {
         return mineToBox(team, item, reference, Blocks.pneumaticDrill);
     }
 
-    /** 给还缺原料的工厂接线：先试已有的硅/石墨产线，再就地开矿。 */
-    private static boolean feedFactories(Team team, Block factory, int required) {
-        Box target = structureWithInputs(team, factory, required);
+    /** 给还缺原料的工厂按物品接线：硅走熔炉，铅/铜等走钻机。 */
+    private static boolean feedFactories(Team team, Block factory, Item... items) {
+        Box target = structureMissingInput(team, factory, items);
         if(target == null){
             return true;
         }
-        if(!connectAny(team, Blocks.siliconSmelter, target)
-                && !connectAny(team, Blocks.graphitePress, target)
-                && !mineToBox(team, Items.lead, target)
-                && !mineToBox(team, Items.copper, target)){
-            return false;
+
+        boolean queued = false;
+        for(Item item : items){
+            if(hasInput(team, target, item)){
+                continue;
+            }
+            if(item == Items.silicon){
+                queued |= connectAny(team, Blocks.siliconSmelter, target);
+            }else if(item == Items.graphite){
+                queued |= connectAny(team, Blocks.graphitePress, target);
+            }else{
+                queued |= feedFromDrill(team, item, target);
+            }
         }
-        return structureWithInputs(team, factory, required) == null;
+        return queued && structureMissingInput(team, factory, items) == null;
     }
 
     /** 给所有缺原料的 T2 重构器接硅和石墨两条线。 */
     private static boolean feedReconstructors(Team team) {
-        Box target = structureWithInputs(team, Blocks.additiveReconstructor, 2);
+        Box target = structureMissingInput(team, Blocks.additiveReconstructor,
+                Items.silicon, Items.graphite);
         if(target == null){
             return true;
         }
-        if(!connectAny(team, Blocks.siliconSmelter, target)
-                && !connectAny(team, Blocks.graphitePress, target)){
-            return false;
+
+        boolean queued = false;
+        if(!hasInput(team, target, Items.silicon)){
+            queued |= connectAny(team, Blocks.siliconSmelter, target);
         }
-        return structureWithInputs(team, Blocks.additiveReconstructor, 2) == null;
+        if(!hasInput(team, target, Items.graphite)){
+            queued |= connectAny(team, Blocks.graphitePress, target);
+        }
+        return queued && structureMissingInput(team, Blocks.additiveReconstructor,
+                Items.silicon, Items.graphite) == null;
     }
 
     /** 用任意一个同类产线连接目标，避免只认第一台而反复失败。 */

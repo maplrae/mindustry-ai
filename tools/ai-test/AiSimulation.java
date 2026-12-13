@@ -50,7 +50,7 @@ public final class AiSimulation {
 
     public static void main(String[] args) {
         long start = System.nanoTime();
-        System.out.println("== Mindustry AI 0.4.17 离线战局模拟（不启动游戏进程）==");
+        System.out.println("== Mindustry AI 0.4.18 离线战局模拟（不启动游戏进程）==");
         System.out.println("每 " + SAMPLE_SECONDS + " 秒采样一次局势，共模拟 " + DURATION
                 + " 秒；决策全部调用游戏内同一份规则代码，资源与敌人用简化模型推进。");
 
@@ -277,7 +277,7 @@ public final class AiSimulation {
     // ---------------- 建造阶段表 ----------------
 
     /**
-     * 用反射读取 SimpleBrain 的阶段名表，确认 0.4.6 新增的 11 个阶段都登记在表里。
+     * 用反射读取 SimpleBrain 的阶段名表，确认 0.4.18 新增的 3 个阶段都登记在表里。
      * 只读取静态常量，不初始化游戏世界；加载失败时跳过，不影响其它模拟结论。
      */
     private static void checkStageTable() {
@@ -295,12 +295,12 @@ public final class AiSimulation {
             }
 
             System.out.println("  共 " + names.size() + " 个阶段");
-            int from = Math.max(0, names.size() - 11);
-            System.out.println("  0.4.6 新增：" + String.join(" → ", names.subList(from, names.size())));
+            int from = Math.max(0, names.size() - 3);
+            System.out.println("  0.4.18 新增：" + String.join(" → ", names.subList(from, names.size())));
 
-            check("阶段表包含 58 个阶段", names.size() == 58);
-            check("最后 11 个阶段是 0.4.6 新增内容",
-                    names.size() >= 11 && "第二重构器补给".equals(names.get(names.size() - 1)));
+            check("阶段表包含 61 个阶段", names.size() == 61);
+            check("最后 3 个阶段是 0.4.18 新增内容",
+                    names.size() >= 3 && "前线防御墙".equals(names.get(names.size() - 1)));
         } catch (Throwable error) {
             System.out.println("  跳过：未能加载游戏类（" + error.getClass().getSimpleName() + "）");
         }

@@ -2,6 +2,7 @@ package mindustryai.act;
 
 import arc.math.Mathf;
 import arc.util.Log;
+import arc.util.Nullable;
 import mindustry.Vars;
 import mindustry.ai.types.BuilderAI;
 import mindustry.content.UnitTypes;
@@ -28,6 +29,17 @@ public final class Actuator {
 
     /** @return 是否成功加入建造队列。 */
     public static boolean queue(Team team, Block block, int x, int y, int rotation){
+        return queue(team, block, x, y, rotation, null);
+    }
+
+    /**
+     * 带配置加入建造队列。
+     *
+     * 传送带桥需要双端位置（Point2 相对坐标），普通建筑传 null 即可。
+     * 配置会随 BlockPlan 交给工程单位，施工完成后由 ConstructBlock 调 playerPlaced 应用。
+     */
+    public static boolean queue(Team team, Block block, int x, int y, int rotation,
+                                @Nullable Object config){
         if(!Vars.state.isGame() || block == null){
             return false;
         }
@@ -41,7 +53,7 @@ public final class Actuator {
             return false;
         }
 
-        BlockPlan plan = new BlockPlan(x, y, (short)rotation, block, null);
+        BlockPlan plan = new BlockPlan(x, y, (short)rotation, block, config);
         team.data().plans.add(plan);
         JsonlLog.event("plan", "team", team.name, "block", block.name,
                 "x", x, "y", y, "rotation", rotation);
