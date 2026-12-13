@@ -53,7 +53,7 @@ Mindustry v8（build 160.8，桌面端）Java mod，源码在 `src/mindustryai/`
 ## 当前状态
 
 - 最新归档：`0.4.20`（2026-12-13）。
-- 0.4.20 修改：代打只在核心附近亲自开火；`AllyOrders` 把队友采矿/维修翻译成真实建造；`Difficulty` 四档（简单/标准/困难/残酷）影响工程并发、阶段间隔与进攻兵力；`Phase` 显式状态机（启动→经济→工业→军事→扩张→维持）；物流兜底只补建造（核心不出料）；`SaveLoadEvent` 读档重挂；`build/ModuleLibrary` + `build/FreeBuilder` 自由建造（连线走 `LayoutPlanner.route`）。
+- 0.4.20 修改：代打只在核心附近亲自开火；`AllyOrders` 把队友采矿/维修翻译成真实建造；`Difficulty` 四档（简单/标准/困难/残酷）影响工程并发、阶段间隔与进攻兵力；`Phase` 显式状态机（启动→经济→工业→军事→扩张→维持）；物流兜底只补建造（核心不出料）；`SaveLoadEvent` 读档重挂；`freebuild/ModuleLibrary` + `freebuild/FreeBuilder` 自由建造（连线走 `LayoutPlanner.route`）。
 - 已验证：编译、打包、`test-ai.ps1` 离线逻辑测试（51 项，留出集准确率 96%）、`sim-ai.ps1` 离线战局模拟（23 + 3 项）、`sim-layout.ps1` 产线布局模拟（15 项）、`sim-layout-ai.ps1` 布局策略对比（80 图，网络 80/80、成本低 26%）、`sim-game.ps1` 真实数值模拟（22 阶段，689s/714s）、`analyze-recordings.ps1` 录制/存档解析（5 + 3 份）、`dist/` 归档。
 - 0.4.19 修改：HUD 的“AI 面板”“AI 调试”按钮 `padTop` 96 → 140；`MainHud` 主面板加 `keyDown(KeyCode.escape, hide)`，ESC 直接关闭。
 - 0.4.18 新增：传送带桥、太阳能 x8、Lancer x2、前线防御墙 x10；窑炉去水（沙 + 铅，不吃水）；输入检测按 `BeltLedger` 识别物品；维护补全缺料线、太阳能/Lancer/墙、前线电网；阶段表 58 → 61。
@@ -71,3 +71,4 @@ Mindustry v8（build 160.8，桌面端）Java mod，源码在 `src/mindustryai/`
 - 工具：`sim-game.ps1` 用 `Vars.headless + ContentLoader.createBaseContent()` 加载官方内容定义，读取真实成本/钻速/配方/发电/传送带吞吐，模拟 AI 的 22 个建造阶段。首轮 755 秒完成，煤全程见底、电力最低 69%、沙后期见底，地面工厂因缺硅卡约 6 分钟。
 - 官方源码：`.tools/Mindustry-git`（v160.8 浅克隆，已在 `.gitignore`）；`.tools/Mindustry-src` 是之前的反编译源码。
 - 未验证：游戏内冒烟测试（需要用户同意后启动游戏）。
+

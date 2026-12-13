@@ -33,7 +33,7 @@ import mindustryai.brain.BuildSituation;
 import mindustryai.brain.GridPathfinder;
 import mindustryai.brain.LayoutPlanner;
 import mindustryai.brain.LayoutTactics;
-import mindustryai.build.FreeBuilder;
+import mindustryai.freebuild.FreeBuilder;
 import mindustryai.log.JsonlLog;
 import mindustryai.observe.Observer;
 import mindustryai.observe.TeamSnapshot;
