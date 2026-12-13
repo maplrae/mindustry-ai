@@ -26,12 +26,14 @@ import mindustry.world.blocks.units.UnitFactory;
 import mindustry.world.blocks.units.UnitFactory.UnitFactoryBuild;
 import mindustry.world.meta.BlockFlag;
 import mindustry.world.meta.BlockGroup;
+import mindustryai.Difficulty;
 import mindustryai.act.Actuator;
 import mindustryai.act.BeltLedger;
 import mindustryai.brain.BuildSituation;
 import mindustryai.brain.GridPathfinder;
 import mindustryai.brain.LayoutPlanner;
 import mindustryai.brain.LayoutTactics;
+import mindustryai.build.FreeBuilder;
 import mindustryai.log.JsonlLog;
 import mindustryai.observe.Observer;
 import mindustryai.observe.TeamSnapshot;
@@ -65,6 +67,10 @@ public final class SimpleBrain {
     private static Interval reactionTimer = new Interval(2);
     /** 钻机升级要扫全队建筑，单独用 60 tick 的节流。 */
     private static Interval upgradeTimer = new Interval(2);
+    /** 队列空但阶段不推进的连续次数，用来触发物流兜底。 */
+    private static int stuckTicks;
+    /** 当前经济状态机阶段，供 HUD 与日志显示。 */
+    private static Phase phase = Phase.BOOTSTRAP;
 
     private static final int SEARCH_RADIUS = 30;
     private static final int MAX_PATH = 160;
@@ -174,6 +180,8 @@ public final class SimpleBrain {
         final Interval upgradeTimer = new Interval(2);
         int stage;
         int stageAttempts;
+        int stuckTicks;
+        Phase phase = Phase.BOOTSTRAP;
         int peakCores;
         int[] coreZones;
         int coreZoneX = Integer.MIN_VALUE, coreZoneY = Integer.MIN_VALUE;
@@ -191,6 +199,8 @@ public final class SimpleBrain {
             SimpleBrain.upgradeTimer = upgradeTimer;
             SimpleBrain.stage = stage;
             SimpleBrain.stageAttempts = stageAttempts;
+            SimpleBrain.stuckTicks = stuckTicks;
+            SimpleBrain.phase = phase;
             SimpleBrain.peakCores = peakCores;
             SimpleBrain.coreZones = coreZones;
             SimpleBrain.coreZoneX = coreZoneX;
@@ -208,6 +218,8 @@ public final class SimpleBrain {
         void save() {
             this.stage = SimpleBrain.stage;
             this.stageAttempts = SimpleBrain.stageAttempts;
+            this.stuckTicks = SimpleBrain.stuckTicks;
+            this.phase = SimpleBrain.phase;
             this.peakCores = SimpleBrain.peakCores;
             this.coreZones = SimpleBrain.coreZones;
             this.coreZoneX = SimpleBrain.coreZoneX;
@@ -251,6 +263,12 @@ public final class SimpleBrain {
         return index >= STAGE_NAMES.length ? "维护" : STAGE_NAMES[index];
     }
 
+    /** 当前经济状态机阶段（启动/经济/工业/军事/扩张/维持）。 */
+    public static String phaseName(Team team) {
+        TeamState state = states.get(team);
+        return (state == null ? Phase.BOOTSTRAP : state.phase).title;
+    }
+
     /** 当前局势判断，供 HUD 显示“AI 现在最想补什么”。 */
     public static String situationName(Team team) {
         TeamState state = states.get(team);
@@ -287,7 +305,7 @@ public final class SimpleBrain {
 
     private static void updateActive(Team team) {
 
-        if(!timer.get(0, 20f)){
+        if(!timer.get(0, 20f / Difficulty.current().economy)){
             return;
         }
 
@@ -298,8 +316,17 @@ public final class SimpleBrain {
 
         peakCores = Math.max(peakCores, team.cores().size);
 
-        // 同时派 3 台工程单位施工，材料消耗和施工时间仍然是真实的。
-        Actuator.ensureBuilders(team, snapshot.core, BUILDER_TARGET);
+        // 显式状态机：阶段表每推进一格就重新算一次大阶段，切换时记日志。
+        Phase nextPhase = Phase.of(stage, STAGE_NAMES.length);
+        if(nextPhase != phase){
+            Log.info("[mindustry-ai] @ 经济状态：@ -> @", team.name, phase.title, nextPhase.title);
+            JsonlLog.event("phase-change", "team", team.name, "from", phase.title,
+                    "to", nextPhase.title, "stage", stage);
+            phase = nextPhase;
+        }
+
+        // 同时派工程单位施工，材料消耗和施工时间仍然是真实的；难度只改并发数量。
+        Actuator.ensureBuilders(team, snapshot.core, Difficulty.current().scaleCount(BUILDER_TARGET));
         if(Actuator.countBuilders(team) == 0){
             return;
         }
@@ -314,11 +341,24 @@ public final class SimpleBrain {
 
         if(stage >= STAGE_NAMES.length){
             maintain(team, snapshot.core);
+            // 维护期用通用模块库自由补太阳能/维修器，位置随地图变化。
+            FreeBuilder.ensure(team, snapshot.core);
             return;
         }
 
         if(team.data().plans.size >= PLAN_LIMIT){
             return;
+        }
+
+        // 物流兜底：队列空了、阶段又没推进时，只用核心材料重新补建造（补矿线），
+        // 绝不让核心直接出料——核心物资只能用于建造。
+        if(team.data().plans.isEmpty()){
+            if(++stuckTicks > 15){
+                stuckTicks = 0;
+                unstickLogistics(team);
+            }
+        }else{
+            stuckTicks = 0;
         }
 
         // 远距离分矿和钛矿扫描较重，维持 60 tick 一次。
@@ -1924,6 +1964,30 @@ public final class SimpleBrain {
             }
         }
         return false;
+    }
+
+    /**
+     * 物流兜底：只补建造，不直接给工厂喂料。
+     *
+     * 依次检查硅熔炉的沙/煤、压机的煤、地面工厂的硅，缺哪条就重铺哪条矿线；
+     * 线已经接好时 {@code mineInputLine} 不会排队，所以不会重复加钻机。
+     */
+    private static void unstickLogistics(Team team) {
+        mineInputLine(team, Blocks.siliconSmelter, Items.sand);
+        if(team.data().plans.isEmpty()){
+            mineInputLine(team, Blocks.siliconSmelter, Items.coal);
+        }
+        if(team.data().plans.isEmpty()){
+            mineInputLine(team, Blocks.graphitePress, Items.coal);
+        }
+        if(team.data().plans.isEmpty()){
+            mineInputLine(team, Blocks.groundFactory, Items.silicon);
+        }
+
+        if(!team.data().plans.isEmpty()){
+            Log.info("[mindustry-ai] @ 物流兜底：重新补建造矿线 @ 条", team.name, team.data().plans.size);
+            JsonlLog.event("logistics-fallback", "team", team.name, "plans", team.data().plans.size);
+        }
     }
 
     // ---------------- 水线：玻璃窑炉 -> 抽水泵 -> 蒸汽发电机 ----------------

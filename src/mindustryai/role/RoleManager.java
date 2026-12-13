@@ -10,6 +10,7 @@ import mindustry.gen.Player;
 import mindustry.gen.Unit;
 import mindustryai.AvatarManager;
 import mindustryai.ModSettings;
+import mindustryai.ai.AllyOrders;
 import mindustryai.act.Actuator;
 import mindustryai.ai.ArmyCommander;
 import mindustryai.ai.CompanionAI;
@@ -308,6 +309,8 @@ public final class RoleManager {
         var core = team.core();
         if(core != null){
             Actuator.ensureBuilders(team, core, ALLY_BUILDERS);
+            // 采矿/维修指令直接翻译成真实建造：补钻机、补维修器。
+            AllyOrders.update(team, core);
         }
 
         for(Unit unit : team.data().units){
@@ -324,6 +327,26 @@ public final class RoleManager {
             Log.info("[mindustry-ai] 已为玩家生成护卫 @", companion.type.name);
             JsonlLog.event("ally-spawn", "team", team.name, "unit", companion.type.name);
         }
+    }
+
+    /**
+     * 读档/读图后重新挂载控制器。
+     *
+     * AI controller 是 transient 的，读档后单位上的控制器会丢；这里清掉上一局的
+     * 经济与军队状态，下一拍 {@link #update()} 会按仍然开启的角色重新接管玩家单位、
+     * 重新生成队友并继续建造，不会带着旧地图的坐标乱跑。
+     */
+    public static void reattachAfterLoad(){
+        if(!Vars.state.isGame()){
+            return;
+        }
+        AvatarManager.disable();
+        SimpleBrain.reset();
+        ArmyCommander.reset();
+        timer.clear();
+        wasInGame = true;
+        Log.info("[mindustry-ai] 读档完成：AI 控制器已重挂，经济与军队状态重置");
+        JsonlLog.event("controller-reattach");
     }
 
     /** 新手/换图后重置，避免把上一局的控制器状态带进来。 */

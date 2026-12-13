@@ -4,6 +4,7 @@ import arc.Events;
 import arc.util.Log;
 import arc.util.Threads;
 import mindustry.game.EventType.ClientLoadEvent;
+import mindustry.game.EventType.SaveLoadEvent;
 import mindustry.game.EventType.Trigger;
 import mindustry.mod.Mod;
 import mindustryai.brain.ArmyTactics;
@@ -30,6 +31,9 @@ public class MindustryAIMod extends Mod {
 
             // 角色调度和代打更新都走 Trigger.update；代打先注册，保证交还状态先同步。
             Events.run(Trigger.update, RoleManager::update);
+
+            // 读档后 controller 是 transient 的，重新挂载并重建上一局的状态。
+            Events.on(SaveLoadEvent.class, loaded -> RoleManager.reattachAfterLoad());
 
             // 神经网络训练是纯 Java 的，放后台预热，避免第一次决策时卡帧。
             Threads.daemon("mindustry-ai-nn", ArmyTactics::network);

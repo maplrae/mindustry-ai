@@ -17,6 +17,7 @@ import mindustry.gen.Unit;
 import mindustry.world.blocks.storage.CoreBlock.CoreBuild;
 import mindustry.world.blocks.units.Reconstructor.ReconstructorBuild;
 import mindustry.world.meta.BlockFlag;
+import mindustryai.Difficulty;
 import mindustryai.brain.ArmyTactics;
 import mindustryai.log.JsonlLog;
 
@@ -153,7 +154,8 @@ public final class ArmyCommander {
         }
 
         ArmyTactics.Result decision = ArmyTactics.decide(new ArmyTactics.Situation(
-                cmd.army, cmd.threat, core.damaged() || core.wasRecentlyDamaged(), enemyCore != null,
+                cmd.army == 0 ? 0 : Math.max(1, Math.round(cmd.army * Difficulty.current().military)),
+                cmd.threat, core.damaged() || core.wasRecentlyDamaged(), enemyCore != null,
                 avgHealth, core.health / core.maxHealth,
                 core.items.get(Items.copper), core.items.get(Items.silicon)));
 

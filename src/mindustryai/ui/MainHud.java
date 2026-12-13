@@ -14,6 +14,7 @@ import mindustry.game.Team;
 import mindustry.ui.Styles;
 import mindustryai.ModInfo;
 import mindustryai.ModSettings;
+import mindustryai.Difficulty;
 import mindustryai.SpeedControl;
 import mindustryai.act.Actuator;
 import mindustryai.ai.ArmyCommander;
@@ -42,6 +43,7 @@ public final class MainHud {
     private static Label statusLabel;
     private static TextButton remoteButton;
     private static TextButton speedButton;
+    private static TextButton difficultyButton;
     private static Table overlayRoot;
     private static Label overlayLabel;
 
@@ -142,6 +144,14 @@ public final class MainHud {
         });
         out.cont.add(speedButton).size(270f, 40f).padTop(4f).row();
 
+        difficultyButton = new TextButton("", Styles.defaultt);
+        difficultyButton.clicked(() -> {
+            Difficulty next = Difficulty.next();
+            ModSettings.setDifficulty(next.ordinal());
+            refreshDialog();
+        });
+        out.cont.add(difficultyButton).size(270f, 40f).padTop(4f).row();
+
         statusLabel = new Label("", Styles.defaultLabel);
         statusLabel.setWrap(true);
         out.cont.add(statusLabel).width(560f).left().padTop(8f).row();
@@ -182,6 +192,9 @@ public final class MainHud {
         if (speedButton != null) {
             speedButton.setText("游戏速度：" + SpeedControl.speed() + "x");
         }
+        if (difficultyButton != null) {
+            difficultyButton.setText("AI 难度：" + Difficulty.current().title);
+        }
 
         if (statusLabel == null) {
             return;
@@ -210,7 +223,8 @@ public final class MainHud {
                         + ArmyCommander.status(team) + "\n"
                         + "建造队列：" + team.data().plans.size + "  ·  工程单位："
                         + Actuator.countBuilders(team)
-                        + "  ·  阶段：" + SimpleBrain.stageName(team)
+                        + "  ·  状态：" + SimpleBrain.phaseName(team)
+                        + "/" + SimpleBrain.stageName(team)
                         + "  ·  布局：" + SimpleBrain.layoutName(team)
                         + "  ·  局势：" + SimpleBrain.situationName(team));
     }

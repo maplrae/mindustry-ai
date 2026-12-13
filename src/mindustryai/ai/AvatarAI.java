@@ -84,8 +84,8 @@ public class AvatarAI extends AIController {
 
         trackDamage();
 
-        // 1：遭到攻击先还手，建造中也一样。
-        if(retaliating()){
+        // 1：只有敌人压到核心附近时，才让玩家单位自己还手；其他情况交给兵力。
+        if(retaliating() && coreThreatened()){
             Unit enemy = unit.hasWeapons() ? findEnemy(RETALIATE_RADIUS) : null;
             if(AvatarTactics.retaliate(unit.hasWeapons(), true, enemy != null)){
                 engage(enemy);
@@ -257,10 +257,33 @@ public class AvatarAI extends AIController {
             armyOrder();
             return;
         }
-        if(engageNearby(ENGAGE_RADIUS)){
+
+        // 只有敌人压到核心附近，玩家单位才亲自开火；其余情况把战斗交给兵力。
+        if(coreThreatened() && engageNearby(ENGAGE_RADIUS)){
             return;
         }
+
+        // 自己在远处挨打：把附近的兵调过去，玩家单位回撤，不追出去。
+        if(retaliating()){
+            Unit attacker = findEnemy(RETALIATE_RADIUS);
+            if(attacker != null){
+                orderSquad(attacker.x, attacker.y);
+                guardCore();
+                return;
+            }
+        }
+
         armyOrder();
+    }
+
+    /** 核心附近是否有敌人；没有核心时退回“自己周围有威胁才算”。 */
+    private boolean coreThreatened() {
+        Team team = unit.team;
+        CoreBuild core = team == null ? null : team.core();
+        if(core == null){
+            return false;
+        }
+        return threatNearCore(team, core);
     }
 
     /**

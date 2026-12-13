@@ -8,8 +8,18 @@ import arc.Core;
 public final class ModSettings {
 
     private static final String ALLOW_REMOTE_CLIENTS = "mindustryai.allowRemoteClients";
+    private static final String DIFFICULTY = "mindustryai.difficulty";
 
     private ModSettings() {
+    }
+
+    /** AI 难度档位，存的是 {@link Difficulty#ordinal()}。 */
+    public static int difficulty() {
+        return Core.settings.getInt(DIFFICULTY, 1);
+    }
+
+    public static void setDifficulty(int index) {
+        Core.settings.put(DIFFICULTY, index);
     }
 
     /**
