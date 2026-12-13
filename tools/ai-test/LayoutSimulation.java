@@ -8,10 +8,11 @@ import java.util.List;
  *
  * 覆盖：
  * 1. 两种物品进入同一建筑，线路各自独立、不混线；
- * 2. 水平线与垂直线相交时不共用格子，也不再用交叉器把两种物品混在一起；
+ * 2. 不同物品的线相交时不共用格子，也不允许用交叉器把两种物品混在一起；
  * 3. 传送带不会贴着别的建筑的产出面走，会主动绕开；
  * 4. 一台分配器服务多台设备，只拉一条料线；
- * 5. 规划结果能渲染成 ASCII，方便人工检查。
+ * 5. 同物品主干可以用交叉器直行汇流（允许时成功、禁止时绕不过去）；
+ * 6. 规划结果能渲染成 ASCII，方便人工检查。
  */
 public final class LayoutSimulation {
 
@@ -24,6 +25,7 @@ public final class LayoutSimulation {
 
         scenarioTwoInputs();
         scenarioCrossing();
+        scenarioSameItemMerge();
         scenarioHazardDetour();
         scenarioHub();
 
@@ -91,9 +93,54 @@ public final class LayoutSimulation {
         render(board);
     }
 
+    /** 同物品主干：允许交叉器时直行汇流，不允许时整列是墙，绕不过去。 */
+    private static void scenarioSameItemMerge() {
+        System.out.println("\n-- 场景 3：铜线汇入同物品主干（交叉器直行汇流）--");
+
+        LayoutPlanner.Board board = new LayoutPlanner.Board(0, 0, 24, 14);
+        // 一条贯通上下的铜主干，把地图切成左右两半。
+        for (int y = 0; y < 14; y++) {
+            board.belt(11, y, "copper", 1);
+        }
+        LayoutPlanner.Lane copper = new LayoutPlanner.Lane("copper", 1, 2, 1, 2, 22, 2, 22, 2);
+
+        LayoutPlanner.Result merge = LayoutPlanner.route(board, copper, 160, true);
+        LayoutPlanner.apply(board, copper, merge);
+        check("允许交叉器时规划成功", merge.ok);
+        check("交叉格只有一个且在主干上", junctionCount(merge) == 1 && junctionAt(merge, 11, 2));
+        check("只有同物品线被改成交叉器", lineOnly(board, merge, "copper"));
+
+        LayoutPlanner.Result detour = LayoutPlanner.route(board, copper, 160, false);
+        check("禁止交叉器时绕不过整列主干", !detour.ok);
+        check("禁止交叉器时没有交叉格", junctionCount(detour) == 0);
+
+        panels.add(new LayoutImage.Panel("场景 3：同物品汇流",
+                "铜线在主干上放交叉器直行通过", board));
+        render(board);
+    }
+
+    private static int junctionCount(LayoutPlanner.Result result) {
+        int count = 0;
+        for (LayoutPlanner.Step step : result.steps) {
+            if (step.junction) {
+                count++;
+            }
+        }
+        return count;
+    }
+
+    private static boolean junctionAt(LayoutPlanner.Result result, int x, int y) {
+        for (LayoutPlanner.Step step : result.steps) {
+            if (step.junction && step.x == x && step.y == y) {
+                return true;
+            }
+        }
+        return false;
+    }
+
     /** 铜线经过石墨压机的产出面：应绕开危险格。 */
     private static void scenarioHazardDetour() {
-        System.out.println("\n-- 场景 3：绕过石墨压机的产出面 --");
+        System.out.println("\n-- 场景 4：绕过石墨压机的产出面 --");
 
         LayoutPlanner.Board board = new LayoutPlanner.Board(0, 0, 24, 14);
         // 石墨压机 2x2；它会把石墨吐到四周，铜线不能贴着走。
@@ -115,14 +162,14 @@ public final class LayoutSimulation {
         check("没有占用压机产出面", avoids(board, result, new int[][]{
                 {12, 8}, {13, 8}, {12, 5}, {13, 5}, {11, 6}, {11, 7}, {14, 6}, {14, 7}}));
 
-        panels.add(new LayoutImage.Panel("场景 3：绕开石墨压机产出面",
+        panels.add(new LayoutImage.Panel("场景 4：绕开石墨压机产出面",
                 "铜线从下方绕行，避免混入石墨", board));
         render(board);
     }
 
     /** 一台分配器服务多台消费者：只拉一条料线，其余三面直接贴着设备。 */
     private static void scenarioHub() {
-        System.out.println("\n-- 场景 4：分配器一对多（一条料线喂 3 台设备）--");
+        System.out.println("\n-- 场景 5：分配器一对多（一条料线喂 3 台设备）--");
 
         LayoutPlanner.Board board = new LayoutPlanner.Board(0, 0, 24, 14);
         // 分配器 2x2
@@ -149,7 +196,7 @@ public final class LayoutSimulation {
         check("分配器服务 3 台消费者", served == 3);
         check("料线从留出的下方入口接入", endsAdjacentTo(result, 12, 6, 13, 7));
 
-        panels.add(new LayoutImage.Panel("场景 4：分配器一对多",
+        panels.add(new LayoutImage.Panel("场景 5：分配器一对多",
                 "一条铜线喂 3 台设备", board));
         render(board);
     }

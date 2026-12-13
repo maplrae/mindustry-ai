@@ -8,7 +8,8 @@ import java.util.Random;
 /**
  * 规则布局 vs 神经网络布局：同一批随机地图、同一套路线规划器，只比较“选哪种摆法”。
  *
- * 场景包含：钻机在左、右侧 1~3 台设备、随机障碍、0~3 条异类竖线。
+ * 场景包含：钻机在左、右侧 1~3 台设备、随机障碍、0~3 条竖线
+ * （铜主干是同物品线，允许交叉器直行汇流；石墨线是异类线，只能绕行）。
  * 两种策略都能计算出具体路线；这里统计成功率、服务设备数、布局成本。
  * 成本 = 传送带格数 + 拐弯 x2 + 交叉器 x6 + 分配器 x10 + 未供料设备 x60。
  */
@@ -264,13 +265,19 @@ public final class LayoutAiSimulation {
             }
 
             int lanes = random.nextInt(4);
+            int foreignLanes = 0;
             for (int lane = 0; lane < lanes; lane++) {
                 int x = 5 + random.nextInt(11);
                 int y0 = 1 + random.nextInt(4);
                 int y1 = 14 + random.nextInt(5);
+                // 四成是铜主干：同物品线，允许用交叉器直行汇流；其余是石墨异类线，只能绕行。
+                boolean sameItem = random.nextFloat() < 0.4f;
+                if (!sameItem) {
+                    foreignLanes++;
+                }
                 for (int y = y0; y <= y1; y++) {
                     if (board.at(x, y) != null && board.at(x, y).kind == LayoutPlanner.EMPTY) {
-                        board.belt(x, y, "graphite", 1);
+                        board.belt(x, y, sameItem ? "copper" : "graphite", 1);
                     }
                 }
             }
@@ -312,7 +319,7 @@ public final class LayoutAiSimulation {
             boolean directClear = directPathClear(board, source, consumers.get(0));
 
             LayoutTactics.Situation situation = new LayoutTactics.Situation(
-                    distance, lanes, consumerCount, blockedRatio, hubSpace, directClear);
+                    distance, foreignLanes, consumerCount, blockedRatio, hubSpace, directClear);
             scenarios.add(new Scenario(board, source, consumers, hub, lanes, situation));
         }
 

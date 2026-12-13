@@ -58,7 +58,8 @@ Mindustry v8（build 160.8，桌面端）Java mod，源码在 `src/mindustryai/`
 
 ## 当前状态
 
-- 最新归档：`0.4.26`（2026-12-13）。
+- 最新归档：`0.4.27`（2026-12-13）。
+- 0.4.27 变更：`LayoutPlanner` 重新允许**同物品**传送带直行交叉（改成交叉器汇流，`CROSS_COST = 6`），异类带仍是墙；交叉格只能直行；`SimpleBrain` 的交叉器转换加物品校验；布局网络重新参与布线（DETOUR 禁用交叉器，失败回退）。`sim-layout.ps1` 15 → 20 项，`sim-layout-ai.ps1` 80 图：网络 77/80、成本 55.1，规则 70/80、73.6。
 - 0.4.26 修复：`tryBridgeConnection` 不再把“布线额度用尽返回 null”当成“不需要接带”，避免留下孤桥；`ArmyCommander` 的战术网络输入改用 `wasRecentlyDamaged()`（`damaged()` 永久为真会让军队一直防守）；`LayoutPlanner` 注释与死代码清理。
 - 0.4.25 修复：`queueChain` 先整线校验再下钻机；每轮最多 16 次 A*（`ROUTE_BUDGET`），失败位置 15 轮内不重试；`reconcilePlans` 每轮清掉建不成的旧计划；桥带限制 16 格且桥端不再互相接力；`directionToLane` 找不到方向时判失败；`Actuator.queue` 不再逐格写 `plan` 事件（旧版一局 21 万条 / 27 MB）。
 - 0.4.24 修改：威胁统计半径 480 → 720，被打建筑周围也算，核心最近挨打但扫不到单位时至少记 1（只看 `wasRecentlyDamaged()`）；`LayoutPlanner` 复用 `dist/prev` 与 `int[]` 最小堆，`Observer.snapshot` 按队伍缓存 0.25 秒，`BeltLedger` 改用 `IntMap/IntSet` 并每 20 秒 `prune`。
