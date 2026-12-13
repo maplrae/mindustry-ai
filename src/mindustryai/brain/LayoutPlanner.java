@@ -3,14 +3,15 @@ package mindustryai.brain;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
-import java.util.PriorityQueue;
 
 /**
  * 产线布局规划器（纯 Java，可离线测试）。
  *
  * 目标是把“人类的摆法”变成可执行规则：
  * - 一条传送带只负责一种物品，路线按物品登记，避免混线；
- * - 两条不同物品的线相交时，在交叉点放交叉器（junction），物品直行通过、不混合；
+ * - 已有的传送带/交叉器一律当墙：从别人的带上穿过去会断线，改成交叉器又会串味，
+ *   所以只能绕行或走传送带桥（0.4.23 起的行为）；
+ * - 线路终点必须是紧贴目标建筑的空地，接不上就判失败，不留断头带；
  * - 传送带不要贴着别的建筑的产出面走，否则会吃到别的物品（由调用方把这类格子标成危险/阻挡）；
  * - 路径尽量直，减少拐弯，拐弯有额外代价。
  *
@@ -26,8 +27,6 @@ public final class LayoutPlanner {
     private static final int INF = Integer.MAX_VALUE / 4;
     /** 拐弯代价：同样长度下优先走直线。 */
     private static final int TURN_COST = 2;
-    /** 穿过别的物品线并改成交叉器的代价。 */
-    private static final int JUNCTION_COST = 8;
 
     private LayoutPlanner() {
     }
@@ -184,8 +183,8 @@ public final class LayoutPlanner {
     /**
      * 规划一条线路。
      *
-     * @param allowJunction true 时允许把异类传送带交叉点改成交叉器；
-     *                      false 时把异类线当墙，只能绕行
+     * @param allowJunction 0.4.23 起已有的传送带一律当墙，这个参数只为兼容旧的
+     *                      调用方与布局模拟保留，当前不影响搜索结果
      */
     public static Result route(Board board, Lane lane, int maxPath, boolean allowJunction) {
         int w = board.width, h = board.height;

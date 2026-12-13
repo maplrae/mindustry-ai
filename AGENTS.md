@@ -58,7 +58,8 @@ Mindustry v8（build 160.8，桌面端）Java mod，源码在 `src/mindustryai/`
 
 ## 当前状态
 
-- 最新归档：`0.4.25`（2026-12-13）。
+- 最新归档：`0.4.26`（2026-12-13）。
+- 0.4.26 修复：`tryBridgeConnection` 不再把“布线额度用尽返回 null”当成“不需要接带”，避免留下孤桥；`ArmyCommander` 的战术网络输入改用 `wasRecentlyDamaged()`（`damaged()` 永久为真会让军队一直防守）；`LayoutPlanner` 注释与死代码清理。
 - 0.4.25 修复：`queueChain` 先整线校验再下钻机；每轮最多 16 次 A*（`ROUTE_BUDGET`），失败位置 15 轮内不重试；`reconcilePlans` 每轮清掉建不成的旧计划；桥带限制 16 格且桥端不再互相接力；`directionToLane` 找不到方向时判失败；`Actuator.queue` 不再逐格写 `plan` 事件（旧版一局 21 万条 / 27 MB）。
 - 0.4.24 修改：威胁统计半径 480 → 720，被打建筑周围也算，核心最近挨打但扫不到单位时至少记 1（只看 `wasRecentlyDamaged()`）；`LayoutPlanner` 复用 `dist/prev` 与 `int[]` 最小堆，`Observer.snapshot` 按队伍缓存 0.25 秒，`BeltLedger` 改用 `IntMap/IntSet` 并每 20 秒 `prune`。
 - 0.4.23 修复：`LayoutPlanner.route` 把已有传送带/交叉器一律当墙（不再穿别人的带、不再放交叉器混物品），线路终点必须是空地；`tryMergeIntoTrunk` 让多钻机在主干背面放路由器并入同物品主干（`belt-merge`），目标没接料线时不合并。

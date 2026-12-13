@@ -1244,19 +1244,24 @@ public final class SimpleBrain {
                 // 桥直接贴着建筑时不需要再接一条传送带，建筑会直接进出货。
                 boolean preTouches = touches(source, fromBox);
                 boolean postTouches = touches(target, toBox);
-                LayoutPlanner.Result preBridge = preTouches
-                        ? null : planConveyor(team, item, fromBox, source);
-                LayoutPlanner.Result postBridge = postTouches
-                        ? null : planConveyor(team, item, target, toBox);
 
-                if((preBridge != null && (!preBridge.ok || !onlyNewCells(team, preBridge)))
-                        || (postBridge != null && (!postBridge.ok || !onlyNewCells(team, postBridge)))
-                        || (preBridge != null
-                                && !applyConveyorPlan(team, item, preBridge, label + " 桥前"))
-                        || (postBridge != null
-                                && !applyConveyorPlan(team, item, postBridge, label + " 桥后"))){
-                    rollbackPlans(team, before);
-                    continue;
+                // 需要接带却规划不出来（包括布线额度用尽）时，这一对桥整个放弃：
+                // 以前把 null 当成“不需要接带”，会留下一座没接上料的孤桥。
+                if(!preTouches){
+                    LayoutPlanner.Result pre = planConveyor(team, item, fromBox, source);
+                    if(pre == null || !pre.ok || !onlyNewCells(team, pre)
+                            || !applyConveyorPlan(team, item, pre, label + " 桥前")){
+                        rollbackPlans(team, before);
+                        continue;
+                    }
+                }
+                if(!postTouches){
+                    LayoutPlanner.Result post = planConveyor(team, item, target, toBox);
+                    if(post == null || !post.ok || !onlyNewCells(team, post)
+                            || !applyConveyorPlan(team, item, post, label + " 桥后")){
+                        rollbackPlans(team, before);
+                        continue;
+                    }
                 }
 
                 Log.info("[mindustry-ai] @ @：桥带 (@, @) -> (@, @)，@ 格",

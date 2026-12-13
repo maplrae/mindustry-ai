@@ -161,7 +161,9 @@ public final class ArmyCommander {
 
         ArmyTactics.Result decision = ArmyTactics.decide(new ArmyTactics.Situation(
                 cmd.army == 0 ? 0 : Math.max(1, Math.round(cmd.army * Difficulty.current().military)),
-                cmd.threat, core.damaged() || core.wasRecentlyDamaged(), enemyCore != null,
+                // 只看“最近 5 秒挨过打”：damaged() 掉过一次血就永远为真，
+                // 会让网络一直以为核心正在被攻击，军队永远不敢出门。
+                cmd.threat, core.wasRecentlyDamaged(), enemyCore != null,
                 avgHealth, core.health / core.maxHealth,
                 core.items.get(Items.copper), core.items.get(Items.silicon)));
 

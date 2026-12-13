@@ -8,7 +8,7 @@ group = "mindustryai"
 
 // 版本号来源优先级：-PmodVersion=0.2.0 > gradle.properties 里的 modVersion。
 // jar 文件名会带上版本号，并在 dist/ 留一份存档，方便回退测试。
-val modVersion = (findProperty("modVersion") as String?) ?: "0.4.25"
+val modVersion = (findProperty("modVersion") as String?) ?: "0.4.26"
 version = modVersion
 
 // 目标版本：v8 build 160.8（桌面端）
