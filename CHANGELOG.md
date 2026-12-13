@@ -2,6 +2,25 @@
 
 本项目按里程碑逐版本归档，构建产物保留在 `dist/`，方便对比和回退。
 
+## 0.4.22 - 2026-12-13
+
+M3 补丁：改用游戏源码自己的读取逻辑做地图验证。
+
+### 新增
+
+- `tools/game-map/GameMapProbe.java` + `sim-maps-game.ps1`：不再手写 `.msav` 格式，直接调用 `SaveIO` / `SaveVersion` / `readContentHeader` 读地图，矿种用 `Blocks` / `Items` / `Liquids` 判断（`ore.itemDrop`、`floor.liquidDrop`），与 mod 在游戏里看到的对象一致。
+- 用自定义 `WorldContext` 只收地板/矿脉段：旧版地图的建筑段需要真实 `Building` 运行时才能读，工具拿完地板数据就停，因此“空地”不扣建筑占位、略偏高，报告里已注明。
+
+### 结果
+
+- 官方源码 114 张地图：**可跑 72、不足 42、读取失败 0**，与手写解析器的结论完全一致；沙地数量略有差异（手动按名字匹配 1571 vs 游戏逻辑 1563，游戏逻辑更准）。
+- 报告：`reports/map-probe-game.txt`。
+
+### 验证
+
+- `.\test-ai.ps1` 51 项、`.\sim-ai.ps1` 23 + 3 项、`.\sim-maps.ps1` 与 `.\sim-maps-game.ps1` 各 114 张全部通过。
+- Gradle 编译、打包、`dist/mindustry-ai-0.4.22-desktop.jar` 归档通过；未启动游戏。
+
 ## 0.4.21 - 2026-12-13
 
 M3 补丁：用真实地图离线体检 AI，并让缺矿阶段快速跳过。
