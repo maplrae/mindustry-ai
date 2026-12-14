@@ -58,6 +58,7 @@ public final class MainHud {
     private static Label overlayLabel;
     private static TextButton commandTargetButton;
     private static TextButton llmButton;
+    private static TextButton llmAutoButton;
     private static Label llmSuggestionLabel;
     private static final TextButton[] squadButtons = new TextButton[5];
     private static final Map<Order.Stance, TextButton> stanceButtons =
@@ -200,12 +201,26 @@ public final class MainHud {
         llmSuggestionLabel.setWrap(true);
         command.add(llmSuggestionLabel).width(404f).left().pad(3f);
 
-        TextButton applySuggestion = new TextButton("应用建议", Styles.defaultt);
+        TextButton applySuggestion = new TextButton("采纳", Styles.defaultt);
         applySuggestion.clicked(() -> {
             LlmBridge.applySuggestion(CommandInput.team());
             refreshDialog();
         });
-        command.add(applySuggestion).size(140f, 38f).pad(3f).row();
+        command.add(applySuggestion).size(66f, 38f).pad(3f);
+
+        TextButton rejectSuggestion = new TextButton("拒绝", Styles.defaultt);
+        rejectSuggestion.clicked(() -> {
+            LlmBridge.rejectSuggestion();
+            refreshDialog();
+        });
+        command.add(rejectSuggestion).size(66f, 38f).pad(3f).row();
+
+        llmAutoButton = new TextButton("", Styles.defaultt);
+        llmAutoButton.clicked(() -> {
+            ModSettings.setLlmAutoSuggest(!ModSettings.llmAutoSuggest());
+            refreshDialog();
+        });
+        command.add(llmAutoButton).size(548f, 34f).pad(3f).colspan(2).row();
 
         for (int i = 1; i <= 4; i++) {
             int squadIndex = i;
@@ -323,6 +338,11 @@ public final class MainHud {
             llmSuggestionLabel.setText(suggestion == null || !suggestion.ok() ? ""
                     : "LLM 建议：" + suggestion.action().name()
                     + (suggestion.reason().isEmpty() ? "" : "（" + suggestion.reason() + "）"));
+        }
+
+        if (llmAutoButton != null) {
+            llmAutoButton.setText("自动建议：" + (ModSettings.llmAutoSuggest() ? "开（每 60 秒）" : "关")
+                    + " · " + LlmBridge.suggestionSummary());
         }
 
         float now = Time.time;

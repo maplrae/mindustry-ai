@@ -32,6 +32,14 @@ public final class ChatDispatch {
                 toast("LLM 上下文已清空");
                 return;
             }
+            if (text.equalsIgnoreCase("history") || text.equals("历史")) {
+                toast(LlmBridge.historyText());
+                return;
+            }
+            if (text.equalsIgnoreCase("reject") || text.equals("拒绝")) {
+                LlmBridge.rejectSuggestion();
+                return;
+            }
             LlmBridge.ask(CommandInput.team(), text);
             return;
         }

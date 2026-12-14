@@ -9,6 +9,8 @@ import mindustryai.brain.UnitPathfinder;
 import mindustryai.llm.Json;
 import mindustryai.llm.LlmHistory;
 import mindustryai.llm.LlmIntent;
+import mindustryai.llm.LlmPrompts;
+import mindustryai.llm.SuggestionLog;
 import mindustryai.order.ChatCommand;
 import mindustryai.order.Formation;
 import mindustryai.order.Order;
@@ -57,6 +59,8 @@ public final class AiBrainTest {
         testJson();
         testLlmIntent();
         testLlmHistory();
+        testSuggestionLog();
+        testLlmPrompts();
 
         long millis = (System.nanoTime() - start) / 1_000_000;
         System.out.println();
@@ -651,6 +655,47 @@ public final class AiBrainTest {
         LlmHistory none = new LlmHistory(0);
         none.add("x", "y");
         check("上限 0 不保存", none.size() == 0);
+    }
+
+    /** 建议历史：待处理、采纳/拒绝计数、上限裁剪、清空。 */
+    private static void testSuggestionLog() {
+        section("LLM 建议历史");
+
+        SuggestionLog log = new SuggestionLog(3);
+        LlmIntent.Result hold = LlmIntent.parse("{\"action\":\"hold\",\"reason\":\"守住\"}");
+
+        SuggestionLog.Entry first = log.add(hold, 1f);
+        check("待处理建议", log.lastPending() == first);
+
+        check("采纳计数", log.markApplied(first.id())
+                && log.appliedCount() == 1 && log.total() == 1);
+
+        SuggestionLog.Entry second = log.add(hold, 2f);
+        check("拒绝计数", log.markRejected(second.id())
+                && log.rejectedCount() == 1);
+        check("重复标记无效", !log.markApplied(first.id()));
+
+        log.add(hold, 3f);
+        log.add(hold, 4f);
+        log.add(hold, 5f);
+        check("历史上限裁剪", log.recent(10).size() == 3);
+
+        log.clear();
+        check("清空建议", log.total() == 0 && log.recent(3).isEmpty());
+    }
+
+    /** prompt 模板：中英文都包含动作列表与格式约束。 */
+    private static void testLlmPrompts() {
+        section("LLM prompt");
+
+        check("中文模板", LlmPrompts.system("zh").contains("attack")
+                && LlmPrompts.system("zh").contains("JSON"));
+        check("英文模板", LlmPrompts.system("en").contains("JSON object")
+                && LlmPrompts.isEnglish("en"));
+        check("用户消息模板", LlmPrompts.user("zh", "局势A", "守住").contains("局势A")
+                && LlmPrompts.user("en", "Situation A", "hold").contains("Situation A"));
+        check("建议模板", LlmPrompts.suggestionUser("zh", "X").contains("最关键")
+                && LlmPrompts.suggestionSuffix("en").contains("automatic"));
     }
 
     private static void section(String title) {

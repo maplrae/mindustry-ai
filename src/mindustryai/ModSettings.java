@@ -15,6 +15,7 @@ public final class ModSettings {
     private static final String LLM_KEY = "mindustryai.llm.key";
     private static final String LLM_TIMEOUT = "mindustryai.llm.timeout";
     private static final String LLM_AUTO_SUGGEST = "mindustryai.llm.autoSuggest";
+    private static final String LLM_LANGUAGE = "mindustryai.llm.language";
 
     public static final String DEFAULT_LLM_ENDPOINT = "https://api.openai.com/v1/chat/completions";
     public static final String DEFAULT_LLM_MODEL = "gpt-4o-mini";
@@ -100,5 +101,14 @@ public final class ModSettings {
 
     public static void setLlmAutoSuggest(boolean value) {
         Core.settings.put(LLM_AUTO_SUGGEST, value);
+    }
+
+    /** prompt 语言：zh（默认）或 en。 */
+    public static String llmLanguage() {
+        return Core.settings.getString(LLM_LANGUAGE, "zh");
+    }
+
+    public static void setLlmLanguage(String value) {
+        Core.settings.put(LLM_LANGUAGE, value == null || value.isBlank() ? "zh" : value.trim());
     }
 }

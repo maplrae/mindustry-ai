@@ -13,6 +13,8 @@ import mindustry.world.blocks.storage.CoreBlock.CoreBuild;
 import mindustryai.ModSettings;
 import mindustryai.llm.Json;
 import mindustryai.llm.LlmIntent;
+import mindustryai.llm.LlmPrompts;
+import mindustryai.llm.SuggestionLog;
 import mindustryai.log.JsonlLog;
 import mindustryai.observe.Observer;
 import mindustryai.observe.TeamSnapshot;
@@ -56,6 +58,7 @@ public final class LlmBridge {
     private static final AtomicBoolean busy = new AtomicBoolean(false);
     private static final mindustryai.llm.LlmHistory history =
             new mindustryai.llm.LlmHistory(6);
+    private static final SuggestionLog suggestions = new SuggestionLog(20);
     private static volatile LlmIntent.Result lastSuggestion;
     private static float nextSuggestAt;
 
@@ -116,12 +119,54 @@ public final class LlmBridge {
 
     /** 应用最近一次自动建议（HUD 按钮）；执行逻辑与手动指令完全一致。 */
     public static void applySuggestion(Team team) {
-        LlmIntent.Result suggestion = lastSuggestion;
-        if (suggestion == null || team == null) {
+        SuggestionLog.Entry pending = suggestions.lastPending();
+        if (pending == null || team == null) {
             return;
         }
-        apply(team, suggestion);
+        suggestions.markApplied(pending.id());
+        apply(team, pending.intent());
         lastSuggestion = null;
+    }
+
+    /** 拒绝最近一次建议，计入拒绝统计。 */
+    public static void rejectSuggestion() {
+        SuggestionLog.Entry pending = suggestions.lastPending();
+        if (pending == null) {
+            return;
+        }
+        suggestions.markRejected(pending.id());
+        lastSuggestion = null;
+        toast("已拒绝 LLM 建议");
+    }
+
+    /** `/llm history`：最近 3 条建议及状态。 */
+    public static String historyText() {
+        var recent = suggestions.recent(3);
+        if (recent.isEmpty()) {
+            return "还没有 LLM 建议";
+        }
+        StringBuilder out = new StringBuilder("最近建议：");
+        for (int i = 0; i < recent.size(); i++) {
+            if (i > 0) {
+                out.append("；");
+            }
+            SuggestionLog.Entry entry = recent.get(i);
+            out.append("#").append(entry.id()).append(" ")
+                    .append(entry.intent().action().name());
+            if (!entry.intent().reason().isEmpty()) {
+                out.append("（").append(entry.intent().reason()).append("）");
+            }
+            out.append("，").append(switch (entry.status()) {
+                case APPLIED -> "已采纳";
+                case REJECTED -> "已拒绝";
+                case PENDING -> "待处理";
+            });
+        }
+        return out.toString();
+    }
+
+    public static String suggestionSummary() {
+        return "采纳 " + suggestions.appliedCount() + "/" + suggestions.total();
     }
 
     /** 每 60 tick 调用：开启自动建议时，每 60 秒最多请求一次，只存不执行。 */
@@ -150,9 +195,11 @@ public final class LlmBridge {
         pool.submit(() -> {
             try {
                 String content = post(request);
-                lastSuggestion = LlmIntent.parse(content);
+                LlmIntent.Result intent = LlmIntent.parse(content);
+                suggestions.add(intent, System.currentTimeMillis() / 1000f);
+                lastSuggestion = intent;
                 JsonlLog.event("llm-suggest", "reason",
-                        lastSuggestion.ok() ? lastSuggestion.reason() : lastSuggestion.error());
+                        intent.ok() ? intent.reason() : intent.error());
             } catch (Throwable error) {
                 Log.warn("[mindustry-ai] LLM 建议失败: @", error.toString());
             } finally {
@@ -283,20 +330,15 @@ public final class LlmBridge {
     // ---------------- HTTP ----------------
 
     private static String buildRequest(Team team, String text, boolean suggestion) {
-        String system = "你是 Mindustry 战局的指挥官助手。只输出一个 JSON 对象，不要解释、不要 Markdown。"
-                + "可用 action：attack、attack_target、hold、follow、retreat、mine、repair、rally、"
-                + "move、stance、formation、cancel、status、noop。"
-                + "可选字段：squad（0-4，0 表示全队）、x/y（世界像素，可省略）、"
-                + "stance（aggressive|balanced|defensive|economy）、"
-                + "formation（none|line|wedge|column）、reason。"
-                + "不要输出建造/拆建筑指令，建造和采矿由内置规则处理。";
+        String language = ModSettings.llmLanguage();
+        String system = LlmPrompts.system(language);
         if (suggestion) {
-            system += "这是自动建议请求：只给出一条最关键的下一步指令，reason 用一句话说明。";
+            system += LlmPrompts.suggestionSuffix(language);
         }
 
         String user = suggestion
-                ? "局势：" + situationText(team) + "\n请给出下一步最关键的指令。"
-                : "局势：" + situationText(team) + "\n玩家指令：" + text;
+                ? LlmPrompts.suggestionUser(language, situationText(team))
+                : LlmPrompts.user(language, situationText(team), text);
 
         StringBuilder messages = new StringBuilder();
         messages.append("{\"role\":\"system\",\"content\":\"").append(escape(system)).append("\"}");
