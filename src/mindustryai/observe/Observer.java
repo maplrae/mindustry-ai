@@ -16,6 +16,14 @@ import mindustry.world.meta.BlockFlag;
  */
 public final class Observer {
 
+    /**
+     * 威胁统计半径（像素）。基地通常铺得比核心周围 720 像素更大，
+     * 只看 720 会让正在拆外围工厂/炮塔的敌人不计入威胁。
+     */
+    public static final float THREAT_RADIUS = 1100f;
+    /** 被打建筑周围的补充扫描半径。 */
+    private static final float DAMAGED_RADIUS = 400f;
+
     private Observer(){
     }
 
@@ -70,18 +78,29 @@ public final class Observer {
         float threat = 0f;
         if(core != null){
             int[] count = {0};
-            // 核心周围 90 格：远程炮火和空军经常在更远的位置就开火。
-            Units.nearbyEnemies(team, core.x, core.y, 720f, unit -> count[0]++);
+            arc.struct.IntSet seen = new arc.struct.IntSet();
+            // 核心周围 1100 像素：覆盖外围工厂、炮塔和分矿，不再只数核心身边的一小圈。
+            Units.nearbyEnemies(team, core.x, core.y, THREAT_RADIUS,
+                    unit -> {
+                        if(seen.add(unit.id)){
+                            count[0]++;
+                        }
+                    });
 
-            // 敌人绕开核心先拆矿线/工厂时，被打建筑周围也算威胁。
+            // 敌人绕开核心先拆矿线/工厂时，被打建筑周围也算威胁；同一个单位只数一次。
             int scanned = 0;
             for(var building : data.buildings){
-                if(building == core || scanned >= 8){
+                if(building == core || scanned >= 24){
                     continue;
                 }
                 if(building.wasRecentlyDamaged()){
                     scanned++;
-                    Units.nearbyEnemies(team, building.x, building.y, 320f, unit -> count[0]++);
+                    Units.nearbyEnemies(team, building.x, building.y, DAMAGED_RADIUS,
+                            unit -> {
+                                if(seen.add(unit.id)){
+                                    count[0]++;
+                                }
+                            });
                 }
             }
 

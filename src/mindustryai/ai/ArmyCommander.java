@@ -57,8 +57,8 @@ public final class ArmyCommander {
         }
     }
 
-    /** 核心附近多大范围内统计威胁。 */
-    private static final float THREAT_RADIUS = 420f;
+    /** 核心附近多大范围内找最近的敌人（防守时贴上去打）。 */
+    private static final float ATTACKER_RADIUS = 600f;
     /** 生命值低于这个比例的单位回核心方向撤退。 */
     private static final float RETREAT_HEALTH = 0.35f;
     /** 集结点离核心的距离（像素）。 */
@@ -145,8 +145,8 @@ public final class ArmyCommander {
         float avgHealth = cmd.army == 0 ? 0f : healthSum / cmd.army;
 
         int[] enemies = {0};
-        // 半径放大到 1.7 倍：远程炮台和空军常在 420 像素外就压着核心打。
-        Units.nearbyEnemies(team, core.x, core.y, THREAT_RADIUS * 1.7f, unit -> enemies[0]++);
+        // 和 HUD 使用同一个威胁半径：外围工厂、炮塔被打时也算敌人压境。
+        Units.nearbyEnemies(team, core.x, core.y, Observer.THREAT_RADIUS, unit -> enemies[0]++);
         // 核心最近 5 秒确实挨打但附近没有可数单位（远程火力）时，至少算 1 个威胁，
         // 避免威胁显示为 0，也让军队别在挨打时还以为局势平静。
         if(enemies[0] == 0 && core.wasRecentlyDamaged()){
@@ -250,7 +250,7 @@ public final class ArmyCommander {
             cmd.commanded.clear();
         }
 
-        Unit attacker = Units.closestEnemy(team, core.x, core.y, THREAT_RADIUS, unit -> unit.isValid());
+        Unit attacker = Units.closestEnemy(team, core.x, core.y, ATTACKER_RADIUS, unit -> unit.isValid());
 
         // T2：把空闲的 T1 单位送进重构器升级（真实消耗硅和石墨），一次只送一个。
         ReconstructorBuild reconstructor = findReconstructor(team);

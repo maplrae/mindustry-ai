@@ -45,6 +45,7 @@
 - **0.6.0**：`brain/WorldView`（16 维世界特征）+ `brain/WorldModel`（16→20→3 姿态网络，规则蒸馏、固定种子、训练/留出准确率）+ `observe/WorldViewBuilder`；`ArmyCommander` 在网络预训练完成后按姿态微调自动决策，玩家/LLM 指令优先；`ClientLoadEvent` 后台预训练。`test-ai.ps1` 118 → 125 项。已归档到 `dist/`。
 - **0.6.1**：参考四个开源 Mindustry AI 项目——`llm/StrategyFile` 把 `mindustry-ai/strategy.md` 注入 LLM system prompt；`/ai miners|army|builders N` 与 `/ai build|attack|expand on|off` 配置指令；行为开关接入 `SimpleBrain`/`ArmyCommander`；新增 `docs/player-parity.md`。`test-ai.ps1` 125 → 136 项。已归档到 `dist/`。
 - **0.6.2**：借鉴 AutoBuild——`brain/DrillSites` 给钻机位置打分（覆盖矿数 − 其它矿 − 距离），`SimpleBrain` 先排序再逐个试接带；`LayoutPlanner.Board.penalty` 让线路绕开其它有价矿（绕不开仍可铺）；`/ai mode output|efficiency` 切换产量/材料效率。`test-ai.ps1` 136 → 145 项，`sim-layout.ps1` 23 → 27 项。已归档到 `dist/`。
+- **0.6.3**：主面板拆成角色/指挥/LLM/设置四页；`FreeBuilder` 统计已排队的模块，修掉维修器刷屏；重构器避开陆军/空军工厂；威胁统计半径 1100 并按单位去重。`test-ai.ps1` 145 项、`sim-layout.ps1` 27 项。已归档到 `dist/`。
 
 ---
 

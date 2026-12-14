@@ -11,7 +11,7 @@ main: "mindustryai.MindustryAIMod"
 
 description: "AI 指挥官：敌人、双方托管、队友与代打（M3 分矿、维修、军队、游戏加速与内置测试图）。"
 
-version: "0.6.2"
+version: "0.6.3"
 
 # v8 build 160.8
 minGameVersion: 160.8

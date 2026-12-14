@@ -39,7 +39,7 @@ import java.util.EnumMap;
 import java.util.Map;
 
 /**
- * M1 主面板：版本、四角色开关、AI 队伍状态、核心资源、威胁和建造队列。
+ * 主面板：角色、指挥、LLM 与设置分成四个页面，避免所有按钮堆在一页里。
  *
  * 辅助角色开启时，屏幕左上角还会显示一个精简状态条。
  */
@@ -49,6 +49,12 @@ public final class MainHud {
     private static int tickCounter;
 
     private static Dialog dialog;
+    private static Table pageContent;
+    private static final Table[] pages = new Table[4];
+    private static final TextButton[] pageButtons = new TextButton[4];
+    private static final String[] PAGE_TITLES = {"角色", "指挥", "LLM", "设置"};
+    private static int pageIndex;
+
     private static final Map<Role, TextButton> roleButtons = new EnumMap<>(Role.class);
     private static Label statusLabel;
     private static TextButton remoteButton;
@@ -115,14 +121,78 @@ public final class MainHud {
     }
 
     private static void buildDialog() {
-        Dialog out = new Dialog("Mindustry AI · M3 指挥面板", Styles.defaultDialog);
-        out.cont.defaults().pad(4f);
+        Dialog out = new Dialog("Mindustry AI · 指挥面板", Styles.defaultDialog);
+        out.cont.defaults().pad(3f);
 
-        out.cont.add("版本 " + ModInfo.VERSION + " · " + ModInfo.BUILD_TIME).left().row();
-        out.cont.add("目标 Mindustry v8 build 160.8").left().row();
-        out.cont.image().color(arc.graphics.Color.gray).height(1f).growX().pad(8f).row();
+        Table header = new Table();
+        header.add(new Label("版本 " + ModInfo.VERSION + " · " + ModInfo.BUILD_TIME,
+                Styles.defaultLabel)).left().row();
 
-        Table roles = new Table();
+        Table nav = new Table();
+        for (int i = 0; i < PAGE_TITLES.length; i++) {
+            int index = i;
+            TextButton button = new TextButton("", Styles.defaultt);
+            button.clicked(() -> showPage(index));
+            pageButtons[i] = button;
+            nav.add(button).size(140f, 38f).pad(2f);
+        }
+        header.add(nav).padTop(4f).row();
+        out.cont.add(header).row();
+
+        out.cont.image().color(arc.graphics.Color.gray).height(1f).growX().pad(6f).row();
+
+        // 固定高度的滚动区：任何一页内容再多也不会把窗口撑出屏幕。
+        pageContent = new Table();
+        out.cont.pane(pageContent).size(600f, 460f).padTop(2f).row();
+
+        out.addCloseButton();
+        out.keyDown(KeyCode.escape, out::hide);
+        dialog = out;
+
+        showPage(0);
+    }
+
+    /** 切换页面；每页只构建一次，之后复用按钮对象。 */
+    private static void showPage(int index) {
+        if (pageContent == null || index < 0 || index >= pages.length) {
+            return;
+        }
+        if (pages[index] == null) {
+            pages[index] = buildPage(index);
+        }
+
+        pageContent.clearChildren();
+        pageContent.add(pages[index]).growX().top();
+        pageIndex = index;
+        refreshPageButtons();
+        refreshDialog();
+    }
+
+    private static void refreshPageButtons() {
+        for (int i = 0; i < pageButtons.length; i++) {
+            if (pageButtons[i] != null) {
+                pageButtons[i].setText((pageIndex == i ? "● " : "") + PAGE_TITLES[i]);
+            }
+        }
+    }
+
+    private static Table buildPage(int index) {
+        return switch (index) {
+            case 1 -> buildCommandPage();
+            case 2 -> buildLlmPage();
+            case 3 -> buildSettingsPage();
+            default -> buildRolePage();
+        };
+    }
+
+    private static Table buildRolePage() {
+        Table page = new Table();
+        page.defaults().pad(3f);
+
+        page.add(new Label("AI 角色（进入游戏后开启）", Styles.defaultLabel))
+                .left().colspan(2).row();
+
+        roleButtons.clear();
         int index = 0;
         for (Role role : Role.values()) {
             TextButton button = new TextButton("", Styles.defaultt);
@@ -131,96 +201,45 @@ public final class MainHud {
                 refreshDialog();
             });
             roleButtons.put(role, button);
-            roles.add(button).size(270f, 42f).pad(3f);
+            page.add(button).size(270f, 42f).pad(3f);
             if (++index % 2 == 0) {
-                roles.row();
+                page.row();
             }
         }
-        out.cont.add(roles).row();
 
-        out.cont.button("内置对称测试图（一键开局）", Styles.defaultt, () -> {
-            out.hide();
+        page.button("切换 AI 队伍", Styles.defaultt, () -> {
+            RoleManager.cycleEnemyTeam();
+            refreshDialog();
+        }).size(270f, 40f).colspan(2).padTop(4f).row();
+
+        page.button("内置对称测试图（一键开局）", Styles.defaultt, () -> {
+            dialog.hide();
             Vars.ui.showConfirm("内置对称测试图",
                     "会结束当前游戏，进入内置对称测试图，并自动开启敌人 AI。\n"
                             + "双方各有两个核心区，AI 不开无限资源。",
                     SymmetricTestMap::play);
-        }).size(548f, 42f).padTop(6f).row();
+        }).size(548f, 40f).colspan(2).padTop(4f).row();
 
-        out.cont.button("切换 AI 队伍", Styles.defaultt, () -> {
-            RoleManager.cycleEnemyTeam();
-            refreshDialog();
-        }).size(270f, 40f).padTop(6f).row();
+        statusLabel = new Label("", Styles.defaultLabel);
+        statusLabel.setWrap(true);
+        page.add(statusLabel).width(570f).left().colspan(2).padTop(6f).row();
 
-        remoteButton = new TextButton("", Styles.defaultt);
-        remoteButton.clicked(() -> {
-            ModSettings.setAllowRemoteClients(!ModSettings.allowRemoteClients());
-            refreshDialog();
-        });
-        out.cont.add(remoteButton).size(270f, 40f).padTop(4f).row();
+        return page;
+    }
 
-        speedButton = new TextButton("", Styles.defaultt);
-        speedButton.clicked(() -> {
-            SpeedControl.cycle();
-            refreshDialog();
-        });
-        out.cont.add(speedButton).size(270f, 40f).padTop(4f).row();
+    private static Table buildCommandPage() {
+        Table page = new Table();
+        page.defaults().pad(3f);
 
-        difficultyButton = new TextButton("", Styles.defaultt);
-        difficultyButton.clicked(() -> {
-            Difficulty next = Difficulty.next();
-            ModSettings.setDifficulty(next.ordinal());
-            refreshDialog();
-        });
-        out.cont.add(difficultyButton).size(270f, 40f).padTop(4f).row();
-
-        out.cont.image().color(arc.graphics.Color.gray).height(1f).growX().pad(8f).row();
-
-        Table command = new Table();
-        command.add(new Label("指挥（编队 1–4，快捷键 1–4）", Styles.defaultLabel))
-                .left().colspan(2).row();
+        page.add(new Label("指挥（编队 1–4，快捷键 1–4）", Styles.defaultLabel))
+                .left().colspan(4).row();
 
         commandTargetButton = new TextButton("", Styles.defaultt);
         commandTargetButton.clicked(() -> {
             CommandInput.toggleTargetTeam();
             refreshDialog();
         });
-        command.add(commandTargetButton).size(548f, 38f).pad(3f).colspan(2).row();
-
-        llmButton = new TextButton("", Styles.defaultt);
-        llmButton.clicked(() -> {
-            ModSettings.setLlmEnabled(!ModSettings.llmEnabled());
-            refreshDialog();
-        });
-        command.add(llmButton).size(404f, 38f).pad(3f);
-
-        TextButton llmSettings = new TextButton("LLM 设置", Styles.defaultt);
-        llmSettings.clicked(MainHud::showLlmSettings);
-        command.add(llmSettings).size(140f, 38f).pad(3f).row();
-
-        llmSuggestionLabel = new Label("", Styles.defaultLabel);
-        llmSuggestionLabel.setWrap(true);
-        command.add(llmSuggestionLabel).width(404f).left().pad(3f);
-
-        TextButton applySuggestion = new TextButton("采纳", Styles.defaultt);
-        applySuggestion.clicked(() -> {
-            LlmBridge.applySuggestion(CommandInput.team());
-            refreshDialog();
-        });
-        command.add(applySuggestion).size(66f, 38f).pad(3f);
-
-        TextButton rejectSuggestion = new TextButton("拒绝", Styles.defaultt);
-        rejectSuggestion.clicked(() -> {
-            LlmBridge.rejectSuggestion();
-            refreshDialog();
-        });
-        command.add(rejectSuggestion).size(66f, 38f).pad(3f).row();
-
-        llmAutoButton = new TextButton("", Styles.defaultt);
-        llmAutoButton.clicked(() -> {
-            ModSettings.setLlmAutoSuggest(!ModSettings.llmAutoSuggest());
-            refreshDialog();
-        });
-        command.add(llmAutoButton).size(548f, 34f).pad(3f).colspan(2).row();
+        page.add(commandTargetButton).size(548f, 36f).colspan(4).row();
 
         for (int i = 1; i <= 4; i++) {
             int squadIndex = i;
@@ -230,12 +249,14 @@ public final class MainHud {
                 refreshDialog();
             });
             squadButtons[i] = button;
-            command.add(button).size(134f, 36f).pad(3f);
+            page.add(button).size(134f, 34f);
             if (i % 4 == 0) {
-                command.row();
+                page.row();
             }
         }
 
+        page.add(new Label("姿态", Styles.defaultLabel)).left().colspan(4).padTop(4f).row();
+        stanceButtons.clear();
         int stanceIndex = 0;
         for (Order.Stance stance : Order.Stance.values()) {
             TextButton button = new TextButton("", Styles.defaultt);
@@ -244,12 +265,14 @@ public final class MainHud {
                 refreshDialog();
             });
             stanceButtons.put(stance, button);
-            command.add(button).size(134f, 36f).pad(3f);
+            page.add(button).size(134f, 34f);
             if (++stanceIndex % 4 == 0) {
-                command.row();
+                page.row();
             }
         }
 
+        page.add(new Label("队形", Styles.defaultLabel)).left().colspan(4).padTop(4f).row();
+        formationButtons.clear();
         int formationIndex = 0;
         for (Formation formation : Formation.values()) {
             TextButton button = new TextButton("", Styles.defaultt);
@@ -258,40 +281,127 @@ public final class MainHud {
                 refreshDialog();
             });
             formationButtons.put(formation, button);
-            command.add(button).size(134f, 36f).pad(3f);
+            page.add(button).size(134f, 34f);
             if (++formationIndex % 4 == 0) {
-                command.row();
+                page.row();
             }
         }
 
-        command.button("集结", Styles.defaultt, CommandInput::rally).size(134f, 36f).pad(3f);
-        command.button("进攻", Styles.defaultt, CommandInput::attack).size(134f, 36f).pad(3f);
-        command.button("防守", Styles.defaultt, CommandInput::defend).size(134f, 36f).pad(3f);
-        command.button("跟随", Styles.defaultt, CommandInput::follow).size(134f, 36f).pad(3f);
-        command.row();
-        command.button("移动", Styles.defaultt, CommandInput::moveToPlayer).size(134f, 36f).pad(3f);
-        command.button("采矿", Styles.defaultt, CommandInput::mine).size(134f, 36f).pad(3f);
-        command.button("维修", Styles.defaultt, CommandInput::repair).size(134f, 36f).pad(3f);
-        command.button("取消", Styles.defaultt, CommandInput::cancel).size(134f, 36f).pad(3f);
-        command.row();
+        page.add(new Label("行动", Styles.defaultLabel)).left().colspan(4).padTop(4f).row();
+        actionButton(page, "集结", CommandInput::rally);
+        actionButton(page, "进攻", CommandInput::attack);
+        actionButton(page, "防守", CommandInput::defend);
+        actionButton(page, "跟随", CommandInput::follow);
+        page.row();
+        actionButton(page, "移动", CommandInput::moveToPlayer);
+        actionButton(page, "采矿", CommandInput::mine);
+        actionButton(page, "维修", CommandInput::repair);
+        actionButton(page, "取消", CommandInput::cancel);
+        page.row();
 
         commandStatusLabel = new Label("", Styles.defaultLabel);
         commandStatusLabel.setWrap(true);
-        command.add(commandStatusLabel).width(548f).left().colspan(2).padTop(4f).row();
-        out.cont.add(command).row();
+        page.add(commandStatusLabel).width(570f).left().colspan(4).padTop(4f).row();
 
-        statusLabel = new Label("", Styles.defaultLabel);
-        statusLabel.setWrap(true);
-        out.cont.add(statusLabel).width(560f).left().padTop(8f).row();
+        return page;
+    }
 
-        Label hint = new Label("提示：敌人/双方托管会接管对应队伍的经济和建造，只使用真实材料和真实施工时间；"
+    private static void actionButton(Table page, String text, Runnable action) {
+        TextButton button = new TextButton(text, Styles.defaultt);
+        button.clicked(action);
+        page.add(button).size(134f, 34f).pad(3f);
+    }
+
+    private static Table buildLlmPage() {
+        Table page = new Table();
+        page.defaults().pad(3f);
+
+        page.add(new Label("LLM 桥接（默认关闭，只提供高层意图）", Styles.defaultLabel))
+                .left().colspan(2).row();
+
+        llmButton = new TextButton("", Styles.defaultt);
+        llmButton.clicked(() -> {
+            ModSettings.setLlmEnabled(!ModSettings.llmEnabled());
+            refreshDialog();
+        });
+        page.add(llmButton).size(404f, 36f);
+
+        TextButton llmSettings = new TextButton("LLM 设置", Styles.defaultt);
+        llmSettings.clicked(MainHud::showLlmSettings);
+        page.add(llmSettings).size(140f, 36f).row();
+
+        llmAutoButton = new TextButton("", Styles.defaultt);
+        llmAutoButton.clicked(() -> {
+            ModSettings.setLlmAutoSuggest(!ModSettings.llmAutoSuggest());
+            refreshDialog();
+        });
+        page.add(llmAutoButton).size(548f, 34f).colspan(2).row();
+
+        llmSuggestionLabel = new Label("", Styles.defaultLabel);
+        llmSuggestionLabel.setWrap(true);
+        page.add(llmSuggestionLabel).width(570f).left().colspan(2).padTop(4f).row();
+
+        TextButton applySuggestion = new TextButton("采纳", Styles.defaultt);
+        applySuggestion.clicked(() -> {
+            LlmBridge.applySuggestion(CommandInput.team());
+            refreshDialog();
+        });
+        page.add(applySuggestion).size(134f, 34f).colspan(2);
+
+        TextButton rejectSuggestion = new TextButton("拒绝", Styles.defaultt);
+        rejectSuggestion.clicked(() -> {
+            LlmBridge.rejectSuggestion();
+            refreshDialog();
+        });
+        page.add(rejectSuggestion).size(134f, 34f).colspan(2).row();
+
+        Label hint = new Label("聊天输入 /llm 帮我守住核心；建议只显示在面板，点“采纳”才执行。",
+                Styles.defaultLabel);
+        hint.setWrap(true);
+        page.add(hint).width(570f).left().colspan(2).padTop(6f).row();
+
+        return page;
+    }
+
+    private static Table buildSettingsPage() {
+        Table page = new Table();
+        page.defaults().pad(3f);
+
+        page.add(new Label("对局设置", Styles.defaultLabel)).left().colspan(2).row();
+
+        speedButton = new TextButton("", Styles.defaultt);
+        speedButton.clicked(() -> {
+            SpeedControl.cycle();
+            refreshDialog();
+        });
+        page.add(speedButton).size(270f, 38f);
+
+        difficultyButton = new TextButton("", Styles.defaultt);
+        difficultyButton.clicked(() -> {
+            Difficulty next = Difficulty.next();
+            ModSettings.setDifficulty(next.ordinal());
+            refreshDialog();
+        });
+        page.add(difficultyButton).size(270f, 38f).row();
+
+        remoteButton = new TextButton("", Styles.defaultt);
+        remoteButton.clicked(() -> {
+            ModSettings.setAllowRemoteClients(!ModSettings.allowRemoteClients());
+            refreshDialog();
+        });
+        page.add(remoteButton).size(548f, 38f).colspan(2).row();
+
+        Label version = new Label("目标 Mindustry v8 build 160.8 · 版本 "
+                + ModInfo.VERSION + " · " + ModInfo.BUILD_TIME, Styles.defaultLabel);
+        version.setWrap(true);
+        page.add(version).width(570f).left().colspan(2).padTop(6f).row();
+
+        Label hint = new Label("敌人/双方托管会接管对应队伍的经济和建造，只使用真实材料和真实施工时间；"
                 + "加速只放大每帧推进的游戏时间。", Styles.defaultLabel);
         hint.setWrap(true);
-        out.cont.add(hint).width(560f).left().padTop(6f).row();
+        page.add(hint).width(570f).left().colspan(2).padTop(6f).row();
 
-        out.addCloseButton();
-        out.keyDown(KeyCode.escape, out::hide);
-        dialog = out;
+        return page;
     }
 
     private static void tick() {
@@ -300,7 +410,7 @@ public final class MainHud {
         }
         tickCounter = 0;
 
-        if (dialog != null) {
+        if (dialog != null && dialog.isShown()) {
             refreshDialog();
         }
         refreshOverlay();
@@ -325,25 +435,6 @@ public final class MainHud {
         boolean playerTeam = target == RoleManager.playerTeam();
         commandTargetButton.setText("指挥对象：" + target.name
                 + (playerTeam ? "（玩家队）" : "（AI 队伍）") + " · 点击切换");
-
-        if (llmButton != null) {
-            String key = ModSettings.llmKey();
-            llmButton.setText("LLM：" + (ModSettings.llmEnabled() ? "开" : "关")
-                    + (key.isEmpty() ? "（缺少 key，设置环境变量 " + ModSettings.LLM_KEY_ENV + "）"
-                    : "（聊天 /llm 帮我守住核心）"));
-        }
-
-        if (llmSuggestionLabel != null) {
-            var suggestion = LlmBridge.lastSuggestion();
-            llmSuggestionLabel.setText(suggestion == null || !suggestion.ok() ? ""
-                    : "LLM 建议：" + suggestion.action().name()
-                    + (suggestion.reason().isEmpty() ? "" : "（" + suggestion.reason() + "）"));
-        }
-
-        if (llmAutoButton != null) {
-            llmAutoButton.setText("自动建议：" + (ModSettings.llmAutoSuggest() ? "开（每 60 秒）" : "关")
-                    + " · " + LlmBridge.suggestionSummary());
-        }
 
         float now = Time.time;
         for (int i = 1; i <= 4; i++) {
@@ -372,10 +463,12 @@ public final class MainHud {
             entry.getValue().setText((active ? "● " : "") + "队形 " + entry.getKey().title);
         }
 
-        Order order = OrderBus.current(target.id, CommandInput.squad(), now);
-        commandStatusLabel.setText("当前指令："
-                + (order == null ? "无（自动决策）" : order.describe())
-                + "  ·  " + OrderExecutor.status(target));
+        if (commandStatusLabel != null) {
+            Order order = OrderBus.current(target.id, CommandInput.squad(), now);
+            commandStatusLabel.setText("当前指令："
+                    + (order == null ? "无（自动决策）" : order.describe())
+                    + "  ·  " + OrderExecutor.status(target));
+        }
     }
 
     /** LLM 配置：依次填写 endpoint、model、key（留空则用环境变量）。 */
@@ -441,6 +534,25 @@ public final class MainHud {
         }
         if (difficultyButton != null) {
             difficultyButton.setText("AI 难度：" + Difficulty.current().title);
+        }
+
+        if (llmButton != null) {
+            String key = ModSettings.llmKey();
+            llmButton.setText("LLM：" + (ModSettings.llmEnabled() ? "开" : "关")
+                    + (key.isEmpty() ? "（缺少 key，设置环境变量 " + ModSettings.LLM_KEY_ENV + "）"
+                    : "（聊天 /llm 帮我守住核心）"));
+        }
+
+        if (llmSuggestionLabel != null) {
+            var suggestion = LlmBridge.lastSuggestion();
+            llmSuggestionLabel.setText(suggestion == null || !suggestion.ok() ? ""
+                    : "LLM 建议：" + suggestion.action().name()
+                    + (suggestion.reason().isEmpty() ? "" : "（" + suggestion.reason() + "）"));
+        }
+
+        if (llmAutoButton != null) {
+            llmAutoButton.setText("自动建议：" + (ModSettings.llmAutoSuggest() ? "开（每 60 秒）" : "关")
+                    + " · " + LlmBridge.suggestionSummary());
         }
 
         refreshCommand();

@@ -681,6 +681,11 @@ public final class SimpleBrain {
                     if(touch && !touches(candidate, reference)){
                         continue;
                     }
+                    // 重构器不要贴着陆军/空军工厂：挡住出兵口会让工厂看起来像被“升级”掉了，
+                    // 也会让新单位一出生就被塞进重构器。
+                    if(block == Blocks.additiveReconstructor && nearFactory(team, candidate)){
+                        continue;
+                    }
                     if(Actuator.queue(team, block, x, y, 0)){
                         Log.info("[mindustry-ai] @ 规划 @ (@, @)", team.name, block.name, x, y);
                         placed++;
@@ -693,6 +698,27 @@ public final class SimpleBrain {
         }
 
         return placed;
+    }
+
+    /** 候选位置是否紧贴已有的陆军/空军工厂（留出一格间距）。 */
+    private static boolean nearFactory(Team team, Box candidate) {
+        for(Box factory : structureBoxes(team, Blocks.groundFactory)){
+            if(within(candidate, factory, 1)){
+                return true;
+            }
+        }
+        for(Box factory : structureBoxes(team, Blocks.airFactory)){
+            if(within(candidate, factory, 1)){
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /** 两个矩形在给定间距内是否相交（margin=1 表示只隔一格也算近）。 */
+    private static boolean within(Box a, Box b, int margin) {
+        return a.x0 <= b.x1 + margin && a.x1 >= b.x0 - margin
+                && a.y0 <= b.y1 + margin && a.y1 >= b.y0 - margin;
     }
 
     /**
@@ -2658,8 +2684,8 @@ public final class SimpleBrain {
             return;
         }
 
-        int enemyAir = countEnemies(team, core, 420f, true);
-        int enemyGround = countEnemies(team, core, 420f, false);
+        int enemyAir = countEnemies(team, core, Observer.THREAT_RADIUS, true);
+        int enemyGround = countEnemies(team, core, Observer.THREAT_RADIUS, false);
 
         situation = BuildSituation.decide(new BuildSituation.Inputs(
                 enemyAir, enemyGround, powerSatisfaction(team), hasPoweredConsumer(team),

@@ -46,6 +46,21 @@ public final class FreeBuilder {
             }
         }
 
+        // 已排队但还没建完的模块也要算进目标，否则工程单位一慢，
+        // 每次维护都会再排一台，最后满基地都是维修器。
+        for (BlockPlan plan : team.data().plans) {
+            if (plan.block == ModuleLibrary.SOLAR.block) {
+                solar++;
+            } else if (plan.block == ModuleLibrary.MENDER.block) {
+                mender++;
+            }
+        }
+
+        // 队列已经很满时不再加模块，避免和主线建造抢工程单位。
+        if (team.data().plans.size >= 32) {
+            return;
+        }
+
         if (solar < SOLAR_TARGET) {
             place(team, ModuleLibrary.SOLAR, core.tile.x, core.tile.y, MAX_SCAN);
         }
