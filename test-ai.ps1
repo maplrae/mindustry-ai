@@ -37,6 +37,9 @@ $sources = @(Get-ChildItem -Path (Join-Path $root 'src\mindustryai\brain') -Filt
 # 操控层的纯逻辑（Order / OrderBus / Squad / SquadManager）也要能离线测试。
 $sources += @(Get-ChildItem -Path (Join-Path $root 'src\mindustryai\order') -Filter *.java |
     ForEach-Object { $_.FullName })
+# LLM 意图解析（Json / LlmIntent）是纯 Java，同样离线覆盖。
+$sources += @(Get-ChildItem -Path (Join-Path $root 'src\mindustryai\llm') -Filter *.java |
+    ForEach-Object { $_.FullName })
 $sources += Join-Path $root 'tools\ai-test\AiBrainTest.java'
 
 [Console]::WriteLine("Compile $($sources.Count) sources -> build/ai-test")

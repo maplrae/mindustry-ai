@@ -56,6 +56,7 @@ public final class MainHud {
     private static Table overlayRoot;
     private static Label overlayLabel;
     private static TextButton commandTargetButton;
+    private static TextButton llmButton;
     private static final TextButton[] squadButtons = new TextButton[5];
     private static final Map<Order.Stance, TextButton> stanceButtons =
             new EnumMap<>(Order.Stance.class);
@@ -182,6 +183,13 @@ public final class MainHud {
         });
         command.add(commandTargetButton).size(548f, 38f).pad(3f).colspan(2).row();
 
+        llmButton = new TextButton("", Styles.defaultt);
+        llmButton.clicked(() -> {
+            ModSettings.setLlmEnabled(!ModSettings.llmEnabled());
+            refreshDialog();
+        });
+        command.add(llmButton).size(548f, 38f).pad(3f).colspan(2).row();
+
         for (int i = 1; i <= 4; i++) {
             int squadIndex = i;
             TextButton button = new TextButton("", Styles.defaultt);
@@ -285,6 +293,13 @@ public final class MainHud {
         boolean playerTeam = target == RoleManager.playerTeam();
         commandTargetButton.setText("指挥对象：" + target.name
                 + (playerTeam ? "（玩家队）" : "（AI 队伍）") + " · 点击切换");
+
+        if (llmButton != null) {
+            String key = ModSettings.llmKey();
+            llmButton.setText("LLM：" + (ModSettings.llmEnabled() ? "开" : "关")
+                    + (key.isEmpty() ? "（缺少 key，设置环境变量 " + ModSettings.LLM_KEY_ENV + "）"
+                    : "（聊天 /llm 帮我守住核心）"));
+        }
 
         float now = Time.time;
         for (int i = 1; i <= 4; i++) {

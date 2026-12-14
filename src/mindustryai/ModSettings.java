@@ -9,6 +9,16 @@ public final class ModSettings {
 
     private static final String ALLOW_REMOTE_CLIENTS = "mindustryai.allowRemoteClients";
     private static final String DIFFICULTY = "mindustryai.difficulty";
+    private static final String LLM_ENABLED = "mindustryai.llm.enabled";
+    private static final String LLM_ENDPOINT = "mindustryai.llm.endpoint";
+    private static final String LLM_MODEL = "mindustryai.llm.model";
+    private static final String LLM_KEY = "mindustryai.llm.key";
+    private static final String LLM_TIMEOUT = "mindustryai.llm.timeout";
+
+    public static final String DEFAULT_LLM_ENDPOINT = "https://api.openai.com/v1/chat/completions";
+    public static final String DEFAULT_LLM_MODEL = "gpt-4o-mini";
+    /** 优先从环境变量读 key，避免把密钥写进 settings.json。 */
+    public static final String LLM_KEY_ENV = "MINDUSTRY_AI_LLM_KEY";
 
     private ModSettings() {
     }
@@ -32,5 +42,53 @@ public final class ModSettings {
 
     public static void setAllowRemoteClients(boolean value) {
         Core.settings.put(ALLOW_REMOTE_CLIENTS, value);
+    }
+
+    // ---------------- LLM 桥接（0.5.x，默认关闭） ----------------
+
+    public static boolean llmEnabled() {
+        return Core.settings.getBool(LLM_ENABLED, false);
+    }
+
+    public static void setLlmEnabled(boolean value) {
+        Core.settings.put(LLM_ENABLED, value);
+    }
+
+    public static String llmEndpoint() {
+        return Core.settings.getString(LLM_ENDPOINT, DEFAULT_LLM_ENDPOINT);
+    }
+
+    public static void setLlmEndpoint(String value) {
+        Core.settings.put(LLM_ENDPOINT, value);
+    }
+
+    public static String llmModel() {
+        return Core.settings.getString(LLM_MODEL, DEFAULT_LLM_MODEL);
+    }
+
+    public static void setLlmModel(String value) {
+        Core.settings.put(LLM_MODEL, value);
+    }
+
+    /** 环境变量优先；为空时读取 settings 里的 key。 */
+    public static String llmKey() {
+        String env = System.getenv(LLM_KEY_ENV);
+        if (env != null && !env.isBlank()) {
+            return env.trim();
+        }
+        return Core.settings.getString(LLM_KEY, "").trim();
+    }
+
+    public static void setLlmKey(String value) {
+        Core.settings.put(LLM_KEY, value);
+    }
+
+    /** 单次请求超时（秒）。LLM 不在实时控制环里，超时就放弃并保持规则 AI。 */
+    public static int llmTimeoutSeconds() {
+        return Math.max(3, Math.min(60, Core.settings.getInt(LLM_TIMEOUT, 10)));
+    }
+
+    public static void setLlmTimeoutSeconds(int value) {
+        Core.settings.put(LLM_TIMEOUT, Math.max(3, Math.min(60, value)));
     }
 }

@@ -23,6 +23,14 @@ public final class ChatDispatch {
             return;
         }
 
+        // LLM 桥接：/llm 帮我守住核心
+        String trimmed = message == null ? "" : message.trim();
+        if (trimmed.toLowerCase().startsWith("/llm")) {
+            String text = trimmed.substring(4).trim();
+            LlmBridge.ask(CommandInput.team(), text);
+            return;
+        }
+
         ChatCommand.Result result = ChatCommand.parse(message);
         if (!result.handled()) {
             return;

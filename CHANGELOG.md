@@ -2,6 +2,24 @@
 
 本项目按里程碑逐版本归档，构建产物保留在 `dist/`，方便对比和回退。
 
+## 0.5.0 - 2026-12-14
+
+M4 起点：LLM 桥接（OpenAI 兼容接口，默认关闭）。
+
+### 新增
+
+- **`llm/Json`（纯 Java）**：极简 JSON 解析器，支持对象/数组/字符串/数字/布尔/null，容忍 ```json 围栏和前后说明文字；解析失败按“非法输出”处理。
+- **`llm/LlmIntent`（纯 Java）**：把模型返回的意图 JSON 解析成动作（attack/hold/follow/retreat/mine/repair/rally/move/stance/formation/cancel/status/noop，含中文别名），校验 squad 0–4、坐标上限、姿态/队形参数；未知动作、空回复、非法坐标一律返回失败。
+- **`ai/LlmBridge`**：后台单线程 + `HttpURLConnection` + 可配置超时（默认 10 秒），结果经 `Core.app.post` 回到主线程；只把校验通过的意图转成 `Order` 交给 `OrderBus`（来源 LLM、TTL 20 秒），玩家指令仍然优先。建造/采矿/维修仍走内置规则与真实建造体系，LLM 不能绕过材料和时间。
+- **触发方式**：聊天 `/llm 帮我守住核心`；HUD 指挥页新增 LLM 开/关按钮，并提示 key 来源。
+- **配置**：`mindustryai.llm.enabled/endpoint/model/timeout` 存在 `settings.json`；key 优先读环境变量 `MINDUSTRY_AI_LLM_KEY`，避免写进存档设置。
+- 失败/超时/非法输出只记日志并提示，主循环和规则 AI 不受影响。
+
+### 验证
+
+- `.\test-ai.ps1` 93 → **104 项**：新增 JSON（对象/数组/转义/围栏/非法输入）与 LLM 意图（动作别名、无坐标、姿态、未知动作、squad 夹取与坐标限制、空回复）。
+- `.\sim-layout.ps1` 23 项、`.\sim-ai.ps1` 3 项通过；Gradle 编译打包、`dist/mindustry-ai-0.5.0-desktop.jar` 归档并安装；未启动游戏、未发起真实 LLM 请求。
+
 ## 0.4.30 - 2026-12-14
 
 M3.5 操控完善：队形、聊天指令，代打与队友接入指令系统，读档后恢复玩家选择。

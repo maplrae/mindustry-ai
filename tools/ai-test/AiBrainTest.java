@@ -6,6 +6,8 @@ import mindustryai.brain.BuildSituation;
 import mindustryai.brain.GridPathfinder;
 import mindustryai.brain.TinyNetwork;
 import mindustryai.brain.UnitPathfinder;
+import mindustryai.llm.Json;
+import mindustryai.llm.LlmIntent;
 import mindustryai.order.ChatCommand;
 import mindustryai.order.Formation;
 import mindustryai.order.Order;
@@ -51,6 +53,8 @@ public final class AiBrainTest {
         testSquads();
         testFormation();
         testChatCommand();
+        testJson();
+        testLlmIntent();
 
         long millis = (System.nanoTime() - start) / 1_000_000;
         System.out.println();
@@ -579,6 +583,50 @@ public final class AiBrainTest {
         check("未知子命令不处理", !ChatCommand.parse("/ai unknown").handled());
         check("姿态参数错误不处理", !ChatCommand.parse("/ai stance 乱写").handled());
         check("空消息不处理", !ChatCommand.parse(null).handled());
+    }
+
+    /** 极简 JSON：对象、数组、转义、代码块围栏、非法输入。 */
+    private static void testJson() {
+        section("LLM JSON 解析");
+
+        java.util.Map<String, Object> obj = Json.object(
+                Json.parse("{\"a\":1,\"b\":\"x\\n\",\"c\":true,\"d\":[1,2]}"));
+        check("对象/数字/字符串", Json.number(obj, "a", 0) == 1
+                && Json.string(obj, "b", "").equals("x\n"));
+        check("布尔/数组", Json.bool(obj, "c", false)
+                && obj.get("d") instanceof java.util.List<?>);
+
+        check("代码块围栏", "attack".equals(Json.object(
+                Json.parseLenient("```json\n{\"action\":\"attack\"}\n```")).get("action")));
+        check("前后说明文字", Json.parseLenient("好的：{\"a\":1} 完成") instanceof java.util.Map);
+        check("非法 JSON 抛错", throwsOn(() -> Json.parse("{")));
+    }
+
+    /** LLM 意图：动作别名、默认值、非法输出与坐标限制。 */
+    private static void testLlmIntent() {
+        section("LLM 意图");
+
+        LlmIntent.Result attack = LlmIntent.parse(
+                "{\"action\":\"attack\",\"squad\":2,\"x\":100,\"y\":200,\"reason\":\"推进\"}");
+        check("解析进攻意图", attack.ok()
+                && attack.action() == LlmIntent.Action.ATTACK_MOVE
+                && attack.squad() == 2 && attack.hasPosition());
+
+        LlmIntent.Result hold = LlmIntent.parse("```json\n{\"action\":\"defend\"}\n```");
+        check("防守别名且可无坐标", hold.ok()
+                && hold.action() == LlmIntent.Action.HOLD && !hold.hasPosition());
+
+        LlmIntent.Result stance = LlmIntent.parse("{\"action\":\"stance\",\"stance\":\"defensive\"}");
+        check("姿态参数", stance.ok() && stance.stance() == Order.Stance.DEFENSIVE);
+
+        check("未知动作被拒", !LlmIntent.parse("{\"action\":\"build_wall\"}").ok());
+
+        LlmIntent.Result clamped = LlmIntent.parse(
+                "{\"action\":\"attack\",\"squad\":9,\"x\":1e9,\"y\":0}");
+        check("squad 夹取与坐标限制", clamped.ok()
+                && clamped.squad() == 4 && clamped.x() <= 100000f);
+
+        check("空回复被拒", !LlmIntent.parse("").ok());
     }
 
     private static void section(String title) {
