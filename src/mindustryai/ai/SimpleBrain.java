@@ -96,6 +96,15 @@ public final class SimpleBrain {
     private static int oreCoreX = Integer.MIN_VALUE, oreCoreY = Integer.MIN_VALUE;
 
     private static final int SEARCH_RADIUS = 30;
+    /**
+     * 近处找不到矿时的搜索半径，以及“最后再远一点”的半径。
+     *
+     * Fork/Maze/Fortress 这类地图上，煤/沙常在核心 30 格以外；只扫 30 格会被判成
+     * “地图上没有这种矿”，阶段直接跳过，压机/熔炉建好也没料。
+     * 一级一级放宽：30 → 60 → 90，近处有矿时不会多扫。
+     */
+    private static final int MAX_SEARCH_RADIUS = 60;
+    private static final int FAR_SEARCH_RADIUS = 90;
     private static final int MAX_PATH = 160;
     private static final int MAX_CHAIN_ATTEMPTS = 256;
     /** 远距离分矿每次只尝试这么多候选钻机位置，避免每秒重复跑完所有 BFS。 */
@@ -843,7 +852,7 @@ public final class SimpleBrain {
         return placed;
     }
 
-    /** 核心周围有没有这种矿（只扫 SEARCH_RADIUS 范围，和分矿扫描一致）。 */
+    /** 核心周围有没有这种矿；只判定“地图上有没有”，所以用最大搜索半径。 */
     private static boolean hasOreNearCore(Team team, Item item) {
         CoreBuild core = team.core();
         if(core == null){
@@ -864,7 +873,7 @@ public final class SimpleBrain {
 
         boolean found = false;
         scan:
-        for(int radius = 2; radius <= SEARCH_RADIUS; radius++){
+        for(int radius = 2; radius <= FAR_SEARCH_RADIUS; radius++){
             for(int dx = -radius; dx <= radius; dx++){
                 for(int dy = -radius; dy <= radius; dy++){
                     if(Math.max(Math.abs(dx), Math.abs(dy)) != radius){
@@ -999,30 +1008,37 @@ public final class SimpleBrain {
 
         int footprint = drill.size * drill.size;
         DrillSites.Mode mode = DrillSites.fromSetting(ModSettings.drillMode());
+        int minOre = mode == DrillSites.Mode.EFFICIENCY
+                ? DrillSites.minOre(mode, footprint) : footprint;
 
-        // 材料效率：只放盖住一半以上矿的钻机，线路尽量短。
-        if(mode == DrillSites.Mode.EFFICIENCY){
-            return mineFieldPass(team, item, target, drill,
-                    DrillSites.minOre(mode, footprint), mode, count);
+        // 先在近处找；一台都放不下时再一级一级放宽。
+        // Fork/Maze/Fortress 上煤/沙常在 30 格以外，只扫近处会整条经济链断料。
+        int placed = mineFieldPass(team, item, target, drill, minOre, mode, count, SEARCH_RADIUS);
+        if(placed == 0){
+            placed = mineFieldPass(team, item, target, drill, minOre, mode, count, MAX_SEARCH_RADIUS);
+        }
+        if(placed == 0){
+            placed = mineFieldPass(team, item, target, drill, minOre, mode, count, FAR_SEARCH_RADIUS);
         }
 
-        // 产量优先：先找满覆盖，找不到再退而求其次用一半。
-        int placed = mineFieldPass(team, item, target, drill, footprint, mode, count);
-        if(placed < count && footprint > 2){
-            placed += mineFieldPass(team, item, target, drill,
-                    Math.max(1, footprint / 2), mode, count - placed);
+        // 产量优先：满覆盖放不下时退而求其次，允许只盖住一半矿。
+        if(mode == DrillSites.Mode.OUTPUT && placed < count && footprint > 2){
+            int relaxed = Math.max(1, footprint / 2);
+            int radius = placed == 0 ? FAR_SEARCH_RADIUS : MAX_SEARCH_RADIUS;
+            placed += mineFieldPass(team, item, target, drill, relaxed, mode, count - placed, radius);
         }
         return placed;
     }
 
     /** 收集候选、选出一组互不冲突的钻机位置，再逐台接带。 */
     private static int mineFieldPass(Team team, Item item, Box target, Block drill,
-                                     int minOre, DrillSites.Mode mode, int count) {
+                                     int minOre, DrillSites.Mode mode, int count, int radius) {
         if(count <= 0){
             return 0;
         }
 
-        List<MiningField.Site> candidates = collectDrillSites(team, item, target, drill, minOre, mode, count);
+        List<MiningField.Site> candidates = collectDrillSites(team, item, target, drill, minOre,
+                mode, count, radius);
         List<MiningField.Site> selected = MiningField.select(candidates, count, drill.size);
 
         int placed = 0;
@@ -1058,7 +1074,8 @@ public final class SimpleBrain {
      */
     private static List<MiningField.Site> collectDrillSites(Team team, Item item, Box target,
                                                             Block drill, int minOre,
-                                                            DrillSites.Mode mode, int count) {
+                                                            DrillSites.Mode mode, int count,
+                                                            int searchRadius) {
         int cx = centerX(target);
         int cy = centerY(target);
         int footprint = drill.size * drill.size;
@@ -1069,7 +1086,7 @@ public final class SimpleBrain {
         // 目标已经接了这种矿的料线时，优先挑能直接并进主干的位置，省掉一整条传送带。
         boolean allowMerge = hasInput(team, target, item);
 
-        for(int radius = 2; radius <= SEARCH_RADIUS; radius++){
+        for(int radius = 2; radius <= searchRadius; radius++){
             // 只要一台钻机时：这一圈的上界都不如已找到的位置，更远的圈只会更差，直接收工。
             if(count <= 1 && bestScore != DrillSites.INVALID
                     && DrillSites.upperBound(mode, footprint, radius) + MERGE_BONUS <= bestScore){
@@ -1111,6 +1128,11 @@ public final class SimpleBrain {
                             if(ore < minOre){
                                 continue;
                             }
+                            // 钻机只产覆盖最多的那种矿。沙矿旁边压着 3 格废料时，
+                            // 这台钻机会产废料——既挖不到沙，还白花 12 铜。
+                            if(drillOutput(drill, px, py) != item){
+                                continue;
+                            }
                             int other = countOtherOre(px, py, drill, item);
                             int distance = Math.abs(px + drill.size / 2 - cx)
                                     + Math.abs(py + drill.size / 2 - cy);
@@ -1125,6 +1147,11 @@ public final class SimpleBrain {
                         }
                     }
                 }
+            }
+
+            // 候选够挑就收工：放宽到 60 格时整圈整圈扫下来很贵，够 count 台钻机用就行。
+            if(candidates.size() >= count * 8){
+                break;
             }
         }
 
@@ -3060,18 +3087,45 @@ public final class SimpleBrain {
         return count;
     }
 
-    /** 钻机覆盖的格子里有没有这种矿。 */
-    private static boolean drillDrops(Block block, int x, int y, Item item) {
+    /** 钻机实际产出哪种矿：和游戏一致，按覆盖格数取最多的那种（平手取先遇到的）。 */
+    private static @Nullable Item drillOutput(Block block, int x, int y) {
+        // 已经建成的钻机直接读游戏算好的主矿，避免“压着 3 格废料、1 格沙”被当成沙钻。
+        Building built = Vars.world.build(x, y);
+        if(built instanceof DrillBuild drill && drill.dominantItem != null){
+            return drill.dominantItem;
+        }
+
         Box area = box(x, y, block);
+        Item best = null;
+        int bestCount = 0;
         for(int tx = area.x0; tx <= area.x1; tx++){
             for(int ty = area.y0; ty <= area.y1; ty++){
                 Tile tile = Vars.world.tile(tx, ty);
-                if(tile != null && tile.drop() == item){
-                    return true;
+                if(tile == null || tile.drop() == null){
+                    continue;
+                }
+                Item drop = tile.drop();
+                int count = 0;
+                for(int ux = area.x0; ux <= area.x1; ux++){
+                    for(int uy = area.y0; uy <= area.y1; uy++){
+                        Tile other = Vars.world.tile(ux, uy);
+                        if(other != null && other.drop() == drop){
+                            count++;
+                        }
+                    }
+                }
+                if(count > bestCount){
+                    bestCount = count;
+                    best = drop;
                 }
             }
         }
-        return false;
+        return best;
+    }
+
+    /** 钻机产的是不是这种矿。 */
+    private static boolean drillDrops(Block block, int x, int y, Item item) {
+        return drillOutput(block, x, y) == item;
     }
 
     /** `/ai miners N` 设定每张地图每种矿的目标钻机数；0 表示用阶段表默认值。 */

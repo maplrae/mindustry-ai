@@ -50,6 +50,7 @@
 - **0.6.5**：矿田重构。`brain/MiningField` 一次选多台钻机并留走带间隙；`brain/Reachability` 排除 builder 走不到的矿点；`Actuator.dispatchPlans` 把计划派给空闲 builder；一次只建一个阶段/一台钻机，缺料不派工。新增 `server-test.ps1` + `ServerMiningTest` 专用服务器测试。`test-ai.ps1` 145 → 157 项。已归档到 `dist/`。
 - **0.6.6**：挖矿复盘。`act/Actuator` 派工改成三步：摘掉 builder 手里已撤销/放不下/缺料的计划、把能开工的计划排到队首、只有“已到工地却开不了工”或“一直走不到”才放弃（初版 6 轮就放弃，实测一局拆掉 22 格传送带、沙线重规划 3 次）；开工条件与原版对齐为“每种材料至少 1 个”；排队/选点/清理改用 `Build.validPlaceIgnoreUnits`，工程单位站在工地上不再删计划。`SimpleBrain.tryMergeIntoTrunk` 认已建成的传送带、路由器可放背面或侧面，选点给能并入主干的位置加分；`hasOreNearCore` 缓存；`server-test.ps1` 在临时目录里启动服务器。服务器实测 120 秒 9 台钻机、0 条 `plan-abandon`。`test-ai.ps1` 157 → 158 项。已归档到 `dist/`。
 - **0.6.7**：挖矿稳定性。`Actuator` 关掉原版自取计划（三台 builder 会同时接队首、一起走到同一格），改由 `tickDispatch` 按“最近、能开工、还没人接”派工，并用 `dedupeBuilders` 兜底；`assignPlans` 改成“先建筑、后传送带”，避免压机/熔炉饿死在铺带子后面；`miningTargetsMet` 入场门槛放宽为“铜按目标、铅 2、煤/沙各 1”。试过“主干离钻机十几格也并线”，实测会堵死主干（铅 150 秒为 0），已回退。`ServerMiningTest` 加 `belts`/`heldCu`/`drill-backlog` 与 `-Dump` 线路快照，`server-test.ps1` 每次独立临时目录。服务器实测 150 秒：压机已建成、8 台钻机、铅 63/煤 17/沙 29、0 条 `plan-abandon`。已归档到 `dist/`。
+- **0.6.8**：地图适应。用 AutoBuild 验证过的 `maps/default/{fortress,fork,maze}.msav` 实测挖矿：矿脉搜索半径改成 30 → 60 → 90 三级放宽（原来只扫 30 格，Fork 上沙、Maze/Fortress 上煤都被判成“地图上没有”，压机/熔炉空转），`hasOreNearCore` 用 90 格判定；`SimpleBrain.drillOutput` 按游戏规则取“覆盖最多的那种矿”作为钻机产出，修掉 Fortress 上“3 格废料 + 1 格沙”的假沙钻与积压；`collectDrillSites` 收够 `count*8` 个候选就停止扫描。实测 120 秒：Maze 铜 91/煤 16/沙 17、Fork 铅 48/煤 37/沙 37、Fortress 压机建成，0 条 `plan-abandon`。已归档到 `dist/`。
 
 ---
 

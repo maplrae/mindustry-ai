@@ -42,6 +42,13 @@
 32. **0.6.5**：运行 `.\server-test.ps1 -Map Testing_Grounds -Seconds 120`（不启动客户端），确认日志出现 `[aimining]` 采样、钻机数量逐步增加、建造队列最终降到个位数；重点看铜/铅的 core 数量是否在施工结束后转正。进游戏时观察 builder 是否会主动走向远处矿线，而不是只站在核心。
 33. **0.6.6**：再跑一次 `.\server-test.ps1 -Map Testing_Grounds -Seconds 120`，确认日志里没有 `[W] ... 放弃计划`、也没有 `plan-abandon` 事件（缺料/赶路的计划不再被拆）；煤、沙的 core 数量应从 0 稳步上涨（修复前全程为 0）；铜长期贴近 0 是正常现象（传送带每格 1 铜）。进游戏时观察：工程单位路过工地不会把正在施工的矿线删掉重排；核心缺料时 builder 会先去做别的能开工的计划，而不是全部守在压机旁边。
 34. **0.6.7**：跑 `.\server-test.ps1 -Map Testing_Grounds -Seconds 150 -Dump`：三台 builder 不应再出现 `q=1 -> 同一个坐标`；`drill-backlog` 不应长期出现（出现说明某个钻机的出料口没接上）；结束时应已建成压机（阶段进入“熔炉”）。`-Dump` 打印的传送带坐标可以对着地图核对线路朝向，重点看每条矿线最后一格是否指向核心。进游戏观察：压机/熔炉不会再被铺带子挤掉材料，缺料时 builder 会先去做建筑。
+35. **0.6.8**：用 AutoBuild 验证过的官方地图跑差异测试（`-MapFile` 指向 `.tools/Mindustry-git/core/assets/maps/default/`）：
+    ```powershell
+    .\server-test.ps1 -Map Maze -MapFile ".tools/Mindustry-git/core/assets/maps/default/maze.msav" -Seconds 120
+    .\server-test.ps1 -Map Fork -MapFile ".tools/Mindustry-git/core/assets/maps/default/fork.msav" -Seconds 120
+    .\server-test.ps1 -Map Fortress -MapFile ".tools/Mindustry-git/core/assets/maps/default/fortress.msav" -Seconds 120
+    ```
+    确认每种矿在地图上有矿时都能补到钻机（Maze 要有煤、Fork 要有沙）；`drill-backlog` 里不应出现我们造的钻机；`drill-backlog` 里的 `scrap` 钻机是 Fortress 地图自带建筑，可以忽略。注意这些地图的矿是随机生成的，单次数值会有波动，看趋势。
 
 ---
 
