@@ -20,7 +20,11 @@ import mindustry.world.blocks.units.Reconstructor.ReconstructorBuild;
 import mindustry.world.meta.BlockFlag;
 import mindustryai.Difficulty;
 import mindustryai.brain.ArmyTactics;
+import mindustryai.brain.WorldModel;
+import mindustryai.brain.WorldView;
 import mindustryai.log.JsonlLog;
+import mindustryai.observe.Observer;
+import mindustryai.observe.WorldViewBuilder;
 import mindustryai.order.Order;
 import mindustryai.order.OrderBus;
 import mindustryai.order.SquadManager;
@@ -189,6 +193,20 @@ public final class ArmyCommander {
             };
             if(forced != null){
                 next = forced;
+            }
+        }
+
+        // 0.6.0：世界状态评估网络给姿态，微调自动决策（预训练完成前不干预）。
+        if(WorldModel.ready() && cue == null){
+            WorldView view = WorldViewBuilder.build(team, Observer.snapshot(team),
+                    units.size, enemies[0], next.ordinal() / 2f);
+            WorldModel.Result posture = WorldModel.shared().predict(view);
+
+            if(posture.stance() == WorldModel.Stance.DEFEND && next == State.ATTACK){
+                next = State.DEFEND;
+            }else if(posture.stance() == WorldModel.Stance.ATTACK && next == State.GATHER
+                    && cmd.army >= ArmyTactics.ATTACK_MIN_ARMY){
+                next = State.ATTACK;
             }
         }
 

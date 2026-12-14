@@ -6,6 +6,10 @@ import mindustryai.brain.BuildSituation;
 import mindustryai.brain.GridPathfinder;
 import mindustryai.brain.TinyNetwork;
 import mindustryai.brain.UnitPathfinder;
+import mindustryai.brain.WorldModel;
+import mindustryai.brain.WorldView;
+
+import java.util.List;
 import mindustryai.llm.Json;
 import mindustryai.llm.LlmHistory;
 import mindustryai.llm.LlmIntent;
@@ -61,6 +65,8 @@ public final class AiBrainTest {
         testLlmHistory();
         testSuggestionLog();
         testLlmPrompts();
+        testWorldView();
+        testWorldModel();
 
         long millis = (System.nanoTime() - start) / 1_000_000;
         System.out.println();
@@ -696,6 +702,40 @@ public final class AiBrainTest {
                 && LlmPrompts.user("en", "Situation A", "hold").contains("Situation A"));
         check("建议模板", LlmPrompts.suggestionUser("zh", "X").contains("最关键")
                 && LlmPrompts.suggestionSuffix("en").contains("automatic"));
+    }
+
+    /** WorldView：16 维、夹取、缺失补 0、占比。 */
+    private static void testWorldView() {
+        section("世界特征");
+
+        WorldView view = WorldView.of(2f, -1f, 0.5f);
+        check("长度与夹取", view.get(0) == 1f && view.get(1) == 0f && view.get(2) == 0.5f);
+        check("缺失维度补 0", view.get(15) == 0f);
+        check("占比", WorldView.ratio(2, 6) == 0.25f && WorldView.ratio(0, 0) == 0.5f);
+        check("描述包含特征名", view.describe().contains("army="));
+    }
+
+    /** WorldModel：规则蒸馏后的训练/留出准确率与确定性。 */
+    private static void testWorldModel() {
+        section("世界评估网络");
+
+        WorldModel model = new WorldModel();
+        List<WorldModel.Sample> train = WorldModel.generate(900, 7L);
+        List<WorldModel.Sample> test = WorldModel.generate(300, 99L);
+        model.train(train, 200, 0.08f);
+
+        float trainAcc = WorldModel.accuracy(model, train);
+        float testAcc = WorldModel.accuracy(model, test);
+        check("训练集准确率 > 90%", trainAcc > 0.9f);
+        check("留出集准确率 > 85%", testAcc > 0.85f);
+
+        WorldModel a = new WorldModel();
+        WorldModel b = new WorldModel();
+        a.train(WorldModel.generate(50, 3L), 20, 0.08f);
+        b.train(WorldModel.generate(50, 3L), 20, 0.08f);
+        check("同种子训练确定性",
+                a.predict(WorldView.of(0.8f, 0.2f)).stance()
+                        == b.predict(WorldView.of(0.8f, 0.2f)).stance());
     }
 
     private static void section(String title) {

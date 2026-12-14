@@ -60,7 +60,8 @@ Mindustry v8（build 160.8，桌面端）Java mod，源码在 `src/mindustryai/`
 
 ## 当前状态
 
-- 最新归档：`0.5.2`（2026-12-14）。
+- 最新归档：`0.6.0`（2026-12-14）。
+- 0.6.0 新增：`brain/WorldView`（16 维世界特征，归一化）、`brain/WorldModel`（16→20→3 姿态网络，规则蒸馏、固定种子、训练/留出准确率）、`observe/WorldViewBuilder`；`ArmyCommander` 在网络预训练完成后按其姿态微调自动决策（有玩家/LLM 指令时不干预）；`ClientLoadEvent` 后台预训练。`test-ai.ps1` 118 → 125 项。
 - 0.5.2 新增：`llm/SuggestionLog`（建议历史、采纳/拒绝统计、`/llm history`）、自动建议 HUD 开关、`/llm reject`、`llm/LlmPrompts` 中/英模板（`mindustryai.llm.language`）。`test-ai.ps1` 108 → 118 项。
 - 0.5.1 新增：HUD 里直接配置 LLM endpoint/model/key；`llm/LlmHistory` 多轮上下文（3 轮、成对裁剪、`/llm reset`）；自动建议（默认关闭，每 60 秒最多一次，只显示到 HUD，点“应用建议”才执行）。`test-ai.ps1` 104 → 108 项。
 - 0.5.0 新增：LLM 桥接（OpenAI 兼容、默认关闭）。`llm/Json` + `llm/LlmIntent`（纯 Java，可离线测试）、`ai/LlmBridge`（后台单线程、超时、失败回退，只把校验后的意图交给 `OrderBus`，来源 LLM、TTL 20 秒）；聊天 `/llm 自然语言` 触发；key 优先读环境变量 `MINDUSTRY_AI_LLM_KEY`；HUD 加 LLM 开关。`test-ai.ps1` 93 → 104 项。

@@ -34,6 +34,13 @@ public class MindustryAIMod extends Mod {
             // 角色调度和代打更新都走 Trigger.update；代打先注册，保证交还状态先同步。
             Events.run(Trigger.update, RoleManager::update);
 
+            // 0.6.0：世界状态评估网络在后台预训练，完成前不干预决策。
+            Thread worldThread = new Thread(
+                    () -> mindustryai.brain.WorldModel.pretrainShared(1200, 250),
+                    "mindustry-ai-world");
+            worldThread.setDaemon(true);
+            worldThread.start();
+
             // 读档后 controller 是 transient 的，重新挂载并重建上一局的状态。
             Events.on(SaveLoadEvent.class, loaded -> RoleManager.reattachAfterLoad());
 
