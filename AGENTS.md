@@ -61,7 +61,8 @@ Mindustry v8（build 160.8，桌面端）Java mod，源码在 `src/mindustryai/`
 
 ## 当前状态
 
-- 最新归档：`0.6.5`（2026-12-14）。
+- 最新归档：`0.6.6`（2026-12-14）。
+- 0.6.6 修复/优化：`act/Actuator` 派工三步（每轮摘掉 builder 手里已撤销/放不下/缺料的计划 → 现在能开工的计划排到队首 → 只有“已到工地却开不了工 6 轮”或“一直走不到 90 轮”才放弃；开工条件改成“每种材料至少 1 个”，与原版 `BuilderComp` 一致）；`Actuator.queue` / `SimpleBrain.canQueue` / `reconcilePlans` / `collectDrillSites` 改用 `Build.validPlaceIgnoreUnits`（原来工程单位站在工地上就会把计划判成建不成并删掉）；`SimpleBrain.tryMergeIntoTrunk` 认已建成的传送带、路由器可放背面或侧面，选点给能并入主干的位置加 `MERGE_BONUS`；`hasOreNearCore` 按“核心位置 + 物品”缓存；builder 的 `rebuildPeriod` 60 → 120 tick；`server-test.ps1` 改成在临时目录里启动服务器（数据目录固定是“当前工作目录/config”）。服务器实测 Testing Grounds 120s：钻机 9 台（铜 4/铅 2/煤 1/沙 2）、核心 铜 1/铅 48/煤 26/沙 28、0 条 `plan-abandon`。`test-ai.ps1` 157 → 158 项。
 - 0.6.5 新增：`brain/MiningField`（矿田选点，钻机间留一格）、`brain/Reachability`（BFS 可达区域，排除工程单位走不到的矿点）、`server/ServerMiningTest` + `server-test.ps1`（`D:\Downloads\server-release.jar` 专用服务器测试，不启动客户端）；`Actuator.dispatchPlans` 把计划派给空闲 builder（原版 BuilderAI 只建身边 buildRange 内计划），一次只推进一个阶段/一台钻机，缺料不派工。服务器实测 Testing Grounds 180s：铜/铅/煤/沙钻 4/2/1/3，铜/铅 +1/s。`test-ai.ps1` 145 → 157 项。
 - 0.6.4 临时：`ModSettings.MILITARY_ENABLED = false`，暂停所有兵/攻击逻辑（军队、工厂、炮塔、重构器、维修器、代打、护卫、原版 RTS AI），专注挖矿。恢复时把常量改回 `true`。
 - 0.6.3 修改：主面板拆成“角色/指挥/LLM/设置”四页（固定高度滚动区）；`FreeBuilder` 统计已排队的太阳能/维修器并在队列过满时停手，修掉维修器刷屏；`SimpleBrain` 的 `additiveReconstructor` 避开陆军/空军工厂一格；`Observer` 威胁半径 720 → 1100、被打建筑 400 像素补充扫描并按单位去重，`ArmyCommander` 用同一半径。`test-ai.ps1` 145 项、`sim-layout.ps1` 27 项不变。

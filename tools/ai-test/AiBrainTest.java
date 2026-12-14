@@ -278,6 +278,10 @@ public final class AiBrainTest {
         check("设置映射", DrillSites.fromSetting(1) == efficiency
                 && DrillSites.fromSetting(0) == output
                 && DrillSites.fromSetting(9) == output);
+        check("扫描上界随距离下降且不低于实际分数",
+                DrillSites.upperBound(output, 4, 2) > DrillSites.upperBound(output, 4, 20)
+                        && DrillSites.upperBound(output, 4, 2)
+                        >= DrillSites.score(output, 4, 0, 2, 4));
     }
 
     /** 矿田选点：高分优先、互不重叠、留出走带间隙、数量上限。 */

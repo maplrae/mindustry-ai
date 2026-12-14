@@ -18,6 +18,9 @@ if(-not (Test-Path $MapFile)){
     throw "找不到地图文件：$MapFile"
 }
 
+$serverJar = (Resolve-Path $ServerJar).Path
+$mapFile = (Resolve-Path $MapFile).Path
+
 $jar = Get-ChildItem "dist\mindustry-ai-*-desktop.jar" |
     Sort-Object LastWriteTime |
     Select-Object -Last 1
@@ -30,20 +33,26 @@ Remove-Item -Recurse -Force $dir -ErrorAction SilentlyContinue
 New-Item -ItemType Directory -Force "$dir\config\mods", "$dir\config\maps" | Out-Null
 
 Copy-Item $jar.FullName "$dir\config\mods\$($jar.Name)" -Force
-Copy-Item $MapFile "$dir\config\maps\" -Force
+Copy-Item $mapFile "$dir\config\maps\" -Force
 
-Write-Host "服务器：$ServerJar"
-Write-Host "地图：$Map（$MapFile）"
+Write-Host "服务器：$serverJar"
+Write-Host "地图：$Map（$mapFile）"
 Write-Host "队伍：$Team，测试时长：${Seconds}s，建造倍速：$BuildSpeed"
 
-& java "-Dfile.encoding=UTF-8" `
-    "-Dmindustryai.serverTest=true" `
-    "-Dmindustryai.test.team=$Team" `
-    "-Dmindustryai.test.seconds=$Seconds" `
-    "-Dmindustryai.test.buildSpeed=$BuildSpeed" `
-    -jar $ServerJar "host $Map survival" *> "$dir\server.log"
-
-$exit = $LASTEXITCODE
+# 服务器的数据目录固定是「当前工作目录/config」，所以必须在临时目录里启动，
+# 否则它会去读项目根目录下的 config，找不到地图和 mod。
+Push-Location $dir
+try{
+    & java "-Dfile.encoding=UTF-8" `
+        "-Dmindustryai.serverTest=true" `
+        "-Dmindustryai.test.team=$Team" `
+        "-Dmindustryai.test.seconds=$Seconds" `
+        "-Dmindustryai.test.buildSpeed=$BuildSpeed" `
+        -jar $serverJar "host $Map survival" *> "$dir\server.log"
+    $exit = $LASTEXITCODE
+}finally{
+    Pop-Location
+}
 Write-Host "服务器退出码：$exit"
 Write-Host "日志：$dir\server.log"
 Get-Content "$dir\server.log" | Select-String -Pattern "\[aimining\]|\[mindustry-ai\].*规划|Exception|ERROR"

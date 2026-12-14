@@ -69,6 +69,15 @@ public final class DrillSites {
         return 1;
     }
 
+    /**
+     * 给定距离下可能达到的最高分（压住其它矿只会更低），用于提前结束候选扫描。
+     * 扫描是按圈向外走的：某圈的上界都不如已找到的最好位置时，更远的圈只会更差。
+     */
+    public static int upperBound(Mode mode, int footprint, int distance) {
+        int distanceCost = mode == Mode.EFFICIENCY ? EFFICIENCY_DISTANCE_COST : OUTPUT_DISTANCE_COST;
+        return Math.max(0, footprint) * ORE_VALUE - Math.max(0, distance) * distanceCost;
+    }
+
     /** 从配置里的整数取模式；未知值按产量优先处理。 */
     public static Mode fromSetting(int value) {
         return value == 1 ? Mode.EFFICIENCY : Mode.OUTPUT;

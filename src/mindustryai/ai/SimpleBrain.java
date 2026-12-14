@@ -88,8 +88,12 @@ public final class SimpleBrain {
     /** 当前轮次的可达区域：工程单位走不过去的地方不排工地。 */
     private static boolean[] reachable;
     private static int reachableRound = -1;
+    private static @Nullable Team reachableTeam;
     /** 纯挖矿模式：某种矿连续多轮找不到新钻机位置时放弃，避免卡死。 */
-    private static final int[] miningStalls = new int[256];
+    private static int[] miningStalls = new int[256];
+    /** 核心周围有没有某种矿的缓存：矿不会变，核心不动就不用每轮重扫 30 格。 */
+    private static HashMap<Integer, Boolean> oreNearCore = new HashMap<>();
+    private static int oreCoreX = Integer.MIN_VALUE, oreCoreY = Integer.MIN_VALUE;
 
     private static final int SEARCH_RADIUS = 30;
     private static final int MAX_PATH = 160;
@@ -107,6 +111,8 @@ public final class SimpleBrain {
     private static final int CHAIN_RETRY_ROUNDS = 15;
     /** 传送带压住一格其它有价矿的额外代价：绕 4 格以内都比压矿更划算。 */
     private static final int OTHER_ORE_ROUTE_COST = 4;
+    /** 能直接并入已有主干的位置加分：一台路由器换掉一整条传送带，约等于 1.5 格矿的收益。 */
+    private static final int MERGE_BONUS = 150;
     /** 桥带只跨近处障碍；源和目标太远时用普通传送带绕，不许拿桥链横穿基地。 */
     private static final float BRIDGE_MAX_SPAN = 16f;
     private static final int PLAN_LIMIT = 64;
@@ -238,6 +244,9 @@ public final class SimpleBrain {
         BuildSituation.Need situation = BuildSituation.Need.NONE;
         int attemptRound;
         int routeBudget;
+        int[] miningStalls = new int[256];
+        HashMap<Integer, Boolean> oreNearCore = new HashMap<>();
+        int oreCoreX = Integer.MIN_VALUE, oreCoreY = Integer.MIN_VALUE;
         HashMap<Long, Integer> chainFailures = new HashMap<>();
 
         void load() {
@@ -266,6 +275,10 @@ public final class SimpleBrain {
             SimpleBrain.attemptRound = attemptRound;
             SimpleBrain.routeBudget = routeBudget;
             SimpleBrain.chainFailures = chainFailures;
+            SimpleBrain.miningStalls = miningStalls;
+            SimpleBrain.oreNearCore = oreNearCore;
+            SimpleBrain.oreCoreX = oreCoreX;
+            SimpleBrain.oreCoreY = oreCoreY;
         }
 
         void save() {
@@ -289,6 +302,10 @@ public final class SimpleBrain {
             this.attemptRound = SimpleBrain.attemptRound;
             this.routeBudget = SimpleBrain.routeBudget;
             this.chainFailures = SimpleBrain.chainFailures;
+            this.miningStalls = SimpleBrain.miningStalls;
+            this.oreNearCore = SimpleBrain.oreNearCore;
+            this.oreCoreX = SimpleBrain.oreCoreX;
+            this.oreCoreY = SimpleBrain.oreCoreY;
         }
     }
 
@@ -380,7 +397,7 @@ public final class SimpleBrain {
         attemptRound++;
         routeBudget = ROUTE_BUDGET;
         updateReachability(team, snapshot.core);
-        Actuator.dispatchPlans(team);
+        Actuator.tickDispatch(team);
 
         peakCores = Math.max(peakCores, team.cores().size);
 
@@ -832,6 +849,19 @@ public final class SimpleBrain {
         }
 
         int cx = core.tile.x, cy = core.tile.y;
+        // 矿脉不会变，只有核心换位置（被拆/扩建）才需要重扫。
+        if(cx != oreCoreX || cy != oreCoreY){
+            oreCoreX = cx;
+            oreCoreY = cy;
+            oreNearCore.clear();
+        }
+        Boolean cached = oreNearCore.get((int)item.id);
+        if(cached != null){
+            return cached;
+        }
+
+        boolean found = false;
+        scan:
         for(int radius = 2; radius <= SEARCH_RADIUS; radius++){
             for(int dx = -radius; dx <= radius; dx++){
                 for(int dy = -radius; dy <= radius; dy++){
@@ -840,12 +870,15 @@ public final class SimpleBrain {
                     }
                     Tile tile = Vars.world.tile(cx + dx, cy + dy);
                     if(tile != null && tile.drop() == item){
-                        return true;
+                        found = true;
+                        break scan;
                     }
                 }
             }
         }
-        return false;
+
+        oreNearCore.put((int)item.id, found);
+        return found;
     }
 
     /**
@@ -980,7 +1013,7 @@ public final class SimpleBrain {
             return 0;
         }
 
-        List<MiningField.Site> candidates = collectDrillSites(team, item, target, drill, minOre, mode);
+        List<MiningField.Site> candidates = collectDrillSites(team, item, target, drill, minOre, mode, count);
         List<MiningField.Site> selected = MiningField.select(candidates, count, drill.size);
 
         int placed = 0;
@@ -1016,15 +1049,24 @@ public final class SimpleBrain {
      */
     private static List<MiningField.Site> collectDrillSites(Team team, Item item, Box target,
                                                             Block drill, int minOre,
-                                                            DrillSites.Mode mode) {
+                                                            DrillSites.Mode mode, int count) {
         int cx = centerX(target);
         int cy = centerY(target);
         int footprint = drill.size * drill.size;
 
         List<MiningField.Site> candidates = new ArrayList<>();
         HashSet<Long> seen = new HashSet<>();
+        int bestScore = DrillSites.INVALID;
+        // 目标已经接了这种矿的料线时，优先挑能直接并进主干的位置，省掉一整条传送带。
+        boolean allowMerge = hasInput(team, target, item);
 
         for(int radius = 2; radius <= SEARCH_RADIUS; radius++){
+            // 只要一台钻机时：这一圈的上界都不如已找到的位置，更远的圈只会更差，直接收工。
+            if(count <= 1 && bestScore != DrillSites.INVALID
+                    && DrillSites.upperBound(mode, footprint, radius) + MERGE_BONUS <= bestScore){
+                break;
+            }
+
             for(int dx = -radius; dx <= radius; dx++){
                 for(int dy = -radius; dy <= radius; dy++){
                     if(Math.max(Math.abs(dx), Math.abs(dy)) != radius){
@@ -1045,7 +1087,7 @@ public final class SimpleBrain {
                             if(chainFailedRecently(item, px, py)){
                                 continue;
                             }
-                            if(!Build.validPlace(drill, team, px, py, 0)){
+                            if(!Build.validPlaceIgnoreUnits(drill, team, px, py, 0, true, true)){
                                 continue;
                             }
                             if(Actuator.overlapsPlanned(team, drill, px, py)){
@@ -1065,7 +1107,11 @@ public final class SimpleBrain {
                                     + Math.abs(py + drill.size / 2 - cy);
                             int score = DrillSites.score(mode, ore, other, distance, footprint);
                             if(score != DrillSites.INVALID){
+                                if(allowMerge && mergeSpot(team, item, px, py, drill) != null){
+                                    score += MERGE_BONUS;
+                                }
                                 candidates.add(new MiningField.Site(px, py, score));
+                                bestScore = Math.max(bestScore, score);
                             }
                         }
                     }
@@ -1127,7 +1173,7 @@ public final class SimpleBrain {
                             if(chainFailedRecently(item, px, py)){
                                 continue;
                             }
-                            if(!Build.validPlace(Blocks.mechanicalDrill, team, px, py, 0)){
+                            if(!Build.validPlaceIgnoreUnits(Blocks.mechanicalDrill, team, px, py, 0, true, true)){
                                 continue;
                             }
                             if(Actuator.overlapsPlanned(team, Blocks.mechanicalDrill, px, py)){
@@ -3152,6 +3198,34 @@ public final class SimpleBrain {
      * 这样多台钻机不会各铺一条平行带，后续再由路由器从主干分给多台设备。
      */
     private static boolean tryMergeIntoTrunk(Team team, Item item, int drillX, int drillY, Block drill) {
+        int[] spot = mergeSpot(team, item, drillX, drillY, drill);
+        if(spot == null){
+            return false;
+        }
+
+        int rx = spot[0], ry = spot[1];
+        if(!Actuator.queue(team, Blocks.router, rx, ry, 0)){
+            return false;
+        }
+        if(!Actuator.queue(team, drill, drillX, drillY, 0)){
+            removePlannedAt(team, rx, ry);
+            return false;
+        }
+
+        Log.info("[mindustry-ai] @ @ 钻机并入主干：(@, @) -> 路由器 (@, @)",
+                team.name, item.name, drillX, drillY, rx, ry);
+        JsonlLog.event("belt-merge", "team", team.name, "item", item.name,
+                "x", drillX, "y", drillY, "routerX", rx, "routerY", ry);
+        return true;
+    }
+
+    /**
+     * 钻机能不能用一台路由器并进附近已有的同物品主干；能则返回路由器位置，否则返回 null。
+     *
+     * 只做检查、不下单：选点时也用它给“能并入主干”的位置加分，
+     * 否则新钻机总是自己铺一条几十格的平行带。
+     */
+    private static @Nullable int[] mergeSpot(Team team, Item item, int drillX, int drillY, Block drill) {
         int size = drill.size;
 
         for(int radius = 1; radius <= 6; radius++){
@@ -3165,42 +3239,78 @@ public final class SimpleBrain {
                     if(BeltLedger.itemAt(team, bx, by) != item){
                         continue;
                     }
-                    BlockPlan belt = plannedAt(team, bx, by);
-                    if(belt == null || belt.block != Blocks.conveyor){
-                        continue;
+
+                    // 排队中的传送带和已经建好的传送带都可以并进去：
+                    // 0.6.6 之前只认队列里的带子，第一条线建好后就再也并不进去，
+                    // 每台钻机都自己铺一条几十格的线，铜被大量浪费在重复线路上。
+                    int beltRotation;
+                    BlockPlan planned = plannedAt(team, bx, by);
+                    if(planned != null && planned.block == Blocks.conveyor){
+                        beltRotation = planned.rotation;
+                    }else{
+                        Building built = Vars.world.build(bx, by);
+                        if(built == null || built.team != team || built.block != Blocks.conveyor){
+                            continue;
+                        }
+                        beltRotation = built.rotation;
                     }
 
-                    int rx = bx - Geometry.d4x(belt.rotation);
-                    int ry = by - Geometry.d4y(belt.rotation);
-                    if(!touches(drillX, drillY, size, rx, ry) || plannedAt(team, rx, ry) != null){
-                        continue;
-                    }
-                    if(!canQueue(team, Blocks.router, rx, ry, 0)
-                            || !canQueue(team, drill, drillX, drillY, 0)){
-                        continue;
-                    }
-                    // 路由器的另外几边如果贴着别的物品的带，会把矿倒进去混带。
-                    if(pollutingNeighbor(team, rx, ry, Blocks.router, item)){
-                        continue;
-                    }
+                    // 路由器可以放在带子的背面或侧面：传送带只拒收从正面进来的物品，
+                    // 背面那格通常被第一台钻机占着，真正用得上的是侧面。
+                    int fx = Geometry.d4x(beltRotation), fy = Geometry.d4y(beltRotation);
+                    for(int side = 0; side < 3; side++){
+                        int rx = side == 0 ? bx - fx : side == 1 ? bx - fy : bx + fy;
+                        int ry = side == 0 ? by - fy : side == 1 ? by + fx : by - fx;
+                        if(!touches(drillX, drillY, size, rx, ry) || plannedAt(team, rx, ry) != null){
+                            continue;
+                        }
+                        if(!canQueue(team, Blocks.router, rx, ry, 0)
+                                || !canQueue(team, drill, drillX, drillY, 0)){
+                            continue;
+                        }
+                        // 路由器的另外几边如果贴着别的物品的带，会把矿倒进去混带。
+                        if(pollutingNeighbor(team, rx, ry, Blocks.router, item)){
+                            continue;
+                        }
+                        // 一条普通传送带每秒只能运两格左右的矿，附近已经并了两台就不再并。
+                        if(drillsNear(team, item, bx, by, 8) >= 2){
+                            continue;
+                        }
 
-                    if(!Actuator.queue(team, Blocks.router, rx, ry, 0)){
-                        return false;
+                        return new int[]{rx, ry};
                     }
-                    if(!Actuator.queue(team, drill, drillX, drillY, 0)){
-                        removePlannedAt(team, rx, ry);
-                        return false;
-                    }
-
-                    Log.info("[mindustry-ai] @ @ 钻机并入主干：(@, @) -> 路由器 (@, @)",
-                            team.name, item.name, drillX, drillY, rx, ry);
-                    JsonlLog.event("belt-merge", "team", team.name, "item", item.name,
-                            "x", drillX, "y", drillY, "routerX", rx, "routerY", ry);
-                    return true;
                 }
             }
         }
-        return false;
+        return null;
+    }
+
+    /** 某个位置周围 radius 格内有多少台采这种矿的钻机（建成的和排队的都算）。 */
+    private static int drillsNear(Team team, Item item, int x, int y, int radius) {
+        int count = 0;
+        for(Building building : team.data().buildings){
+            if(building.block.group != BlockGroup.drills){
+                continue;
+            }
+            if(Math.max(Math.abs(building.tile.x - x), Math.abs(building.tile.y - y)) > radius){
+                continue;
+            }
+            if(drillDrops(building.block, building.tile.x, building.tile.y, item)){
+                count++;
+            }
+        }
+        for(BlockPlan plan : team.data().plans){
+            if(plan.block == null || plan.block.group != BlockGroup.drills){
+                continue;
+            }
+            if(Math.max(Math.abs(plan.x - x), Math.abs(plan.y - y)) > radius){
+                continue;
+            }
+            if(drillDrops(plan.block, plan.x, plan.y, item)){
+                count++;
+            }
+        }
+        return count;
     }
 
     /** 路由器是否与钻机占地正交相邻（钻机只往四个方向倒矿）。 */
@@ -3373,7 +3483,9 @@ public final class SimpleBrain {
             if(existing instanceof ConstructBuild cons && cons.current == plan.block){
                 continue;
             }
-            if(Build.validPlace(plan.block, team, plan.x, plan.y, plan.rotation)){
+            // 只看地形和已有建筑：工程单位站在工地上不算“建不成”，
+            // 否则一条正在施工的矿线会被路过的小兵反复删掉。
+            if(Build.validPlaceIgnoreUnits(plan.block, team, plan.x, plan.y, plan.rotation, true, true)){
                 continue;
             }
 
@@ -3436,16 +3548,18 @@ public final class SimpleBrain {
     }
 
     private static boolean canQueue(Team team, Block block, int x, int y, int rotation) {
-        return Build.validPlace(block, team, x, y, rotation)
+        // 与 Actuator.queue 保持一致：忽略站在这一格上的单位，避免矿线随机下不出去。
+        return Build.validPlaceIgnoreUnits(block, team, x, y, rotation, true, true)
                 && !Actuator.overlapsPlanned(team, block, x, y);
     }
 
     /** 每轮重算一次地面可达区域（工程单位能走到的格子）。 */
     private static void updateReachability(Team team, CoreBuild core) {
-        if(reachable != null && reachableRound == attemptRound){
+        if(reachable != null && reachableRound == attemptRound && reachableTeam == team){
             return;
         }
         reachableRound = attemptRound;
+        reachableTeam = team;
 
         int width = Vars.world.width();
         int height = Vars.world.height();

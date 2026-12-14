@@ -197,7 +197,9 @@ public final class ServerMiningTest {
         int lead = snapshot.item(Items.lead);
         int coal = snapshot.item(Items.coal);
         int sand = snapshot.item(Items.sand);
-        float seconds = Math.max(0.001f, (System.nanoTime() - lastSampleAt) / 1e9f);
+        // 开头那次采样没有上一个参照点，间隔太短算出来的速率没有意义，直接报 0。
+        float seconds = (System.nanoTime() - lastSampleAt) / 1e9f;
+        boolean hasRate = !"start".equals(tag) && seconds >= 1f;
 
         Log.info("[aimining] @ t=@s core cu=@ pb=@ coal=@ sand=@ silicon=@ graphite=@"
                         + " rate cu=@/s pb=@/s coal=@/s sand=@/s"
@@ -208,10 +210,10 @@ public final class ServerMiningTest {
                 tag, Math.round((System.nanoTime() - startedAt) / 1e9),
                 copper, lead, coal, sand, snapshot.item(Items.silicon),
                 snapshot.item(Items.graphite),
-                Math.round((copper - lastCopper) / seconds),
-                Math.round((lead - lastLead) / seconds),
-                Math.round((coal - lastCoal) / seconds),
-                Math.round((sand - lastSand) / seconds),
+                hasRate ? Math.round((copper - lastCopper) / seconds) : 0,
+                hasRate ? Math.round((lead - lastLead) / seconds) : 0,
+                hasRate ? Math.round((coal - lastCoal) / seconds) : 0,
+                hasRate ? Math.round((sand - lastSand) / seconds) : 0,
                 mechanical, pneumatic, laser,
                 copperDrills, leadDrills, coalDrills, sandDrills,
                 team.data().plans.size,

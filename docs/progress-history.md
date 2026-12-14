@@ -48,6 +48,7 @@
 - **0.6.3**：主面板拆成角色/指挥/LLM/设置四页；`FreeBuilder` 统计已排队的模块，修掉维修器刷屏；重构器避开陆军/空军工厂；威胁统计半径 1100 并按单位去重。`test-ai.ps1` 145 项、`sim-layout.ps1` 27 项。已归档到 `dist/`。
 - **0.6.4**：纯挖矿阶段。`ModSettings.MILITARY_ENABLED = false` 暂停军队、工厂、炮塔、重构器、维修器、代打、护卫与原版 RTS AI；铜/铅 4 台、煤/沙 3 台钻机，维护期持续补钻，所有机械钻升级气动。`test-ai.ps1` 145 项、`sim-layout.ps1` 27 项、`sim-ai.ps1` 3 项。已归档到 `dist/`。
 - **0.6.5**：矿田重构。`brain/MiningField` 一次选多台钻机并留走带间隙；`brain/Reachability` 排除 builder 走不到的矿点；`Actuator.dispatchPlans` 把计划派给空闲 builder；一次只建一个阶段/一台钻机，缺料不派工。新增 `server-test.ps1` + `ServerMiningTest` 专用服务器测试。`test-ai.ps1` 145 → 157 项。已归档到 `dist/`。
+- **0.6.6**：挖矿复盘。`act/Actuator` 派工改成三步：摘掉 builder 手里已撤销/放不下/缺料的计划、把能开工的计划排到队首、只有“已到工地却开不了工”或“一直走不到”才放弃（初版 6 轮就放弃，实测一局拆掉 22 格传送带、沙线重规划 3 次）；开工条件与原版对齐为“每种材料至少 1 个”；排队/选点/清理改用 `Build.validPlaceIgnoreUnits`，工程单位站在工地上不再删计划。`SimpleBrain.tryMergeIntoTrunk` 认已建成的传送带、路由器可放背面或侧面，选点给能并入主干的位置加分；`hasOreNearCore` 缓存；builder `rebuildPeriod` 60 → 120 tick；`server-test.ps1` 在临时目录里启动服务器。服务器实测 120 秒 9 台钻机、0 条 `plan-abandon`。`test-ai.ps1` 157 → 158 项。已归档到 `dist/`。
 
 ---
 
