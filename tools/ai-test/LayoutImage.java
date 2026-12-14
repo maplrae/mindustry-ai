@@ -26,6 +26,7 @@ public final class LayoutImage {
     private static final Color BLOCK = new Color(0x4b5563);
     private static final Color BELT = new Color(0xd98b3a);
     private static final Color JUNCTION = new Color(0x38b2ac);
+    private static final Color ORE = new Color(0x7d92d6);
     private static final Color TEXT = new Color(0xe5e7eb);
     private static final Color MUTED = new Color(0x9aa4b2);
 
@@ -139,6 +140,10 @@ public final class LayoutImage {
                     drawJunction(g, px, py);
                 } else if (cell.kind == LayoutPlanner.BELT) {
                     drawArrow(g, px, py, cell.rotation);
+                } else if (cell.penalty > 0) {
+                    // 有价矿：线路尽量绕开，用一个小圆点标出来。
+                    g.setColor(ORE);
+                    g.fillOval(px + CELL / 2 - 4, py + CELL / 2 - 4, 8, 8);
                 }
             }
         }
@@ -215,6 +220,7 @@ public final class LayoutImage {
         cursor = legendItem(g, cursor, y, BELT, "未标物品的带");
         cursor = legendItem(g, cursor, y, JUNCTION, "交叉器（只用于同物品直行）");
         cursor = legendItem(g, cursor, y, BLOCK, "建筑 / 障碍");
+        cursor = legendItem(g, cursor, y, ORE, "有价矿（尽量绕开）");
         legendItem(g, cursor, y, EMPTY, "空地");
     }
 

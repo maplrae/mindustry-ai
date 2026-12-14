@@ -33,6 +33,7 @@ import mindustryai.ModSettings;
 import mindustryai.act.Actuator;
 import mindustryai.act.BeltLedger;
 import mindustryai.brain.BuildSituation;
+import mindustryai.brain.DrillSites;
 import mindustryai.brain.GridPathfinder;
 import mindustryai.brain.LayoutPlanner;
 import mindustryai.brain.LayoutTactics;
@@ -43,6 +44,7 @@ import mindustryai.observe.TeamSnapshot;
 
 import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
 
 /**
@@ -95,6 +97,8 @@ public final class SimpleBrain {
     private static final int ROUTE_BUDGET = 16;
     /** 同一个钻机位置失败后隔多少轮再试，避免每 20 tick 重撞同一堵墙。 */
     private static final int CHAIN_RETRY_ROUNDS = 15;
+    /** 传送带压住一格其它有价矿的额外代价：绕 4 格以内都比压矿更划算。 */
+    private static final int OTHER_ORE_ROUTE_COST = 4;
     /** 桥带只跨近处障碍；源和目标太远时用普通传送带绕，不许拿桥链横穿基地。 */
     private static final float BRIDGE_MAX_SPAN = 16f;
     private static final int PLAN_LIMIT = 64;
@@ -834,19 +838,37 @@ public final class SimpleBrain {
             return false;
         }
 
-        // 人类的钻机尽量盖满矿：先找 4 格全覆盖，找不到再退而求其次用 2 格。
-        int full = drill.size * drill.size;
-        if(tryMineToBox(team, item, target, drill, full)){
+        int footprint = drill.size * drill.size;
+        DrillSites.Mode mode = DrillSites.fromSetting(ModSettings.drillMode());
+
+        // 材料效率：只放盖住一半以上矿的钻机，线路尽量短。
+        if(mode == DrillSites.Mode.EFFICIENCY){
+            return tryMineToBox(team, item, target, drill,
+                    DrillSites.minOre(mode, footprint), mode);
+        }
+
+        // 产量优先：先找满覆盖，找不到再退而求其次用一半。
+        if(tryMineToBox(team, item, target, drill, footprint, mode)){
             return true;
         }
-        return full > 2 && tryMineToBox(team, item, target, drill, 2);
+        return footprint > 2 && tryMineToBox(team, item, target, drill,
+                Math.max(1, footprint / 2), mode);
     }
 
+    /**
+     * 在目标周围收集所有可用的钻机位置，按“覆盖矿数 − 压住其它矿 − 连接距离”排序后逐个尝试。
+     *
+     * 借鉴 AutoBuild 的选点方式：不再按扫描顺序碰到第一个就下单，而是先给每个位置打分，
+     * 优先满覆盖、少压其它矿、离目标近的位置；某个位置接不上时继续试下一个。
+     */
     private static boolean tryMineToBox(Team team, Item item, @Nullable Box target,
-                                        Block drill, int minOre) {
+                                        Block drill, int minOre, DrillSites.Mode mode) {
         int cx = centerX(target);
         int cy = centerY(target);
-        int attempts = 0;
+        int footprint = drill.size * drill.size;
+
+        List<DrillCandidate> candidates = new ArrayList<>();
+        HashSet<Long> seen = new HashSet<>();
 
         for(int radius = 2; radius <= SEARCH_RADIUS; radius++){
             for(int dx = -radius; dx <= radius; dx++){
@@ -860,13 +882,12 @@ public final class SimpleBrain {
                         continue;
                     }
 
-                    for(int ox = 0; ox < 2; ox++){
-                        for(int oy = 0; oy < 2; oy++){
-                            if(attempts++ >= MAX_CHAIN_ATTEMPTS){
-                                return false;
-                            }
-
+                    for(int ox = 0; ox < drill.size; ox++){
+                        for(int oy = 0; oy < drill.size; oy++){
                             int px = tile.x - ox, py = tile.y - oy;
+                            if(!seen.add(((long)px << 32) ^ (py & 0xffffffffL))){
+                                continue;
+                            }
                             if(chainFailedRecently(item, px, py)){
                                 continue;
                             }
@@ -876,27 +897,73 @@ public final class SimpleBrain {
                             if(Actuator.overlapsPlanned(team, drill, px, py)){
                                 continue;
                             }
-                            if(countOre(px, py, drill, item) < minOre){
-                                continue;
-                            }
 
-                            Box source = box(px, py, drill);
-                            LayoutPlanner.Result plan = planConveyor(team, item, target, source);
-                            if(plan == null || !plan.ok){
-                                markChainFailed(item, px, py);
+                            int ore = countOre(px, py, drill, item);
+                            if(ore < minOre){
                                 continue;
                             }
-                            if(queueChain(team, item, px, py, plan, drill, hasInput(team, target, item))){
-                                return true;
+                            int other = countOtherOre(px, py, drill, item);
+                            int distance = Math.abs(px + drill.size / 2 - cx)
+                                    + Math.abs(py + drill.size / 2 - cy);
+                            int score = DrillSites.score(mode, ore, other, distance, footprint);
+                            if(score != DrillSites.INVALID){
+                                candidates.add(new DrillCandidate(px, py, score));
                             }
-                            markChainFailed(item, px, py);
                         }
                     }
                 }
             }
         }
 
+        // 分数相同时保留扫描顺序（越靠近目标越先扫到）。
+        candidates.sort((a, b) -> Integer.compare(b.score, a.score));
+
+        int attempts = 0;
+        for(DrillCandidate candidate : candidates){
+            if(attempts++ >= MAX_CHAIN_ATTEMPTS){
+                break;
+            }
+
+            Box source = box(candidate.x, candidate.y, drill);
+            LayoutPlanner.Result plan = planConveyor(team, item, target, source);
+            if(plan == null){
+                // 本轮布线额度用完，位置本身没失败，留给下一轮。
+                break;
+            }
+            if(!plan.ok){
+                markChainFailed(item, candidate.x, candidate.y);
+                continue;
+            }
+            if(queueChain(team, item, candidate.x, candidate.y, plan, drill,
+                    hasInput(team, target, item))){
+                return true;
+            }
+            markChainFailed(item, candidate.x, candidate.y);
+        }
+
         return false;
+    }
+
+    /** 钻机位置候选：分数只用于排序，坐标是左下角（Build.validPlace 用的位置）。 */
+    private record DrillCandidate(int x, int y, int score) {
+    }
+
+    /** 钻机占地下方压住了多少格其它有价值的矿（沙是低优先级，不算）。 */
+    private static int countOtherOre(int x, int y, Block block, Item item) {
+        int count = 0;
+        for(int tx = x + block.sizeOffset; tx < x + block.sizeOffset + block.size; tx++){
+            for(int ty = y + block.sizeOffset; ty < y + block.sizeOffset + block.size; ty++){
+                Tile tile = Vars.world.tile(tx, ty);
+                if(tile == null){
+                    continue;
+                }
+                Item drop = tile.drop();
+                if(drop != null && drop != item && !drop.lowPriority){
+                    count++;
+                }
+            }
+        }
+        return count;
     }
 
     /**
@@ -1433,6 +1500,18 @@ public final class SimpleBrain {
             for(int x = minX; x <= maxX; x++){
                 if(!Build.validPlace(Blocks.conveyor, team, x, y, 0)){
                     board.block(x, y);
+                    continue;
+                }
+
+                // 有价矿保护：线路尽量不压住别的矿，留给以后开采。
+                // 沙是低优先级资源，不计入代价，否则沙线附近无处可铺。
+                Tile tile = Vars.world.tile(x, y);
+                if(tile == null){
+                    continue;
+                }
+                Item drop = tile.drop();
+                if(drop != null && drop != item && !drop.lowPriority){
+                    board.penalty(x, y, OTHER_ORE_ROUTE_COST);
                 }
             }
         }

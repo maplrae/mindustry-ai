@@ -3,6 +3,7 @@ import mindustryai.brain.ArmyTactics.Decision;
 import mindustryai.brain.ArmyTactics.Result;
 import mindustryai.brain.ArmyTactics.Situation;
 import mindustryai.brain.BuildSituation;
+import mindustryai.brain.DrillSites;
 import mindustryai.brain.GridPathfinder;
 import mindustryai.brain.TinyNetwork;
 import mindustryai.brain.UnitPathfinder;
@@ -46,6 +47,7 @@ public final class AiBrainTest {
         testTeacherRules();
         testDecisions();
         testBuildSituation();
+        testDrillSites();
         testPathStraight();
         testPathDetour();
         testPathBlocked();
@@ -245,6 +247,33 @@ public final class AiBrainTest {
         check("核心被打时防御优先于缺电",
                 BuildSituation.decide(new BuildSituation.Inputs(0, 2, 0.2f, true, true, 0, 0, 0, 0))
                         == BuildSituation.Need.GROUND_DEFENSE);
+    }
+
+    /** 钻机选点：覆盖矿数、距离、其它矿代价、两种建造目标。 */
+    private static void testDrillSites() {
+        section("钻机选点");
+
+        DrillSites.Mode output = DrillSites.Mode.OUTPUT;
+        DrillSites.Mode efficiency = DrillSites.Mode.EFFICIENCY;
+
+        check("覆盖矿越多分数越高",
+                DrillSites.score(output, 4, 0, 10, 4) > DrillSites.score(output, 3, 0, 10, 4));
+        check("同样矿数就近优先",
+                DrillSites.score(output, 4, 0, 2, 4) > DrillSites.score(output, 4, 0, 20, 4));
+        check("压住其它矿要扣分",
+                DrillSites.score(output, 4, 2, 2, 4) < DrillSites.score(output, 4, 0, 2, 4));
+        check("效率模式更看重距离",
+                DrillSites.score(efficiency, 4, 0, 20, 4) < DrillSites.score(output, 4, 0, 20, 4));
+        check("效率模式要求至少一半矿",
+                DrillSites.score(efficiency, 1, 0, 2, 4) == DrillSites.INVALID
+                        && DrillSites.score(efficiency, 2, 0, 2, 4) != DrillSites.INVALID);
+        check("产量模式一格矿也可用",
+                DrillSites.score(output, 1, 0, 2, 4) != DrillSites.INVALID);
+        check("最少矿数", DrillSites.minOre(output, 4) == 1
+                && DrillSites.minOre(efficiency, 4) == 2);
+        check("设置映射", DrillSites.fromSetting(1) == efficiency
+                && DrillSites.fromSetting(0) == output
+                && DrillSites.fromSetting(9) == output);
     }
 
     private static void testPathStraight() {
@@ -617,11 +646,17 @@ public final class AiBrainTest {
                 && chinese.value().equals("8")
                 && ChatCommand.parseSetting("/ai 扩张 关") != null);
 
+        ChatCommand.Setting mode = ChatCommand.parseSetting("/ai mode efficiency");
+        check("建造模式", mode != null && mode.key().equals("mode")
+                && mode.value().equals("efficiency")
+                && ChatCommand.parseSetting("/ai 模式 产量") != null);
+
         check("动作指令不算配置", ChatCommand.parseSetting("/ai attack") == null
                 && ChatCommand.parseSetting("/ai stance 保守") == null);
         check("非法取值被拒", ChatCommand.parseSetting("/ai build 也许") == null
                 && ChatCommand.parseSetting("/ai miners 很多") == null
-                && ChatCommand.parseSetting("/ai miners 100") == null);
+                && ChatCommand.parseSetting("/ai miners 100") == null
+                && ChatCommand.parseSetting("/ai mode 随便") == null);
         check("普通聊天不算配置", ChatCommand.parseSetting("hello") == null
                 && ChatCommand.parseSetting(null) == null);
     }

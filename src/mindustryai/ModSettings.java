@@ -22,6 +22,7 @@ public final class ModSettings {
     private static final String TARGET_MINERS = "mindustryai.target.miners";
     private static final String TARGET_ARMY = "mindustryai.target.army";
     private static final String TARGET_BUILDERS = "mindustryai.target.builders";
+    private static final String DRILL_MODE = "mindustryai.drill.mode";
 
     public static final String DEFAULT_LLM_ENDPOINT = "https://api.openai.com/v1/chat/completions";
     public static final String DEFAULT_LLM_MODEL = "gpt-4o-mini";
@@ -173,5 +174,14 @@ public final class ModSettings {
 
     private static int clampTarget(int value) {
         return Math.max(0, Math.min(20, value));
+    }
+
+    /** 钻机选点模式：0 = 产量优先，1 = 材料效率。 */
+    public static int drillMode() {
+        return Math.max(0, Math.min(1, Core.settings.getInt(DRILL_MODE, 0)));
+    }
+
+    public static void setDrillMode(int value) {
+        Core.settings.put(DRILL_MODE, Math.max(0, Math.min(1, value)));
     }
 }

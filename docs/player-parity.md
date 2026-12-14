@@ -27,7 +27,7 @@
 4. 分矿与钛线 → T2 重构器（硅 + 石墨）升级 T1 单位。
 5. 维护期：用通用模块库补太阳能、维修器、被拆的防御。
 
-阶段表见 `src/mindustryai/ai/SimpleBrain.java` 的 `STAGE_NAMES`。
+阶段表见 `src/mindustryai/ai/SimpleBrain.java` 的 `STAGE_NAMES`。钻机选点会先给半径内所有可用位置打分（覆盖矿数 − 压住其它矿 − 连接距离），再逐个尝试接带；线路也会尽量绕开钛/铜等其它矿脉。
 
 ## 行为开关
 
@@ -39,6 +39,7 @@
 | `/ai miners N` | 铜/铅/煤/沙的目标钻机数，0 = 阶段表默认 | 0 |
 | `/ai army N` | 发起进攻的最少兵力（不低于 6），0 = 默认 | 0 |
 | `/ai builders N` | 工程单位并发数，0 = 难度默认 | 0 |
+| `/ai mode output\|efficiency` | 钻机选点：产量优先 / 材料效率（至少盖住一半矿、更偏向就近） | output |
 
 开关只约束 AI 的自动决策；玩家/LLM 的明确指令仍然优先。
 
@@ -48,7 +49,7 @@
 | --- | --- | --- |
 | [mindustry-ai-player](https://github.com/DonatoDiaz/mindustry-ai-player) | 策略文件注入 prompt、`miners/army/builders/build/attack/expand` 命令集 | 0.6.1 已实现 |
 | [mindustry-agent](https://github.com/ikuntar/mindustry-agent) | PLAYER-PARITY 能力边界文档 | 0.6.1 已实现（本文） |
-| [Mindustry-Autobuild](https://github.com/Parallelopiped/Mindustry-Autobuild) | 按矿格数混合钻机、水增益、材料效率目标、蓝图预览 | 待评估，见 `docs/roadmap.md` |
+| [Mindustry-Autobuild](https://github.com/Parallelopiped/Mindustry-Autobuild) | 钻机位置评分（矿数 − 压矿 − 距离）、矿脉保护、产量/材料效率两种目标 | 0.6.2 已实现评分选点、绕矿与 `/ai mode`；混合钻机填隙、水增益、蓝图预览未采纳 |
 | [yamakajump/mindustry-ai](https://github.com/yamakajump/mindustry-ai) | 蓝图书/模块评分 | 部分：`freebuild/ModuleLibrary` 已有模块库 |
 
 ## 不打算做

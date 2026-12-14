@@ -89,6 +89,7 @@ public final class ChatDispatch {
             case "build" -> ModSettings.setBuildEnabled(on(setting.value()));
             case "attack" -> ModSettings.setAttackEnabled(on(setting.value()));
             case "expand" -> ModSettings.setExpandEnabled(on(setting.value()));
+            case "mode" -> ModSettings.setDrillMode(efficiency(setting.value()) ? 1 : 0);
             default -> {
                 return;
             }
@@ -98,6 +99,10 @@ public final class ChatDispatch {
 
     private static boolean on(String value) {
         return value.equals("on") || value.equals("开");
+    }
+
+    private static boolean efficiency(String value) {
+        return value.equals("efficiency") || value.equals("效率") || value.equals("材料效率");
     }
 
     private static String describe(ChatCommand.Result result) {

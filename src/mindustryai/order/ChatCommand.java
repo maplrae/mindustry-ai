@@ -99,7 +99,7 @@ public final class ChatCommand {
      * 解析配置类命令；不是配置命令时返回 null。
      *
      * 支持：miners/钻机 N、army/军队 N、builders/工程 N、build/建造 on|off、
-     * attack/进攻 on|off、expand/扩张 on|off。
+     * attack/进攻 on|off、expand/扩张 on|off、mode/模式 output|efficiency。
      */
     public static Setting parseSetting(String message) {
         if (message == null) {
@@ -122,6 +122,7 @@ public final class ChatCommand {
             case "build", "建造" -> "build";
             case "attack", "进攻" -> "attack";
             case "expand", "扩张" -> "expand";
+            case "mode", "模式" -> "mode";
             default -> null;
         };
         if (key == null) {
@@ -136,6 +137,11 @@ public final class ChatCommand {
         }
         if ((key.equals("miners") || key.equals("army") || key.equals("builders"))
                 && !value.matches("\\d{1,2}")) {
+            return null;
+        }
+        if (key.equals("mode") && !value.equals("output") && !value.equals("efficiency")
+                && !value.equals("产量") && !value.equals("产量优先")
+                && !value.equals("效率") && !value.equals("材料效率")) {
             return null;
         }
         return new Setting(key, value);

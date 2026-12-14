@@ -37,7 +37,7 @@
 - **指挥页**：编队 1–4、四种姿态、队形（横线/楔形/纵队/无）、集结/进攻/防守/跟随/移动/采矿/维修/取消；快捷键 `1–4` 选编队。
 - **LLM**：开关、endpoint/model/key 设置（也可用环境变量 `MINDUSTRY_AI_LLM_KEY`）、自动建议开关、采纳/拒绝按钮。
 - **动作指令**：`/ai attack|defend|follow|mine|repair|rally|retreat|cancel|status`，`/ai stance <激进|均衡|保守|经济>`，`/ai formation <横线|楔形|纵队|无>`，均有中文别名。
-- **配置指令**：`/ai miners N`、`/ai army N`、`/ai builders N`、`/ai build on|off`、`/ai attack on|off`、`/ai expand on|off`（也接受中文键与 `开|关`）。
+- **配置指令**：`/ai miners N`、`/ai army N`、`/ai builders N`、`/ai build on|off`、`/ai attack on|off`、`/ai expand on|off`、`/ai mode output|efficiency`（也接受中文键与 `开|关`、`产量|效率`）。
 - **LLM 对话**：`/llm 自然语言`、`/llm history`、`/llm reject`、`/llm reset`。
 
 完整的能做什么/不能做什么见 [player-parity.md](player-parity.md)。

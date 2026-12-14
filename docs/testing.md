@@ -36,6 +36,7 @@
 26. **0.4.21**：跑 `.\sim-maps.ps1` 确认 114 张地图可解析、统计结果稳定；进游戏在缺钛/缺沙的地图上确认 AI 跳过对应阶段（日志 `stage-no-ore`）后仍能继续建别的，不会卡在某一阶段。
 27. **0.5.0**：测试 LLM 开关、超时回退、动作校验。
 28. **0.6.1**：先跑 `.\test-ai.ps1` 确认 136 项全绿；进游戏在聊天输入 `/ai build off` 确认建造阶段停住、再 `/ai build on` 恢复；`/ai attack off` 后军队不再主动进攻，`/ai army 10` 提高进攻兵力门槛；把打法写进 `%APPDATA%\Mindustry\mindustry-ai\strategy.md`，开启 LLM 后用 `/llm 帮我守住核心` 确认请求体带上了策略内容（可看 `logs/events.jsonl` 的 `llm-order` 事件与 HUD 提示）。
+29. **0.6.2**：跑 `.\test-ai.ps1`（145 项）与 `.\sim-layout.ps1`（27 项）确认全绿；进游戏观察新钻机是否优先落在矿最满、离目标更近的位置，铜线/铅线是否绕开钛矿而不是直接压过去；`/ai mode efficiency` 后再开一局，确认钻机只落在至少一半有矿的位置、线路更短；`/ai mode output` 恢复。日志里没有新增报错。
 
 ---
 

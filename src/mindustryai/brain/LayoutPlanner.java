@@ -57,12 +57,15 @@ public final class LayoutPlanner {
         /** 传送带上运送的物品名；交叉器为 null。 */
         public String item;
         public int rotation;
+        /** 额外通行代价：走过有价值的其它矿时加价，让线路尽量绕开。 */
+        public int penalty;
 
         Cell copy() {
             Cell cell = new Cell();
             cell.kind = kind;
             cell.item = item;
             cell.rotation = rotation;
+            cell.penalty = penalty;
             return cell;
         }
     }
@@ -117,6 +120,17 @@ public final class LayoutPlanner {
                 cell.kind = JUNCTION;
                 cell.item = null;
                 cell.rotation = -1;
+            }
+        }
+
+        /**
+         * 给一格增加通行代价（不阻挡）。用于“别把线铺在有价值的其它矿上”，
+         * 绕行代价更低时规划器会主动避开。
+         */
+        public void penalty(int x, int y, int amount) {
+            Cell cell = at(x, y);
+            if (cell != null && amount > 0) {
+                cell.penalty = Math.max(cell.penalty, amount);
             }
         }
 
@@ -288,7 +302,7 @@ public final class LayoutPlanner {
 
                 int nextCell = (ny - board.minY) * w + (nx - board.minX);
                 int nextState = nextCell * 5 + dir;
-                int nextCost = cost + costStep + crossCost;
+                int nextCost = cost + costStep + crossCost + Math.max(0, next.penalty);
                 if (nextCost < dist[nextState]) {
                     dist[nextState] = nextCost;
                     prev[nextState] = state;

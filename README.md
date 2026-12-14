@@ -2,9 +2,9 @@
 
 Mindustry v8（build 160.8，桌面端）Java mod。把 AI 真正接到游戏里：会看局势、花真实材料、造建筑、组军队，也能当队友、代打和辅助。
 
-- **当前版本**：`0.6.1`（2026-12-14），历史构建保留在 `dist/`。
-- **最新改动**：策略文件注入 LLM、`/ai` 行为开关与目标数量、能力边界文档。见 [CHANGELOG.md](CHANGELOG.md)。
-- **离线验证**：`test-ai.ps1` 136 项、`sim-layout.ps1` 23 项、`sim-ai.ps1` 3 项，全部不需要启动游戏。
+- **当前版本**：`0.6.2`（2026-12-14），历史构建保留在 `dist/`。
+- **最新改动**：借鉴 AutoBuild 的钻机评分选点与矿脉保护，新增 `/ai mode` 两种建造目标。见 [CHANGELOG.md](CHANGELOG.md)。
+- **离线验证**：`test-ai.ps1` 145 项、`sim-layout.ps1` 27 项、`sim-ai.ps1` 3 项，全部不需要启动游戏。
 
 ## 五种角色
 
@@ -34,7 +34,7 @@ Mindustry v8（build 160.8，桌面端）Java mod。把 AI 真正接到游戏里
 | `0.3.x` | M2 | 电力、石墨/硅冶炼、地面工厂、防御 | 已完成 |
 | `0.4.x` | M3 | 分矿、军队、布局与传送带、操控核心（`OrderBus`/编队/指挥页/聊天指令），至 `0.4.30` | 已完成，待游戏内复测 |
 | `0.5.x` | M4 | LLM 桥接：高层意图、自然语言指令、失败回退规则（`0.5.0` 起） | 进行中，`0.5.2` 已归档 |
-| `0.6.x` | M4.5 | 学习型 AI：WorldView、行为克隆/自博弈、NN 评估（`0.6.0` 起） | 进行中，`0.6.1` 已归档 |
+| `0.6.x` | M4.5 | 学习型 AI：WorldView、行为克隆/自博弈、NN 评估（`0.6.0` 起） | 进行中，`0.6.2` 已归档 |
 | `1.0.0` | M5 | 五角色完整 MVP、平衡、稳定性、发布包 | 计划中 |
 
 每个版本的验收目标、操控/神经网络路线见 [docs/roadmap.md](docs/roadmap.md)。
@@ -58,6 +58,7 @@ Mindustry v8（build 160.8，桌面端）Java mod。把 AI 真正接到游戏里
 
 ## 当前进度
 
+- **0.6.2**：借鉴 AutoBuild：钻机位置按“矿数 − 压矿 − 距离”评分选点，线路绕开其它有价矿；`/ai mode output|efficiency` 切换产量/材料效率。
 - **0.6.1**：策略文件注入 LLM prompt、`/ai build|attack|expand|miners|army|builders` 配置指令，能力边界见 [docs/player-parity.md](docs/player-parity.md)。
 - **0.6.0**：WorldView（16 维世界特征）+ 世界状态评估网络（规则蒸馏、训练/留出验证），接入军队决策的姿态微调。
 - **0.5.2**：LLM 建议历史与采纳统计（`/llm history`）、自动建议 HUD 开关、`/llm reject`、中/英 prompt 模板。

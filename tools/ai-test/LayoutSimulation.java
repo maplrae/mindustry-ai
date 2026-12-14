@@ -12,7 +12,8 @@ import java.util.List;
  * 3. 传送带不会贴着别的建筑的产出面走，会主动绕开；
  * 4. 一台路由器服务多台设备，只拉一条料线；
  * 5. 同物品主干可以用交叉器直行汇流（允许时成功、禁止时绕不过去）；
- * 6. 规划结果能渲染成 ASCII，方便人工检查。
+ * 6. 其它有价值的矿算作额外通行代价，能绕就绕，绕不开时仍能铺过去；
+ * 7. 规划结果能渲染成 ASCII，方便人工检查。
  */
 public final class LayoutSimulation {
 
@@ -28,6 +29,7 @@ public final class LayoutSimulation {
         scenarioSameItemMerge();
         scenarioHazardDetour();
         scenarioHub();
+        scenarioOreDetour();
 
         System.out.printf("%n结果：通过 %d 项，失败 %d 项%n", passed, failed);
         if (args.length > 0) {
@@ -217,6 +219,49 @@ public final class LayoutSimulation {
         panels.add(new LayoutImage.Panel("场景 4：绕开石墨压机产出面",
                 "铜线从下方绕行，避免混入石墨", board));
         render(board);
+    }
+
+    /** 铜线穿过有价值的其它矿：能绕就绕（不压矿），整列矿时仍然铺得过去。 */
+    private static void scenarioOreDetour() {
+        System.out.println("\n-- 场景 6：绕开其它有价值的矿 --");
+
+        LayoutPlanner.Board board = new LayoutPlanner.Board(0, 0, 24, 14);
+        // 中间四格是钛/铜之类的其它矿，线路应该从旁边绕过去。
+        for (int x = 11; x <= 14; x++) {
+            board.penalty(x, 7, 4);
+        }
+        LayoutPlanner.Lane copper = new LayoutPlanner.Lane("copper", 1, 7, 1, 7, 22, 7, 22, 7);
+        LayoutPlanner.Result result = LayoutPlanner.route(board, copper, 160);
+        LayoutPlanner.apply(board, copper, result);
+
+        check("矿脉旁边可以绕过去", result.ok);
+        check("绕行时避开有价矿", avoids(board, result, new int[][]{
+                {11, 7}, {12, 7}, {13, 7}, {14, 7}}));
+
+        // 整列都是矿：绕不开时允许压矿通过，不能因为代价高就判失败。
+        LayoutPlanner.Board full = new LayoutPlanner.Board(0, 0, 24, 14);
+        for (int x = 11; x <= 14; x++) {
+            for (int y = 0; y < 14; y++) {
+                full.penalty(x, y, 4);
+            }
+        }
+        LayoutPlanner.Result forced = LayoutPlanner.route(full, copper, 160);
+        check("整片矿脉时仍然铺得过去", forced.ok);
+        check("绕不开时接受压矿", forced.ok && crossesColumn(forced, 11));
+
+        panels.add(new LayoutImage.Panel("场景 6：绕开其它有价值的矿",
+                "蓝色圆点是其它矿，铜线从旁边绕行", board));
+        render(board);
+    }
+
+    /** 线路是否经过某一列。 */
+    private static boolean crossesColumn(LayoutPlanner.Result result, int column) {
+        for (LayoutPlanner.Step step : result.steps) {
+            if (step.x == column) {
+                return true;
+            }
+        }
+        return false;
     }
 
     /** 一台 1x1 路由器服务多台消费者：只拉一条料线，其余几面直接贴着设备。 */
