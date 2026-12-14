@@ -15,6 +15,12 @@ M3.5 操控完善：队形、聊天指令，代打与队友接入指令系统，
 - **读档重挂**（`CommandInput.save/restore`）：把玩家选过的编队号、姿态、指挥对象写进 `Core.settings`，读档后恢复；单位 id 变了，编队由 `OrderExecutor` 按新单位重新分配。
 - **双方托管隔离**：指令按 teamId 存储，同编队号互不影响，补了对应离线测试。
 
+### 文档
+
+- README 精简为入口（目标、五种角色、版本表、快速开始、文档索引），详细内容拆到 `docs/`：
+  `roles.md`、`roadmap.md`、`architecture.md`、`building.md`、`testing.md`、`hud.md`、
+  `limitations.md`、`progress-history.md`。
+
 ### 验证
 
 - `.\test-ai.ps1` 76 → **93 项**：新增队形偏移（对称/后撤/交替/零方向）、聊天指令（英文/中文别名/姿态/队形/非法输入）、两队同编队号隔离。

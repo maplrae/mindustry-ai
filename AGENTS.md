@@ -4,7 +4,9 @@ Mindustry v8（build 160.8，桌面端）Java mod，源码在 `src/mindustryai/`
 
 ## 先读
 
-- `README.md`：目标、版本规划、当前进度、测试计划。
+- `README.md`：入口（目标、五种角色、版本表、快速开始、文档索引）。
+- `docs/roadmap.md`：版本规划与各版本验收目标；`docs/architecture.md`：技术架构。
+- `docs/building.md`：构建/安装/多版本命令；`docs/testing.md`：测试清单。
 - `CHANGELOG.md`：每个版本实际改了什么。
 
 ## 构建
