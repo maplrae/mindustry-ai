@@ -26,6 +26,7 @@ import mindustryai.ai.SimpleBrain;
 import mindustryai.map.SymmetricTestMap;
 import mindustryai.observe.Observer;
 import mindustryai.observe.TeamSnapshot;
+import mindustryai.order.Formation;
 import mindustryai.order.Order;
 import mindustryai.order.OrderBus;
 import mindustryai.order.Squad;
@@ -58,6 +59,8 @@ public final class MainHud {
     private static final TextButton[] squadButtons = new TextButton[5];
     private static final Map<Order.Stance, TextButton> stanceButtons =
             new EnumMap<>(Order.Stance.class);
+    private static final Map<Formation, TextButton> formationButtons =
+            new EnumMap<>(Formation.class);
     private static Label commandStatusLabel;
 
     private MainHud() {
@@ -207,6 +210,20 @@ public final class MainHud {
             }
         }
 
+        int formationIndex = 0;
+        for (Formation formation : Formation.values()) {
+            TextButton button = new TextButton("", Styles.defaultt);
+            button.clicked(() -> {
+                CommandInput.formation(formation);
+                refreshDialog();
+            });
+            formationButtons.put(formation, button);
+            command.add(button).size(134f, 36f).pad(3f);
+            if (++formationIndex % 4 == 0) {
+                command.row();
+            }
+        }
+
         command.button("集结", Styles.defaultt, CommandInput::rally).size(134f, 36f).pad(3f);
         command.button("进攻", Styles.defaultt, CommandInput::attack).size(134f, 36f).pad(3f);
         command.button("防守", Styles.defaultt, CommandInput::defend).size(134f, 36f).pad(3f);
@@ -287,6 +304,13 @@ public final class MainHud {
         for (Map.Entry<Order.Stance, TextButton> entry : stanceButtons.entrySet()) {
             boolean active = entry.getKey() == stance;
             entry.getValue().setText((active ? "● " : "") + entry.getKey().title);
+        }
+
+        Squad current = SquadManager.peek(target.id, CommandInput.squad());
+        Formation formation = current == null ? Formation.NONE : current.formation();
+        for (Map.Entry<Formation, TextButton> entry : formationButtons.entrySet()) {
+            boolean active = entry.getKey() == formation;
+            entry.getValue().setText((active ? "● " : "") + "队形 " + entry.getKey().title);
         }
 
         Order order = OrderBus.current(target.id, CommandInput.squad(), now);

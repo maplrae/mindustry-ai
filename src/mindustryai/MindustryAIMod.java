@@ -4,9 +4,11 @@ import arc.Events;
 import arc.util.Log;
 import arc.util.Threads;
 import mindustry.game.EventType.ClientLoadEvent;
+import mindustry.game.EventType.PlayerChatEvent;
 import mindustry.game.EventType.SaveLoadEvent;
 import mindustry.game.EventType.Trigger;
 import mindustry.mod.Mod;
+import mindustryai.ai.ChatDispatch;
 import mindustryai.brain.ArmyTactics;
 import mindustryai.brain.LayoutTactics;
 import mindustryai.debug.DebugHud;
@@ -34,6 +36,9 @@ public class MindustryAIMod extends Mod {
 
             // 读档后 controller 是 transient 的，重新挂载并重建上一局的状态。
             Events.on(SaveLoadEvent.class, loaded -> RoleManager.reattachAfterLoad());
+
+            // 聊天指令：/ai attack、/ai 防守、/ai stance 保守、/ai status …
+            Events.on(PlayerChatEvent.class, chat -> ChatDispatch.handle(chat.player, chat.message));
 
             // 神经网络训练是纯 Java 的，放后台预热，避免第一次决策时卡帧。
             Threads.daemon("mindustry-ai-nn", ArmyTactics::network);

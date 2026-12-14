@@ -18,6 +18,7 @@ import mindustry.world.blocks.storage.CoreBlock.CoreBuild;
 import mindustry.world.meta.BlockFlag;
 import mindustryai.brain.AvatarTactics;
 import mindustryai.brain.UnitPathfinder;
+import mindustryai.order.Order;
 
 /**
  * 代打控制器：自主作战 + 辅助建造，不再跟随鼠标。
@@ -76,9 +77,87 @@ public class AvatarAI extends AIController {
     private int squadOrderTimer;
     private final Vec2 squadTarget = new Vec2();
 
+    /** 玩家指令：非空时优先于自主逻辑（跟随/攻击/防守/撤退）。 */
+    private @Nullable Order.Type orderType;
+    private float orderX = Float.NaN, orderY = Float.NaN;
+    private @Nullable Unit orderTarget;
+
+    /** 由 AvatarManager 每拍写入；指令目标失效时自动回落到自主逻辑。 */
+    public void applyOrder(@Nullable Order.Type type, float x, float y, @Nullable Unit target) {
+        orderType = type;
+        orderX = x;
+        orderY = y;
+        orderTarget = target;
+    }
+
+    public void clearOrder() {
+        orderType = null;
+        orderTarget = null;
+        orderX = Float.NaN;
+        orderY = Float.NaN;
+    }
+
+    /** @return true 表示本帧移动已被玩家指令接管。 */
+    private boolean followOrder() {
+        if (orderType == null) {
+            return false;
+        }
+
+        switch (orderType) {
+            case FOLLOW -> {
+                if (orderTarget == null || !orderTarget.isValid()) {
+                    return false;
+                }
+                moveTowards(orderTarget.x, orderTarget.y, 48f);
+                unit.lookAt(orderTarget.x, orderTarget.y);
+                return true;
+            }
+            case ATTACK_TARGET -> {
+                if (orderTarget != null && orderTarget.isValid()
+                        && orderTarget.team != unit.team) {
+                    engage(orderTarget);
+                    return true;
+                }
+                if (!Float.isNaN(orderX)) {
+                    moveTowards(orderX, orderY, 48f);
+                    return true;
+                }
+                return false;
+            }
+            case RETREAT -> {
+                Team team = unit.team;
+                CoreBuild core = team == null ? null : team.core();
+                if (core == null) {
+                    return false;
+                }
+                if (unit.within(core, RALLY_RADIUS)) {
+                    unit.movePref(Vec2.ZERO);
+                } else {
+                    moveTowards(core.x, core.y, RALLY_RADIUS);
+                }
+                return true;
+            }
+            case HOLD, MOVE, RALLY, ATTACK_MOVE -> {
+                if (Float.isNaN(orderX)) {
+                    return false;
+                }
+                moveTowards(orderX, orderY, 32f);
+                return true;
+            }
+            default -> {
+                return false;
+            }
+        }
+    }
+
     @Override
     public void updateMovement() {
         if(unit == null){
+            return;
+        }
+
+        // 0：玩家指令优先，目标失效或取消后自动回落到自主作战。
+        if(followOrder()){
             return;
         }
 

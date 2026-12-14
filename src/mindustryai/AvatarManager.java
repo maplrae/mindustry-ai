@@ -4,14 +4,19 @@ import arc.Core;
 import arc.math.geom.Vec2;
 import arc.util.Interval;
 import arc.util.Log;
+import arc.util.Time;
 import mindustry.Vars;
 import mindustry.game.Team;
+import mindustry.gen.Groups;
 import mindustry.gen.Unit;
 import mindustry.input.Binding;
 import mindustry.world.Build;
 import mindustry.world.blocks.storage.CoreBlock.CoreBuild;
 import mindustryai.act.Actuator;
 import mindustryai.ai.AvatarAI;
+import mindustryai.order.Order;
+import mindustryai.order.OrderBus;
+import mindustryai.order.SquadManager;
 
 /**
  * 代打总控。
@@ -32,6 +37,7 @@ public final class AvatarManager {
     private static final int ASSIST_PLAN_BATCH = 4;
 
     private static final Interval assistTimer = new Interval(2);
+    private static final Interval orderTimer = new Interval(2);
 
     private static AvatarAI ai;
     private static Unit controlled;
@@ -88,6 +94,7 @@ public final class AvatarManager {
         controlled = null;
         graceTicks = 0;
         assistTimer.clear();
+        orderTimer.clear();
     }
 
     /** 每帧调用（Trigger.update）。 */
@@ -124,7 +131,40 @@ public final class AvatarManager {
         }
 
         assistConstruction(unit);
+        syncOrder(unit);
         ai.updateUnit();
+    }
+
+    /**
+     * 把玩家队的编队指令转给代打 AI：跟随/攻击/防守/撤退优先于自主作战。
+     * 没有指令或指令已过期时清空，回落到原来的自主逻辑。
+     */
+    private static void syncOrder(Unit unit) {
+        if (ai == null || !orderTimer.get(0, 15f)) {
+            return;
+        }
+
+        Team team = unit.team();
+        Order order = OrderBus.current(team.id, SquadManager.squadIndex(unit.id), Time.time);
+        if (order == null || order.type == Order.Type.STANCE) {
+            ai.clearOrder();
+            return;
+        }
+
+        Unit target = null;
+        if (order.hasTargetUnit()) {
+            for (Unit other : Groups.unit) {
+                if (other.id == order.targetUnitId && other.isValid()) {
+                    target = other;
+                    break;
+                }
+            }
+        }
+
+        ai.applyOrder(order.type,
+                order.hasPosition() ? order.x : Float.NaN,
+                order.hasPosition() ? order.y : Float.NaN,
+                target);
     }
 
     /**

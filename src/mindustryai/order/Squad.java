@@ -16,6 +16,7 @@ public final class Squad {
     private float rallyX = Float.NaN;
     private float rallyY = Float.NaN;
     private boolean hasRally;
+    private Formation formation = Formation.NONE;
 
     Squad(int teamId, int index) {
         this.teamId = teamId;
@@ -77,6 +78,14 @@ public final class Squad {
         return hasRally;
     }
 
+    public Formation formation() {
+        return formation;
+    }
+
+    public void formation(Formation formation) {
+        this.formation = formation == null ? Formation.NONE : formation;
+    }
+
     public float rallyX() {
         return rallyX;
     }
@@ -91,5 +100,6 @@ public final class Squad {
         hasRally = false;
         rallyX = Float.NaN;
         rallyY = Float.NaN;
+        formation = Formation.NONE;
     }
 }

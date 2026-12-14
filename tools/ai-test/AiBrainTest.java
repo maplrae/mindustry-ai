@@ -6,6 +6,8 @@ import mindustryai.brain.BuildSituation;
 import mindustryai.brain.GridPathfinder;
 import mindustryai.brain.TinyNetwork;
 import mindustryai.brain.UnitPathfinder;
+import mindustryai.order.ChatCommand;
+import mindustryai.order.Formation;
 import mindustryai.order.Order;
 import mindustryai.order.OrderBus;
 import mindustryai.order.Squad;
@@ -47,6 +49,8 @@ public final class AiBrainTest {
         testUnitPathNodeLimit();
         testOrderBus();
         testSquads();
+        testFormation();
+        testChatCommand();
 
         long millis = (System.nanoTime() - start) / 1_000_000;
         System.out.println();
@@ -482,6 +486,13 @@ public final class AiBrainTest {
         check("squad 越界会被夹到 1~4",
                 new Order(Order.Type.MOVE, 9, 0f, 0f, -1, null, null, 0f, 0f).squad == 4);
         check("指令按队伍隔离", OrderBus.current(other, 1, 10f) == null);
+        Order teamA = Order.player(Order.Type.ATTACK_MOVE, 1, 1f, 1f, 10f);
+        Order teamB = Order.player(Order.Type.RETREAT, 1, 2f, 2f, 10f);
+        OrderBus.submit(100, teamA);
+        OrderBus.submit(101, teamB);
+        check("双方托管时同编队号互不串",
+                OrderBus.current(100, 1, 10f) == teamA
+                        && OrderBus.current(101, 1, 10f) == teamB);
         check("接受/拒绝都有计数",
                 OrderBus.acceptedCount() > 0 && OrderBus.rejectedCount() > 0);
 
@@ -516,6 +527,58 @@ public final class AiBrainTest {
         SquadManager.clearTeam(team);
         check("清空队伍后人数为 0", SquadManager.total(team) == 0);
         SquadManager.resetAll();
+    }
+
+    /** 队形偏移：横线对称、纵队前后、楔形左右交替。 */
+    private static void testFormation() {
+        section("编队队形");
+
+        float[] none = Formation.offset(Formation.NONE, 3, 5, 1f, 0f, 24f);
+        check("无队形不偏移", none[0] == 0f && none[1] == 0f);
+
+        float[] lineLeft = Formation.offset(Formation.LINE, 0, 3, 1f, 0f, 24f);
+        float[] lineRight = Formation.offset(Formation.LINE, 2, 3, 1f, 0f, 24f);
+        check("横线左右对称", Math.abs(lineLeft[1] + 24f) < 1e-3f
+                && Math.abs(lineRight[1] - 24f) < 1e-3f
+                && Math.abs(lineLeft[0]) < 1e-3f);
+
+        float[] column = Formation.offset(Formation.COLUMN, 2, 3, 1f, 0f, 24f);
+        check("纵队沿前进方向后撤", Math.abs(column[0] + 48f) < 1e-3f
+                && Math.abs(column[1]) < 1e-3f);
+
+        float[] wedgeLeft = Formation.offset(Formation.WEDGE, 1, 3, 1f, 0f, 24f);
+        float[] wedgeRight = Formation.offset(Formation.WEDGE, 2, 3, 1f, 0f, 24f);
+        check("楔形左右交替", wedgeLeft[1] > 0f && wedgeRight[1] < 0f
+                && Math.abs(wedgeLeft[0] - wedgeRight[0]) < 1e-3f);
+
+        float[] zeroDir = Formation.offset(Formation.COLUMN, 1, 3, 0f, 0f, 24f);
+        check("零方向也有稳定偏移", Math.abs(zeroDir[0] + 24f) < 1e-3f);
+    }
+
+    /** 聊天指令：英文、中文别名、姿态/队形参数、非法输入。 */
+    private static void testChatCommand() {
+        section("聊天指令");
+
+        check("/ai attack", ChatCommand.parse("/ai attack").action() == ChatCommand.Action.ATTACK);
+        check("/ai 防守", ChatCommand.parse("/ai 防守").action() == ChatCommand.Action.DEFEND);
+        check("/ai follow", ChatCommand.parse("/ai follow").action() == ChatCommand.Action.FOLLOW);
+        check("/ai 采矿", ChatCommand.parse("/ai 采矿").action() == ChatCommand.Action.MINE);
+        check("/ai status", ChatCommand.parse("/ai status").action() == ChatCommand.Action.STATUS);
+
+        ChatCommand.Result stance = ChatCommand.parse("/ai stance 保守");
+        check("/ai stance 保守", stance.handled()
+                && stance.action() == ChatCommand.Action.STANCE
+                && stance.stance() == Order.Stance.DEFENSIVE);
+
+        ChatCommand.Result formation = ChatCommand.parse("/ai formation 楔形");
+        check("/ai formation 楔形", formation.handled()
+                && formation.action() == ChatCommand.Action.FORMATION
+                && formation.formation() == Formation.WEDGE);
+
+        check("普通聊天不处理", !ChatCommand.parse("hello").handled());
+        check("未知子命令不处理", !ChatCommand.parse("/ai unknown").handled());
+        check("姿态参数错误不处理", !ChatCommand.parse("/ai stance 乱写").handled());
+        check("空消息不处理", !ChatCommand.parse(null).handled());
     }
 
     private static void section(String title) {

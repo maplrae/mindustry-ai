@@ -4,12 +4,15 @@ import arc.math.geom.Vec2;
 import arc.util.Interval;
 import arc.util.Nullable;
 import mindustry.ai.types.CommandAI;
+import mindustry.Vars;
 import mindustry.game.Team;
 import mindustry.gen.Building;
 import mindustry.gen.Unit;
+import mindustry.world.Tile;
 import mindustry.world.blocks.storage.CoreBlock.CoreBuild;
 import mindustryai.act.Actuator;
 import mindustryai.log.JsonlLog;
+import mindustryai.order.Formation;
 import mindustryai.order.Order;
 import mindustryai.order.OrderBus;
 import mindustryai.order.Squad;
@@ -89,12 +92,17 @@ public final class OrderExecutor {
     private static boolean commandable(Unit unit) {
         return unit != null && unit.isValid() && unit.isCommandable()
                 && unit.type.buildSpeed <= 0f
-                && (unit.type.targetGround || unit.type.targetAir);
+                && (unit.type.targetGround || unit.type.targetAir)
+                // 玩家单位由代打/玩家自己管，队友由 CompanionAI 自己读指令，避免双重控制。
+                && !unit.isPlayer()
+                && !(unit.controller() instanceof CompanionAI);
     }
 
     private static void applySquad(Team team, Squad squad, Order order,
                                    @Nullable Building enemyCore) {
         List<Integer> dead = new ArrayList<>();
+        int count = squad.size();
+        int index = 0;
 
         for (Integer id : squad.units()) {
             Unit unit = findUnit(team, id);
@@ -102,7 +110,7 @@ public final class OrderExecutor {
                 dead.add(id);
                 continue;
             }
-            applyOrder(team, unit, order, enemyCore);
+            applyOrder(team, unit, order, enemyCore, squad, index++, count);
         }
 
         for (Integer id : dead) {
@@ -112,7 +120,8 @@ public final class OrderExecutor {
     }
 
     private static void applyOrder(Team team, Unit unit, Order order,
-                                   @Nullable Building enemyCore) {
+                                   @Nullable Building enemyCore,
+                                   Squad squad, int index, int count) {
         CommandAI command = unit.command();
         if (command == null) {
             return;
@@ -125,8 +134,9 @@ public final class OrderExecutor {
 
         switch (order.type) {
             case MOVE, RALLY, ATTACK_MOVE -> {
-                x = order.x;
-                y = order.y;
+                Vec2 point = formationPoint(squad, unit, order.x, order.y, index, count);
+                x = point.x;
+                y = point.y;
             }
             case HOLD -> {
                 x = unit.x;
@@ -182,6 +192,31 @@ public final class OrderExecutor {
             command.commandTarget(targetUnit, false);
         }
         sent.put(unit.id, key);
+    }
+
+    /**
+     * 队形偏移：按编队设置把目标点摊开。
+     *
+     * 偏移点落在墙/水/界外时回退到目标点本身，让单位自己找路——这就是
+     * “窄路自动松散”：宁可挤在一起，也不把单位往墙里指。
+     */
+    private static Vec2 formationPoint(Squad squad, Unit unit, float x, float y,
+                                       int index, int count) {
+        if (squad == null || squad.formation() == Formation.NONE
+                || count <= 1 || Float.isNaN(x)) {
+            return temporary.set(x, y);
+        }
+
+        float[] offset = Formation.offset(squad.formation(), index, count,
+                x - unit.x, y - unit.y, 24f);
+        float px = x + offset[0], py = y + offset[1];
+
+        int tx = (int) (px / Vars.tilesize), ty = (int) (py / Vars.tilesize);
+        Tile tile = Vars.world.tile(tx, ty);
+        if (tile == null || tile.solid()) {
+            return temporary.set(x, y);
+        }
+        return temporary.set(px, py);
     }
 
     /** 采矿 / 维修 / 建造：走真实建造体系，不直接给资源。 */

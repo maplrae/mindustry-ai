@@ -1,0 +1,77 @@
+package mindustryai.ai;
+
+import mindustry.Vars;
+import mindustry.gen.Player;
+import mindustryai.order.ChatCommand;
+
+/**
+ * 聊天指令入口：`/ai attack`、`/ai 防守`、`/ai stance 保守`、`/ai status` …
+ *
+ * 只在客户端自己的聊天消息上触发（PlayerChatEvent 本身就是客户端事件），
+ * 解析交给纯 Java 的 {@link ChatCommand}，执行统一走 {@link CommandInput}。
+ */
+public final class ChatDispatch {
+
+    private ChatDispatch() {
+    }
+
+    public static void handle(Player player, String message) {
+        if (player == null || Vars.player == null || player != Vars.player) {
+            return;
+        }
+        if (!Vars.state.isGame()) {
+            return;
+        }
+
+        ChatCommand.Result result = ChatCommand.parse(message);
+        if (!result.handled()) {
+            return;
+        }
+
+        switch (result.action()) {
+            case ATTACK -> CommandInput.attack();
+            case DEFEND -> CommandInput.defend();
+            case FOLLOW -> CommandInput.follow();
+            case MINE -> CommandInput.mine();
+            case REPAIR -> CommandInput.repair();
+            case RALLY -> CommandInput.rally();
+            case RETREAT -> CommandInput.retreat();
+            case CANCEL -> CommandInput.cancel();
+            case MOVE -> CommandInput.moveToPlayer();
+            case STANCE -> CommandInput.stance(result.stance());
+            case FORMATION -> CommandInput.formation(result.formation());
+            case STATUS -> {
+                toast(CommandInput.statusText());
+                return;
+            }
+            default -> {
+                return;
+            }
+        }
+
+        toast("AI 指令：" + describe(result));
+    }
+
+    private static String describe(ChatCommand.Result result) {
+        return switch (result.action()) {
+            case STANCE -> "姿态 " + result.stance().title;
+            case FORMATION -> "队形 " + result.formation().title;
+            case ATTACK -> "进攻";
+            case DEFEND -> "防守";
+            case FOLLOW -> "跟随";
+            case MINE -> "采矿";
+            case REPAIR -> "维修";
+            case RALLY -> "集结";
+            case RETREAT -> "撤退";
+            case CANCEL -> "取消";
+            case MOVE -> "移动";
+            default -> result.action().name();
+        };
+    }
+
+    private static void toast(String text) {
+        if (!Vars.headless && Vars.ui != null) {
+            Vars.ui.showInfoToast(text, 3f);
+        }
+    }
+}

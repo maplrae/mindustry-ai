@@ -2,6 +2,24 @@
 
 本项目按里程碑逐版本归档，构建产物保留在 `dist/`，方便对比和回退。
 
+## 0.4.30 - 2026-12-14
+
+M3.5 操控完善：队形、聊天指令，代打与队友接入指令系统，读档后恢复玩家选择。
+
+### 新增
+
+- **队形**（`order/Formation`，纯 Java）：横线、楔形、纵队三种偏移；`OrderExecutor` 按编队序位把目标点摊开，偏移点落在墙/水/界外时回退到目标点本身（窄路自动松散）。HUD 增加一行队形按钮。
+- **聊天指令**（`order/ChatCommand` + `ai/ChatDispatch`）：`/ai attack`、`/ai defend`、`/ai follow`、`/ai mine`、`/ai repair`、`/ai rally`、`/ai retreat`、`/ai cancel`、`/ai status`、`/ai stance <激进|均衡|保守|经济>`、`/ai formation <横线|楔形|纵队|无>`，全部带中文别名；只在玩家自己的聊天消息上触发。
+- **代打接入指令**（`AvatarAI` + `AvatarManager`）：`FOLLOW / ATTACK_TARGET / HOLD / RETREAT / MOVE / RALLY / ATTACK_MOVE` 优先于自主作战，目标失效或取消后自动回落到原逻辑；WASD/开火交还控制的行为不变。
+- **队友接入指令**（`CompanionAI`）：跟随、停留、护卫（跟随玩家）、攻击目标、撤退、移动到点；没指令时保持原来的跟随行为。
+- **读档重挂**（`CommandInput.save/restore`）：把玩家选过的编队号、姿态、指挥对象写进 `Core.settings`，读档后恢复；单位 id 变了，编队由 `OrderExecutor` 按新单位重新分配。
+- **双方托管隔离**：指令按 teamId 存储，同编队号互不影响，补了对应离线测试。
+
+### 验证
+
+- `.\test-ai.ps1` 76 → **93 项**：新增队形偏移（对称/后撤/交替/零方向）、聊天指令（英文/中文别名/姿态/队形/非法输入）、两队同编队号隔离。
+- `.\sim-layout.ps1` 23 项、`.\sim-ai.ps1` 3 项通过；Gradle 编译打包、`dist/mindustry-ai-0.4.30-desktop.jar` 归档并安装；未启动游戏。
+
 ## 0.4.29 - 2026-12-13
 
 M3.5 操控核心：玩家可以给 AI 军队下编队指令，指令与自动决策分层。

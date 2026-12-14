@@ -14,6 +14,7 @@ import mindustryai.ai.AllyOrders;
 import mindustryai.act.Actuator;
 import mindustryai.ai.ArmyCommander;
 import mindustryai.ai.CompanionAI;
+import mindustryai.ai.CommandInput;
 import mindustryai.ai.OrderExecutor;
 import mindustryai.ai.SimpleBrain;
 import mindustryai.log.JsonlLog;
@@ -365,6 +366,8 @@ public final class RoleManager {
         OrderBus.resetAll();
         SquadManager.resetAll();
         OrderExecutor.reset();
+        // 单位 id 读档后已变，编队由 OrderExecutor 重新分配；这里恢复玩家选过的编队号/姿态。
+        CommandInput.restore();
         timer.clear();
         wasInGame = true;
         Log.info("[mindustry-ai] 读档完成：AI 控制器已重挂，经济与军队状态重置");
