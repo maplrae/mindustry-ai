@@ -35,6 +35,7 @@
 25. **0.4.20**：进游戏确认：代打不再追远处敌人、只在核心附近开火；队友会在核心旁补钻机/维修器（日志 `ally-mine` / `ally-repair`）；面板切难度后 AI 建造节奏有变化；HUD 状态行出现“启动/经济/工业/军事/扩张/维持”；物流卡住时出现 `logistics-fallback` 且核心物品没有被直接送进工厂；读档后出现 `controller-reattach` 且 AI 能继续工作；维护期自由建造的太阳能/维修器位置合理。
 26. **0.4.21**：跑 `.\sim-maps.ps1` 确认 114 张地图可解析、统计结果稳定；进游戏在缺钛/缺沙的地图上确认 AI 跳过对应阶段（日志 `stage-no-ore`）后仍能继续建别的，不会卡在某一阶段。
 27. **0.5.0**：测试 LLM 开关、超时回退、动作校验。
+28. **0.6.1**：先跑 `.\test-ai.ps1` 确认 136 项全绿；进游戏在聊天输入 `/ai build off` 确认建造阶段停住、再 `/ai build on` 恢复；`/ai attack off` 后军队不再主动进攻，`/ai army 10` 提高进攻兵力门槛；把打法写进 `%APPDATA%\Mindustry\mindustry-ai\strategy.md`，开启 LLM 后用 `/llm 帮我守住核心` 确认请求体带上了策略内容（可看 `logs/events.jsonl` 的 `llm-order` 事件与 HUD 提示）。
 
 ---
 

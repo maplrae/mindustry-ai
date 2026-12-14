@@ -63,4 +63,14 @@ public final class LlmPrompts {
         }
         return "这是自动建议请求：只给出一条最关键的下一步指令，reason 用一句话说明。";
     }
+
+    /** 玩家自定义策略文件内容（可空），追加在 system prompt 末尾。 */
+    public static String strategySuffix(String language, String strategy) {
+        if (strategy == null || strategy.isBlank()) {
+            return "";
+        }
+        return isEnglish(language)
+                ? "\nPlayer strategy notes (follow when possible): " + strategy
+                : "\n玩家策略（尽量遵守）：" + strategy;
+    }
 }

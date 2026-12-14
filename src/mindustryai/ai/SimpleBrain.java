@@ -29,6 +29,7 @@ import mindustry.world.blocks.units.UnitFactory.UnitFactoryBuild;
 import mindustry.world.meta.BlockFlag;
 import mindustry.world.meta.BlockGroup;
 import mindustryai.Difficulty;
+import mindustryai.ModSettings;
 import mindustryai.act.Actuator;
 import mindustryai.act.BeltLedger;
 import mindustryai.brain.BuildSituation;
@@ -344,6 +345,11 @@ public final class SimpleBrain {
 
     private static void updateActive(Team team) {
 
+        // `/ai build off`：完全停掉建造决策，军队和现有建筑照常运行。
+        if(!ModSettings.buildEnabled()){
+            return;
+        }
+
         if(!timer.get(0, 20f / Difficulty.current().economy)){
             return;
         }
@@ -369,7 +375,10 @@ public final class SimpleBrain {
         }
 
         // 同时派工程单位施工，材料消耗和施工时间仍然是真实的；难度只改并发数量。
-        Actuator.ensureBuilders(team, snapshot.core, Difficulty.current().scaleCount(BUILDER_TARGET));
+        // `/ai builders N` 可以覆盖难度给的默认并发数。
+        int builderTarget = ModSettings.targetBuilders() > 0
+                ? ModSettings.targetBuilders() : Difficulty.current().scaleCount(BUILDER_TARGET);
+        Actuator.ensureBuilders(team, snapshot.core, builderTarget);
         if(Actuator.countBuilders(team) == 0){
             return;
         }
@@ -539,10 +548,10 @@ public final class SimpleBrain {
             case 51 -> ensureStructureCount(team, Blocks.airFactory, FACTORY_TARGET,
                     powerReference(team, core), false, 2, 6);
             case 52 -> feedFactories(team, Blocks.airFactory, Items.silicon);
-            case 53 -> ensureDrillCount(team, Items.copper, 3, coreBox)
-                    && ensureDrillCount(team, Items.lead, 3, coreBox);
-            case 54 -> ensureDrillCount(team, Items.coal, 2, coreBox)
-                    && ensureDrillCount(team, Items.sand, 2, coreBox);
+            case 53 -> ensureDrillCount(team, Items.copper, minerTarget(3), coreBox)
+                    && ensureDrillCount(team, Items.lead, minerTarget(3), coreBox);
+            case 54 -> ensureDrillCount(team, Items.coal, minerTarget(2), coreBox)
+                    && ensureDrillCount(team, Items.sand, minerTarget(2), coreBox);
             case 55 -> ensurePneumaticDrill(team, Items.copper, coreBox)
                     && ensurePneumaticDrill(team, Items.lead, coreBox);
             case 56 -> ensureStructureCount(team, Blocks.additiveReconstructor,
@@ -2774,6 +2783,12 @@ public final class SimpleBrain {
             }
         }
         return false;
+    }
+
+    /** `/ai miners N` 设定每张地图每种矿的目标钻机数；0 表示用阶段表默认值。 */
+    private static int minerTarget(int fallback) {
+        int target = ModSettings.targetMiners();
+        return target > 0 ? target : fallback;
     }
 
     /** 钻头数量不足时一次补齐差额（最多 4 台），避免每 20 tick 才开一口矿。 */

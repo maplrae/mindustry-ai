@@ -15,6 +15,7 @@ import mindustryai.llm.Json;
 import mindustryai.llm.LlmIntent;
 import mindustryai.llm.LlmPrompts;
 import mindustryai.llm.SuggestionLog;
+import mindustryai.llm.StrategyFile;
 import mindustryai.log.JsonlLog;
 import mindustryai.observe.Observer;
 import mindustryai.observe.TeamSnapshot;
@@ -340,6 +341,9 @@ public final class LlmBridge {
                 ? LlmPrompts.suggestionUser(language, situationText(team))
                 : LlmPrompts.user(language, situationText(team), text);
 
+        // 玩家可以把偏好写进 strategy.md，内容只作为 system prompt 的补充。
+        system += LlmPrompts.strategySuffix(language, strategyText());
+
         StringBuilder messages = new StringBuilder();
         messages.append("{\"role\":\"system\",\"content\":\"").append(escape(system)).append("\"}");
         for (mindustryai.llm.LlmHistory.Message message : history.messages()) {
@@ -354,6 +358,19 @@ public final class LlmBridge {
                 + "\"max_tokens\":200,"
                 + "\"messages\":[" + messages + "]"
                 + "}";
+    }
+
+    /**
+     * 读取玩家自定义策略文件 `%APPDATA%/Mindustry/mindustry-ai/strategy.md`。
+     * 文件不存在或读不了时返回空串，LLM 行为不受影响。
+     */
+    private static String strategyText() {
+        try {
+            return StrategyFile.load(Core.settings.getDataDirectory()
+                    .child("mindustry-ai").child("strategy.md").file().toPath());
+        } catch (Throwable ignored) {
+            return "";
+        }
     }
 
     private static String situationText(Team team) {

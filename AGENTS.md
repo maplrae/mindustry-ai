@@ -7,6 +7,7 @@ Mindustry v8（build 160.8，桌面端）Java mod，源码在 `src/mindustryai/`
 - `README.md`：入口（目标、五种角色、版本表、快速开始、文档索引）。
 - `docs/roadmap.md`：版本规划与各版本验收目标；`docs/architecture.md`：技术架构。
 - `docs/building.md`：构建/安装/多版本命令；`docs/testing.md`：测试清单。
+- `docs/player-parity.md`：AI 能力边界、`/ai` 配置指令与参考项目取舍。
 - `CHANGELOG.md`：每个版本实际改了什么。
 
 ## 构建
@@ -60,7 +61,8 @@ Mindustry v8（build 160.8，桌面端）Java mod，源码在 `src/mindustryai/`
 
 ## 当前状态
 
-- 最新归档：`0.6.0`（2026-12-14）。
+- 最新归档：`0.6.1`（2026-12-14）。
+- 0.6.1 新增：`llm/StrategyFile`（`%APPDATA%/Mindustry/mindustry-ai/strategy.md` 注入 LLM system prompt，最长 1200 字）；`/ai miners|army|builders N`、`/ai build|attack|expand on|off`（`ChatCommand.parseSetting` + `ChatDispatch`）；`ModSettings` 行为开关接入 `SimpleBrain`（build off 停止建造、builders/miners 覆盖目标）、`ArmyCommander`（attack/expand 开关、army 作为进攻下限，玩家/LLM 指令优先）；新增 `docs/player-parity.md`。`test-ai.ps1` 125 → 136 项。
 - 0.6.0 新增：`brain/WorldView`（16 维世界特征，归一化）、`brain/WorldModel`（16→20→3 姿态网络，规则蒸馏、固定种子、训练/留出准确率）、`observe/WorldViewBuilder`；`ArmyCommander` 在网络预训练完成后按其姿态微调自动决策（有玩家/LLM 指令时不干预）；`ClientLoadEvent` 后台预训练。`test-ai.ps1` 118 → 125 项。
 - 0.5.2 新增：`llm/SuggestionLog`（建议历史、采纳/拒绝统计、`/llm history`）、自动建议 HUD 开关、`/llm reject`、`llm/LlmPrompts` 中/英模板（`mindustryai.llm.language`）。`test-ai.ps1` 108 → 118 项。
 - 0.5.1 新增：HUD 里直接配置 LLM endpoint/model/key；`llm/LlmHistory` 多轮上下文（3 轮、成对裁剪、`/llm reset`）；自动建议（默认关闭，每 60 秒最多一次，只显示到 HUD，点“应用建议”才执行）。`test-ai.ps1` 104 → 108 项。

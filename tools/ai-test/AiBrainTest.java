@@ -15,6 +15,7 @@ import mindustryai.llm.LlmHistory;
 import mindustryai.llm.LlmIntent;
 import mindustryai.llm.LlmPrompts;
 import mindustryai.llm.SuggestionLog;
+import mindustryai.llm.StrategyFile;
 import mindustryai.order.ChatCommand;
 import mindustryai.order.Formation;
 import mindustryai.order.Order;
@@ -34,7 +35,7 @@ public final class AiBrainTest {
     private AiBrainTest() {
     }
 
-    public static void main(String[] args) {
+    public static void main(String[] args) throws Exception {
         long start = System.nanoTime();
         System.out.println("== Mindustry AI 离线逻辑测试（不启动游戏进程）==");
 
@@ -60,11 +61,13 @@ public final class AiBrainTest {
         testSquads();
         testFormation();
         testChatCommand();
+        testChatSetting();
         testJson();
         testLlmIntent();
         testLlmHistory();
         testSuggestionLog();
         testLlmPrompts();
+        testStrategyFile();
         testWorldView();
         testWorldModel();
 
@@ -597,6 +600,32 @@ public final class AiBrainTest {
         check("空消息不处理", !ChatCommand.parse(null).handled());
     }
 
+    /** 配置类指令：/ai miners 4、/ai build off、中文键；动作指令不会被当成配置。 */
+    private static void testChatSetting() {
+        section("聊天设置");
+
+        ChatCommand.Setting miners = ChatCommand.parseSetting("/ai miners 4");
+        check("/ai miners 4", miners != null && miners.key().equals("miners")
+                && miners.value().equals("4"));
+
+        ChatCommand.Setting build = ChatCommand.parseSetting("/ai build off");
+        check("/ai build off", build != null && build.key().equals("build")
+                && build.value().equals("off"));
+
+        ChatCommand.Setting chinese = ChatCommand.parseSetting("/ai 军队 8");
+        check("中文键与中文开关", chinese != null && chinese.key().equals("army")
+                && chinese.value().equals("8")
+                && ChatCommand.parseSetting("/ai 扩张 关") != null);
+
+        check("动作指令不算配置", ChatCommand.parseSetting("/ai attack") == null
+                && ChatCommand.parseSetting("/ai stance 保守") == null);
+        check("非法取值被拒", ChatCommand.parseSetting("/ai build 也许") == null
+                && ChatCommand.parseSetting("/ai miners 很多") == null
+                && ChatCommand.parseSetting("/ai miners 100") == null);
+        check("普通聊天不算配置", ChatCommand.parseSetting("hello") == null
+                && ChatCommand.parseSetting(null) == null);
+    }
+
     /** 极简 JSON：对象、数组、转义、代码块围栏、非法输入。 */
     private static void testJson() {
         section("LLM JSON 解析");
@@ -702,6 +731,30 @@ public final class AiBrainTest {
                 && LlmPrompts.user("en", "Situation A", "hold").contains("Situation A"));
         check("建议模板", LlmPrompts.suggestionUser("zh", "X").contains("最关键")
                 && LlmPrompts.suggestionSuffix("en").contains("automatic"));
+        check("策略后缀", LlmPrompts.strategySuffix("zh", "先补电").contains("先补电")
+                && LlmPrompts.strategySuffix("en", " ").isEmpty());
+    }
+
+    /** 策略文件：读取、去空白、超长截断、空文件与不存在都返回空串。 */
+    private static void testStrategyFile() throws Exception {
+        section("策略文件");
+
+        java.nio.file.Path dir = java.nio.file.Files.createTempDirectory("mindustry-ai-test");
+        java.nio.file.Path file = dir.resolve("strategy.md");
+
+        check("文件不存在返回空", StrategyFile.load(file).isEmpty());
+
+        java.nio.file.Files.writeString(file, "  先补电，再进攻  ");
+        check("读取并去空白", StrategyFile.load(file).equals("先补电，再进攻"));
+
+        java.nio.file.Files.writeString(file, "0123456789");
+        check("超长截断", StrategyFile.load(file, 4).equals("0123…"));
+
+        java.nio.file.Files.writeString(file, "   ");
+        check("空文件返回空", StrategyFile.load(file).isEmpty());
+
+        java.nio.file.Files.deleteIfExists(file);
+        java.nio.file.Files.deleteIfExists(dir);
     }
 
     /** WorldView：16 维、夹取、缺失补 0、占比。 */

@@ -19,6 +19,7 @@ import mindustry.world.blocks.storage.CoreBlock.CoreBuild;
 import mindustry.world.blocks.units.Reconstructor.ReconstructorBuild;
 import mindustry.world.meta.BlockFlag;
 import mindustryai.Difficulty;
+import mindustryai.ModSettings;
 import mindustryai.brain.ArmyTactics;
 import mindustryai.brain.WorldModel;
 import mindustryai.brain.WorldView;
@@ -182,6 +183,7 @@ public final class ArmyCommander {
         };
 
         // 玩家/LLM 的全队指令优先于战术网络：进攻、坚守、集结直接覆盖决策。
+        boolean commanded = false;
         Order cue = OrderBus.current(team.id, Order.ALL_SQUADS, Time.time);
         if(cue != null && cue.source != Order.Source.AI && cue.type != Order.Type.STANCE){
             State forced = switch(cue.type){
@@ -193,8 +195,12 @@ public final class ArmyCommander {
             };
             if(forced != null){
                 next = forced;
+                commanded = true;
             }
         }
+
+        // `/ai army N` 提高发起进攻所需的最少兵力（0 表示用默认值）。
+        int attackMin = Math.max(ArmyTactics.ATTACK_MIN_ARMY, ModSettings.targetArmy());
 
         // 0.6.0：世界状态评估网络给姿态，微调自动决策（预训练完成前不干预）。
         if(WorldModel.ready() && cue == null){
@@ -205,8 +211,22 @@ public final class ArmyCommander {
             if(posture.stance() == WorldModel.Stance.DEFEND && next == State.ATTACK){
                 next = State.DEFEND;
             }else if(posture.stance() == WorldModel.Stance.ATTACK && next == State.GATHER
-                    && cmd.army >= ArmyTactics.ATTACK_MIN_ARMY){
+                    && cmd.army >= attackMin){
                 next = State.ATTACK;
+            }
+        }
+
+        // 行为开关只约束自动决策，玩家/LLM 的明确指令仍然生效。
+        if(!commanded){
+            if(!ModSettings.attackEnabled() && next == State.ATTACK){
+                next = State.DEFEND;
+            }
+            // 关闭扩张：只在已经出门的进攻波次中继续，不再从集结主动转进攻。
+            if(!ModSettings.expandEnabled() && next == State.ATTACK && cmd.state == State.GATHER){
+                next = State.GATHER;
+            }
+            if(next == State.ATTACK && cmd.army < attackMin){
+                next = State.GATHER;
             }
         }
 

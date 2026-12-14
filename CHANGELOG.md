@@ -2,6 +2,31 @@
 
 本项目按里程碑逐版本归档，构建产物保留在 `dist/`，方便对比和回退。
 
+## 0.6.1 - 2026-12-14
+
+M4.5 补丁：参考四个开源 Mindustry AI 项目，补上策略注入、行为开关与能力边界文档。
+
+### 新增
+
+- **策略文件**（`llm/StrategyFile`，纯 Java）：玩家把打法写进 `%APPDATA%/Mindustry/mindustry-ai/strategy.md`，内容追加到 LLM 的 system prompt；文件不存在、为空或读不了时完全忽略，最长 1200 字（超出截断）。
+- **`/ai` 配置指令**（`order/ChatCommand.parseSetting` + `ai/ChatDispatch`）：`/ai miners N`、`/ai army N`、`/ai builders N`、`/ai build on|off`、`/ai attack on|off`、`/ai expand on|off`，支持中文键（钻机/军队/工程/建造/进攻/扩张）和 `开|关`；动作指令（如 `/ai attack`）不会被误判成配置。
+- **行为开关与目标数量**（`ModSettings`）：三个开关和三个目标数量写入 `settings.json`，重启后仍生效。
+
+### 修改
+
+- `ai/SimpleBrain`：`build off` 时停止建造决策；`builders N` 覆盖难度默认的工程并发；`miners N` 覆盖铜/铅/煤/沙的目标钻机数（0 = 阶段表默认）。
+- `ai/ArmyCommander`：`attack off` 时自动决策不再进攻；`expand off` 时不从集结主动转进攻（已出门的波次继续）；`army N` 作为进攻最少兵力下限（不低于 6）。玩家/LLM 指令仍然优先，不受开关约束。
+- `ai/LlmBridge`：构造请求时把策略文件内容附加到 system prompt。
+
+### 文档
+
+- 新增 [docs/player-parity.md](docs/player-parity.md)：AI 能力对照、建造顺序、行为开关、参考项目取舍与不做清单。
+
+### 验证
+
+- `.\test-ai.ps1` 125 → **136 项**：新增配置指令（英文/中文键、`on|off|开|关`、非法取值、动作不误判）与策略文件（不存在/去空白/超长截断/空文件）。
+- `.\sim-layout.ps1`（23 项）、`.\sim-ai.ps1`（3 项）通过；Gradle 编译打包、`dist/mindustry-ai-0.6.1-desktop.jar` 归档并安装；未启动游戏。
+
 ## 0.6.0 - 2026-12-14
 
 M4.5 起点：WorldView 特征层 + 世界状态评估网络。

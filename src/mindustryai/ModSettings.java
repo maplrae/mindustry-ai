@@ -16,6 +16,12 @@ public final class ModSettings {
     private static final String LLM_TIMEOUT = "mindustryai.llm.timeout";
     private static final String LLM_AUTO_SUGGEST = "mindustryai.llm.autoSuggest";
     private static final String LLM_LANGUAGE = "mindustryai.llm.language";
+    private static final String BUILD_ENABLED = "mindustryai.behavior.build";
+    private static final String ATTACK_ENABLED = "mindustryai.behavior.attack";
+    private static final String EXPAND_ENABLED = "mindustryai.behavior.expand";
+    private static final String TARGET_MINERS = "mindustryai.target.miners";
+    private static final String TARGET_ARMY = "mindustryai.target.army";
+    private static final String TARGET_BUILDERS = "mindustryai.target.builders";
 
     public static final String DEFAULT_LLM_ENDPOINT = "https://api.openai.com/v1/chat/completions";
     public static final String DEFAULT_LLM_MODEL = "gpt-4o-mini";
@@ -110,5 +116,62 @@ public final class ModSettings {
 
     public static void setLlmLanguage(String value) {
         Core.settings.put(LLM_LANGUAGE, value == null || value.isBlank() ? "zh" : value.trim());
+    }
+
+    // ---------------- 行为开关与目标数量（/ai build|attack|expand|miners|army|builders） ----------------
+
+    public static boolean buildEnabled() {
+        return Core.settings.getBool(BUILD_ENABLED, true);
+    }
+
+    public static void setBuildEnabled(boolean value) {
+        Core.settings.put(BUILD_ENABLED, value);
+    }
+
+    public static boolean attackEnabled() {
+        return Core.settings.getBool(ATTACK_ENABLED, true);
+    }
+
+    public static void setAttackEnabled(boolean value) {
+        Core.settings.put(ATTACK_ENABLED, value);
+    }
+
+    public static boolean expandEnabled() {
+        return Core.settings.getBool(EXPAND_ENABLED, true);
+    }
+
+    public static void setExpandEnabled(boolean value) {
+        Core.settings.put(EXPAND_ENABLED, value);
+    }
+
+    /** 目标钻机数；0 表示按阶段表的默认值。 */
+    public static int targetMiners() {
+        return clampTarget(Core.settings.getInt(TARGET_MINERS, 0));
+    }
+
+    public static void setTargetMiners(int value) {
+        Core.settings.put(TARGET_MINERS, clampTarget(value));
+    }
+
+    /** 进攻最少兵力；0 表示用 ArmyTactics 默认值。 */
+    public static int targetArmy() {
+        return clampTarget(Core.settings.getInt(TARGET_ARMY, 0));
+    }
+
+    public static void setTargetArmy(int value) {
+        Core.settings.put(TARGET_ARMY, clampTarget(value));
+    }
+
+    /** 目标工程单位数；0 表示按难度默认值。 */
+    public static int targetBuilders() {
+        return clampTarget(Core.settings.getInt(TARGET_BUILDERS, 0));
+    }
+
+    public static void setTargetBuilders(int value) {
+        Core.settings.put(TARGET_BUILDERS, clampTarget(value));
+    }
+
+    private static int clampTarget(int value) {
+        return Math.max(0, Math.min(20, value));
     }
 }

@@ -18,6 +18,13 @@ public final class ChatCommand {
         }
     }
 
+    /**
+     * 配置类命令：`/ai miners 4`、`/ai build off`、`/ai attack on`。
+     * 与动作指令分开解析，避免 `/ai attack`（动作）和 `/ai attack off`（开关）混淆。
+     */
+    public record Setting(String key, String value) {
+    }
+
     private ChatCommand() {
     }
 
@@ -86,6 +93,52 @@ public final class ChatCommand {
                 return Result.none();
             }
         }
+    }
+
+    /**
+     * 解析配置类命令；不是配置命令时返回 null。
+     *
+     * 支持：miners/钻机 N、army/军队 N、builders/工程 N、build/建造 on|off、
+     * attack/进攻 on|off、expand/扩张 on|off。
+     */
+    public static Setting parseSetting(String message) {
+        if (message == null) {
+            return null;
+        }
+        String text = message.trim();
+        if (!text.startsWith("/ai")) {
+            return null;
+        }
+
+        String[] parts = text.substring(3).trim().split("\\s+");
+        if (parts.length < 2) {
+            return null;
+        }
+
+        String key = switch (parts[0].toLowerCase()) {
+            case "miners", "钻机" -> "miners";
+            case "army", "军队" -> "army";
+            case "builders", "工程" -> "builders";
+            case "build", "建造" -> "build";
+            case "attack", "进攻" -> "attack";
+            case "expand", "扩张" -> "expand";
+            default -> null;
+        };
+        if (key == null) {
+            return null;
+        }
+
+        String value = parts[1].toLowerCase();
+        if ((key.equals("build") || key.equals("attack") || key.equals("expand"))
+                && !value.equals("on") && !value.equals("off")
+                && !value.equals("开") && !value.equals("关")) {
+            return null;
+        }
+        if ((key.equals("miners") || key.equals("army") || key.equals("builders"))
+                && !value.matches("\\d{1,2}")) {
+            return null;
+        }
+        return new Setting(key, value);
     }
 
     private static Result result(Action action) {

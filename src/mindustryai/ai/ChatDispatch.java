@@ -2,6 +2,7 @@ package mindustryai.ai;
 
 import mindustry.Vars;
 import mindustry.gen.Player;
+import mindustryai.ModSettings;
 import mindustryai.order.ChatCommand;
 
 /**
@@ -44,6 +45,13 @@ public final class ChatDispatch {
             return;
         }
 
+        // 配置类命令：/ai miners 4、/ai build off、/ai attack on …
+        ChatCommand.Setting setting = ChatCommand.parseSetting(message);
+        if (setting != null) {
+            applySetting(setting);
+            return;
+        }
+
         ChatCommand.Result result = ChatCommand.parse(message);
         if (!result.handled()) {
             return;
@@ -71,6 +79,25 @@ public final class ChatDispatch {
         }
 
         toast("AI 指令：" + describe(result));
+    }
+
+    private static void applySetting(ChatCommand.Setting setting) {
+        switch (setting.key()) {
+            case "miners" -> ModSettings.setTargetMiners(Integer.parseInt(setting.value()));
+            case "army" -> ModSettings.setTargetArmy(Integer.parseInt(setting.value()));
+            case "builders" -> ModSettings.setTargetBuilders(Integer.parseInt(setting.value()));
+            case "build" -> ModSettings.setBuildEnabled(on(setting.value()));
+            case "attack" -> ModSettings.setAttackEnabled(on(setting.value()));
+            case "expand" -> ModSettings.setExpandEnabled(on(setting.value()));
+            default -> {
+                return;
+            }
+        }
+        toast("AI 设置：" + setting.key() + " = " + setting.value());
+    }
+
+    private static boolean on(String value) {
+        return value.equals("on") || value.equals("开");
     }
 
     private static String describe(ChatCommand.Result result) {

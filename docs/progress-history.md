@@ -39,7 +39,11 @@
 - **0.4.28**：异类线现在也可以**直行穿过**交叉器（`Junction` 按来源方向的对面送出物品，两边都直行就不会混流）；异类交叉比同物品汇流多 2 点成本，能绕开时优先绕开，交叉格仍然禁止拐弯、已有交叉器不碰、终点必须是空地。另外修掉一条真串味路径：分配器/并线路由器会把物品倒给所有相邻可接的带子，新增 `pollutingNeighbor` 排除贴着异类带的点位；供料枢纽不再用 2x2 分配器，统一用 1x1 路由器（一台贴 3 台设备，设备更多时分第二个，旧存档里的分配器仍识别）；布局图改为按物品着色（铜橙、石墨蓝灰、煤深灰、硅灰）并在图例逐项列出。已归档到 `dist/`，待游戏内复测。
 - **0.4.29**：操控核心。新增 `order/Order`、`OrderBus`、`Squad`、`SquadManager`（纯 Java，可离线测试），`ai/OrderExecutor` 把编队指令下发到原生 `CommandAI`，`ai/CommandInput` 统一 HUD/快捷键入口；主面板加指挥页（编队 1–4、四种姿态、集结/进攻/防守/跟随/移动/采矿/维修/取消），`1–4` 选编队；`ArmyCommander` 消费全队指令并让出有编队指令的单位。`test-ai.ps1` 51 → 76 项。已归档到 `dist/`，待游戏内复测。
 - **0.4.30**：队形（横线/楔形/纵队，障碍处自动松散）、聊天指令 `/ai ...`（含中文别名和 `/ai status`）、代打接入跟随/攻击/防守/撤退、队友接入跟随/停留/护卫/攻击、读档后恢复编队号/姿态/指挥对象。`test-ai.ps1` 76 → 93 项。已归档到 `dist/`，待游戏内复测。
-- LLM 桥接尚未开始。
+- **0.5.0**：LLM 桥接（OpenAI 兼容、默认关闭）。`llm/Json` + `llm/LlmIntent`（纯 Java）、`ai/LlmBridge`（后台单线程、超时/非法输出回退规则，只把校验后的意图交给 `OrderBus`）；聊天 `/llm 自然语言` 触发，key 优先读环境变量 `MINDUSTRY_AI_LLM_KEY`。`test-ai.ps1` 93 → 104 项。已归档到 `dist/`，未发起真实 LLM 请求。
+- **0.5.1**：HUD 内配置 LLM endpoint/model/key；3 轮上下文（`/llm reset`）；自动建议（默认关闭，只显示，点“应用建议”才执行）。`test-ai.ps1` 104 → 108 项。已归档到 `dist/`。
+- **0.5.2**：建议历史与采纳统计（`/llm history`）、自动建议 HUD 开关、`/llm reject`、中/英 prompt 模板。`test-ai.ps1` 108 → 118 项。已归档到 `dist/`。
+- **0.6.0**：`brain/WorldView`（16 维世界特征）+ `brain/WorldModel`（16→20→3 姿态网络，规则蒸馏、固定种子、训练/留出准确率）+ `observe/WorldViewBuilder`；`ArmyCommander` 在网络预训练完成后按姿态微调自动决策，玩家/LLM 指令优先；`ClientLoadEvent` 后台预训练。`test-ai.ps1` 118 → 125 项。已归档到 `dist/`。
+- **0.6.1**：参考四个开源 Mindustry AI 项目——`llm/StrategyFile` 把 `mindustry-ai/strategy.md` 注入 LLM system prompt；`/ai miners|army|builders N` 与 `/ai build|attack|expand on|off` 配置指令；行为开关接入 `SimpleBrain`/`ArmyCommander`；新增 `docs/player-parity.md`。`test-ai.ps1` 125 → 136 项。已归档到 `dist/`。
 
 ---
 
