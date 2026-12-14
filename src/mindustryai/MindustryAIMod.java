@@ -13,6 +13,7 @@ import mindustryai.brain.ArmyTactics;
 import mindustryai.brain.LayoutTactics;
 import mindustryai.debug.DebugHud;
 import mindustryai.role.RoleManager;
+import mindustryai.server.ServerMiningTest;
 import mindustryai.ui.MainHud;
 
 /**
@@ -23,6 +24,9 @@ import mindustryai.ui.MainHud;
 public class MindustryAIMod extends Mod {
 
     public MindustryAIMod() {
+        // 专用服务器测试入口：只有 -Dmindustryai.serverTest=true 时才注册。
+        ServerMiningTest.install();
+
         // ClientLoadEvent 只在客户端触发；专用服务器不会加载 UI 相关类。
         Events.on(ClientLoadEvent.class, event -> {
             Log.info("[mindustry-ai] 已加载版本 @", ModInfo.VERSION);

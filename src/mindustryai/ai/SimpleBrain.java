@@ -37,6 +37,8 @@ import mindustryai.brain.DrillSites;
 import mindustryai.brain.GridPathfinder;
 import mindustryai.brain.LayoutPlanner;
 import mindustryai.brain.LayoutTactics;
+import mindustryai.brain.MiningField;
+import mindustryai.brain.Reachability;
 import mindustryai.freebuild.FreeBuilder;
 import mindustryai.log.JsonlLog;
 import mindustryai.observe.Observer;
@@ -82,6 +84,12 @@ public final class SimpleBrain {
     private static boolean noOreLogged;
     /** 台账清理节流：20 秒一次，避免传送带台账只增不减。 */
     private static Interval pruneTimer = new Interval(2);
+
+    /** 当前轮次的可达区域：工程单位走不过去的地方不排工地。 */
+    private static boolean[] reachable;
+    private static int reachableRound = -1;
+    /** 纯挖矿模式：某种矿连续多轮找不到新钻机位置时放弃，避免卡死。 */
+    private static final int[] miningStalls = new int[256];
 
     private static final int SEARCH_RADIUS = 30;
     private static final int MAX_PATH = 160;
@@ -371,6 +379,8 @@ public final class SimpleBrain {
         // 新一轮：重算布线额度，并推进失败重试计数的轮次。
         attemptRound++;
         routeBudget = ROUTE_BUDGET;
+        updateReachability(team, snapshot.core);
+        Actuator.dispatchPlans(team);
 
         peakCores = Math.max(peakCores, team.cores().size);
 
@@ -406,6 +416,24 @@ public final class SimpleBrain {
         // 清掉已经建不成的计划：旧计划一直留在队列里时，工程单位会反复跳过它，
         // 后来的传送带只能绕着这些“幽灵工地”布线，基地越铺越乱。
         reconcilePlans(team);
+
+        // 一次只推进一个阶段：当前工地没建完就不再开新工地。
+        // 否则工程单位会去抢后面的压机/熔炉，把前面矿线的传送带永远拖住。
+        if(!team.data().plans.isEmpty()){
+            return;
+        }
+
+        // 纯挖矿模式：先把铜/铅/煤/沙的钻机补到目标数量，再进入压机/熔炉阶段。
+        // 否则只有 1 台铅钻时，压机要等 20 铅，会卡住整条建造链。
+        if(!ModSettings.MILITARY_ENABLED){
+            if(!miningTargetsMet(team, snapshot.core)){
+                return;
+            }
+            if(stage < 2){
+                stage = 2;
+                stageAttempts = 0;
+            }
+        }
 
         if(stage >= STAGE_NAMES.length){
             maintain(team, snapshot.core);
@@ -702,6 +730,10 @@ public final class SimpleBrain {
                     if(touch && !touches(candidate, reference)){
                         continue;
                     }
+                    // 工程单位走不过去的位置不排工地，避免所有 builder 卡在同一个不可达计划上。
+                    if(!reachableNear(candidate)){
+                        continue;
+                    }
                     // 重构器不要贴着陆军/空军工厂：挡住出兵口会让工厂看起来像被“升级”掉了，
                     // 也会让新单位一出生就被塞进重构器。
                     if(block == Blocks.additiveReconstructor && nearFactory(team, candidate)){
@@ -761,14 +793,7 @@ public final class SimpleBrain {
 
     private static int mineToBoxMultiple(Team team, Item item, @Nullable Box target,
                                          int count, Block drill) {
-        int placed = 0;
-        for(int i = 0; i < count; i++){
-            if(team.data().plans.size >= PLAN_LIMIT || !mineToBox(team, item, target, drill)){
-                break;
-            }
-            placed++;
-        }
-        return placed;
+        return mineField(team, item, target, drill, count);
     }
 
     /**
@@ -879,9 +904,55 @@ public final class SimpleBrain {
         return pending;
     }
 
-    private static boolean mineToBox(Team team, Item item, @Nullable Box target, Block drill) {
-        if(target == null){
+    /** 纯挖矿模式：按顺序把铜/铅/煤/沙补到目标钻机数；没有这种矿或找不到位置就跳过。 */
+    private static boolean miningTargetsMet(Team team, CoreBuild core) {
+        Box coreBox = box(core.tile.x, core.tile.y, core.block);
+
+        if(hasOreNearCore(team, Items.copper)
+                && !ensureMining(team, Items.copper, minerTarget(MINING_COPPER_TARGET), coreBox)){
             return false;
+        }
+        if(hasOreNearCore(team, Items.lead)
+                && !ensureMining(team, Items.lead, minerTarget(MINING_LEAD_TARGET), coreBox)){
+            return false;
+        }
+        if(hasOreNearCore(team, Items.coal)
+                && !ensureMining(team, Items.coal, minerTarget(MINING_COAL_TARGET), coreBox)){
+            return false;
+        }
+        if(hasOreNearCore(team, Items.sand)
+                && !ensureMining(team, Items.sand, minerTarget(MINING_SAND_TARGET), coreBox)){
+            return false;
+        }
+        return true;
+    }
+
+    /** 补钻机；连续几轮一个位置都排不进去时放弃这种矿，继续后面的矿种。 */
+    private static boolean ensureMining(Team team, Item item, int target, Box box) {
+        int before = countDrills(team, item, null);
+        boolean ok = ensureDrillCount(team, item, target, box);
+        if(!ok && countDrills(team, item, null) <= before){
+            return ++miningStalls[item.id] > 6;
+        }
+        miningStalls[item.id] = 0;
+        return ok;
+    }
+
+    private static boolean mineToBox(Team team, Item item, @Nullable Box target, Block drill) {
+        return mineField(team, item, target, drill, 1) > 0;
+    }
+
+    /**
+     * 矿田思路：一次规划最多 count 台钻机，先把位置选好再逐台接带。
+     *
+     * 与旧实现的区别：
+     * - 旧版每台钻机单独贪心，前一台可能把后一台的出带口堵死；
+     * - 新版先收集所有可用位置，按分数选出彼此留出一格间隙的一组钻机，
+     *   再依次布线；某台接不上时继续下一台，失败的格子下一轮重试。
+     */
+    private static int mineField(Team team, Item item, @Nullable Box target, Block drill, int count) {
+        if(target == null || count <= 0){
+            return 0;
         }
 
         int footprint = drill.size * drill.size;
@@ -889,31 +960,68 @@ public final class SimpleBrain {
 
         // 材料效率：只放盖住一半以上矿的钻机，线路尽量短。
         if(mode == DrillSites.Mode.EFFICIENCY){
-            return tryMineToBox(team, item, target, drill,
-                    DrillSites.minOre(mode, footprint), mode);
+            return mineFieldPass(team, item, target, drill,
+                    DrillSites.minOre(mode, footprint), mode, count);
         }
 
         // 产量优先：先找满覆盖，找不到再退而求其次用一半。
-        if(tryMineToBox(team, item, target, drill, footprint, mode)){
-            return true;
+        int placed = mineFieldPass(team, item, target, drill, footprint, mode, count);
+        if(placed < count && footprint > 2){
+            placed += mineFieldPass(team, item, target, drill,
+                    Math.max(1, footprint / 2), mode, count - placed);
         }
-        return footprint > 2 && tryMineToBox(team, item, target, drill,
-                Math.max(1, footprint / 2), mode);
+        return placed;
+    }
+
+    /** 收集候选、选出一组互不冲突的钻机位置，再逐台接带。 */
+    private static int mineFieldPass(Team team, Item item, Box target, Block drill,
+                                     int minOre, DrillSites.Mode mode, int count) {
+        if(count <= 0){
+            return 0;
+        }
+
+        List<MiningField.Site> candidates = collectDrillSites(team, item, target, drill, minOre, mode);
+        List<MiningField.Site> selected = MiningField.select(candidates, count, drill.size);
+
+        int placed = 0;
+        int attempts = 0;
+        for(MiningField.Site site : selected){
+            if(attempts++ >= MAX_CHAIN_ATTEMPTS || team.data().plans.size >= PLAN_LIMIT){
+                break;
+            }
+
+            Box source = box(site.x(), site.y(), drill);
+            LayoutPlanner.Result plan = planConveyor(team, item, target, source);
+            if(plan == null){
+                // 本轮布线额度用完，位置本身没失败，留给下一轮。
+                break;
+            }
+            if(!plan.ok){
+                markChainFailed(item, site.x(), site.y());
+                continue;
+            }
+            if(queueChain(team, item, site.x(), site.y(), plan, drill,
+                    hasInput(team, target, item))){
+                placed++;
+            }else{
+                markChainFailed(item, site.x(), site.y());
+            }
+        }
+        return placed;
     }
 
     /**
-     * 在目标周围收集所有可用的钻机位置，按“覆盖矿数 − 压住其它矿 − 连接距离”排序后逐个尝试。
-     *
-     * 借鉴 AutoBuild 的选点方式：不再按扫描顺序碰到第一个就下单，而是先给每个位置打分，
-     * 优先满覆盖、少压其它矿、离目标近的位置；某个位置接不上时继续试下一个。
+     * 在目标周围收集所有可用的钻机位置，按“覆盖矿数 − 压住其它矿 − 连接距离”打分。
+     * 这里只做地形/建筑校验，不布线；选点交给 {@link MiningField}。
      */
-    private static boolean tryMineToBox(Team team, Item item, @Nullable Box target,
-                                        Block drill, int minOre, DrillSites.Mode mode) {
+    private static List<MiningField.Site> collectDrillSites(Team team, Item item, Box target,
+                                                            Block drill, int minOre,
+                                                            DrillSites.Mode mode) {
         int cx = centerX(target);
         int cy = centerY(target);
         int footprint = drill.size * drill.size;
 
-        List<DrillCandidate> candidates = new ArrayList<>();
+        List<MiningField.Site> candidates = new ArrayList<>();
         HashSet<Long> seen = new HashSet<>();
 
         for(int radius = 2; radius <= SEARCH_RADIUS; radius++){
@@ -943,6 +1051,10 @@ public final class SimpleBrain {
                             if(Actuator.overlapsPlanned(team, drill, px, py)){
                                 continue;
                             }
+                            // 工程单位到不了的矿点直接跳过，否则会排一堆永远建不成的计划。
+                            if(!reachableNear(box(px, py, drill))){
+                                continue;
+                            }
 
                             int ore = countOre(px, py, drill, item);
                             if(ore < minOre){
@@ -953,7 +1065,7 @@ public final class SimpleBrain {
                                     + Math.abs(py + drill.size / 2 - cy);
                             int score = DrillSites.score(mode, ore, other, distance, footprint);
                             if(score != DrillSites.INVALID){
-                                candidates.add(new DrillCandidate(px, py, score));
+                                candidates.add(new MiningField.Site(px, py, score));
                             }
                         }
                     }
@@ -961,37 +1073,7 @@ public final class SimpleBrain {
             }
         }
 
-        // 分数相同时保留扫描顺序（越靠近目标越先扫到）。
-        candidates.sort((a, b) -> Integer.compare(b.score, a.score));
-
-        int attempts = 0;
-        for(DrillCandidate candidate : candidates){
-            if(attempts++ >= MAX_CHAIN_ATTEMPTS){
-                break;
-            }
-
-            Box source = box(candidate.x, candidate.y, drill);
-            LayoutPlanner.Result plan = planConveyor(team, item, target, source);
-            if(plan == null){
-                // 本轮布线额度用完，位置本身没失败，留给下一轮。
-                break;
-            }
-            if(!plan.ok){
-                markChainFailed(item, candidate.x, candidate.y);
-                continue;
-            }
-            if(queueChain(team, item, candidate.x, candidate.y, plan, drill,
-                    hasInput(team, target, item))){
-                return true;
-            }
-            markChainFailed(item, candidate.x, candidate.y);
-        }
-
-        return false;
-    }
-
-    /** 钻机位置候选：分数只用于排序，坐标是左下角（Build.validPlace 用的位置）。 */
-    private record DrillCandidate(int x, int y, int score) {
+        return candidates;
     }
 
     /** 钻机占地下方压住了多少格其它有价值的矿（沙是低优先级，不算）。 */
@@ -1548,6 +1630,12 @@ public final class SimpleBrain {
         for(int y = minY; y <= maxY; y++){
             for(int x = minX; x <= maxX; x++){
                 if(!Build.validPlace(Blocks.conveyor, team, x, y, 0)){
+                    board.block(x, y);
+                    continue;
+                }
+
+                // 只让线路经过工程单位能走到的区域；深水/悬崖对面画得过去也建不了。
+                if(!contains(source, x, y) && !contains(target, x, y) && !isReachable(x, y)){
                     board.block(x, y);
                     continue;
                 }
@@ -2944,21 +3032,11 @@ public final class SimpleBrain {
             return true;
         }
 
-        int queued = 0;
-        while(count < target && queued < BATCH && team.data().plans.size < PLAN_LIMIT){
-            if(!mineToBox(team, item, reference)){
-                break;
-            }
-
-            int next = countDrills(team, item, null);
-            if(next <= count){
-                // 没有新增就停，避免在同一处反复失败。
-                break;
-            }
-            count = next;
-            queued++;
-        }
-        return count >= target;
+        // 按矿田方式一次只接一台钻机：一条 40 格的矿线就会吃掉半个核心，
+        // 同时排 4 台会让工程单位和材料全部卡死。建完一台再排下一台。
+        int need = 1;
+        mineField(team, item, reference, Blocks.mechanicalDrill, need);
+        return countDrills(team, item, null) >= target;
     }
 
     private static int countAllDrills(Team team) {
@@ -3360,6 +3438,72 @@ public final class SimpleBrain {
     private static boolean canQueue(Team team, Block block, int x, int y, int rotation) {
         return Build.validPlace(block, team, x, y, rotation)
                 && !Actuator.overlapsPlanned(team, block, x, y);
+    }
+
+    /** 每轮重算一次地面可达区域（工程单位能走到的格子）。 */
+    private static void updateReachability(Team team, CoreBuild core) {
+        if(reachable != null && reachableRound == attemptRound){
+            return;
+        }
+        reachableRound = attemptRound;
+
+        int width = Vars.world.width();
+        int height = Vars.world.height();
+        // 从核心整个占地外围一圈开始，而不是只从 core.tile 的 8 邻格：
+        // 核心可能是 3x3/4x4，中心点的邻格仍被核心自己占着，会导致整张图都“不可达”。
+        Box coreBox = box(core.tile.x, core.tile.y, core.block);
+        int[] starts = new int[(core.block.size + 2) * (core.block.size + 2)];
+        int count = 0;
+        for(int x = coreBox.x0 - 1; x <= coreBox.x1 + 1; x++){
+            for(int y = coreBox.y0 - 1; y <= coreBox.y1 + 1; y++){
+                if(contains(coreBox, x, y)){
+                    continue;
+                }
+                Tile tile = Vars.world.tile(x, y);
+                if(tile != null && count < starts.length){
+                    starts[count++] = tile.y * width + tile.x;
+                }
+            }
+        }
+
+        reachable = Reachability.compute(width, height, starts, index -> {
+            Tile tile = Vars.world.tile(index % width, index / width);
+            return tile != null && !tile.solid() && !tile.floor().isDeep();
+        });
+    }
+
+    /** 这个格子工程单位能不能走到；还没算可达区域时不做限制。 */
+    private static boolean isReachable(int x, int y) {
+        if(reachable == null){
+            return true;
+        }
+        int width = Vars.world.width();
+        if(x < 0 || y < 0 || x >= width || y >= Vars.world.height()){
+            return false;
+        }
+        return reachable[y * width + x];
+    }
+
+    /** 建筑四周有没有工程单位能站住并施工的格子。 */
+    private static boolean reachableNear(Box box) {
+        if(reachable == null){
+            return true;
+        }
+        for(int x = box.x0 - 1; x <= box.x1 + 1; x++){
+            for(int y = box.y0 - 1; y <= box.y1 + 1; y++){
+                if(x >= box.x0 && x <= box.x1 && y >= box.y0 && y <= box.y1){
+                    continue;
+                }
+                if(isReachable(x, y)){
+                    return true;
+                }
+            }
+        }
+        return false;
+    }
+
+    private static boolean contains(Box box, int x, int y) {
+        return x >= box.x0 && x <= box.x1 && y >= box.y0 && y <= box.y1;
     }
 
     private static int countOre(int x, int y, Block block, Item item) {

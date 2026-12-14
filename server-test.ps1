@@ -1,0 +1,49 @@
+param(
+    [string]$Map = "Testing_Grounds",
+    [string]$MapFile = ".tools/Mindustry-git/core/assets/maps/serpulo/testingGrounds.msav",
+    [string]$Team = "sharded",
+    [int]$Seconds = 120,
+    [int]$BuildSpeed = 8,
+    [string]$ServerJar = "D:\Downloads\server-release.jar"
+)
+
+$ErrorActionPreference = "Stop"
+$root = Split-Path -Parent $MyInvocation.MyCommand.Path
+Set-Location $root
+
+if(-not (Test-Path $ServerJar)){
+    throw "找不到服务器 jar：$ServerJar"
+}
+if(-not (Test-Path $MapFile)){
+    throw "找不到地图文件：$MapFile"
+}
+
+$jar = Get-ChildItem "dist\mindustry-ai-*-desktop.jar" |
+    Sort-Object LastWriteTime |
+    Select-Object -Last 1
+if($null -eq $jar){
+    throw "dist/ 里没有 mod jar，请先运行 .\build.ps1"
+}
+
+$dir = Join-Path $env:TEMP "mindustry-ai-server-test"
+Remove-Item -Recurse -Force $dir -ErrorAction SilentlyContinue
+New-Item -ItemType Directory -Force "$dir\config\mods", "$dir\config\maps" | Out-Null
+
+Copy-Item $jar.FullName "$dir\config\mods\$($jar.Name)" -Force
+Copy-Item $MapFile "$dir\config\maps\" -Force
+
+Write-Host "服务器：$ServerJar"
+Write-Host "地图：$Map（$MapFile）"
+Write-Host "队伍：$Team，测试时长：${Seconds}s，建造倍速：$BuildSpeed"
+
+& java "-Dfile.encoding=UTF-8" `
+    "-Dmindustryai.serverTest=true" `
+    "-Dmindustryai.test.team=$Team" `
+    "-Dmindustryai.test.seconds=$Seconds" `
+    "-Dmindustryai.test.buildSpeed=$BuildSpeed" `
+    -jar $ServerJar "host $Map survival" *> "$dir\server.log"
+
+$exit = $LASTEXITCODE
+Write-Host "服务器退出码：$exit"
+Write-Host "日志：$dir\server.log"
+Get-Content "$dir\server.log" | Select-String -Pattern "\[aimining\]|\[mindustry-ai\].*规划|Exception|ERROR"

@@ -5,6 +5,8 @@ import mindustryai.brain.ArmyTactics.Situation;
 import mindustryai.brain.BuildSituation;
 import mindustryai.brain.DrillSites;
 import mindustryai.brain.GridPathfinder;
+import mindustryai.brain.MiningField;
+import mindustryai.brain.Reachability;
 import mindustryai.brain.TinyNetwork;
 import mindustryai.brain.UnitPathfinder;
 import mindustryai.brain.WorldModel;
@@ -48,6 +50,8 @@ public final class AiBrainTest {
         testDecisions();
         testBuildSituation();
         testDrillSites();
+        testMiningField();
+        testReachability();
         testPathStraight();
         testPathDetour();
         testPathBlocked();
@@ -274,6 +278,64 @@ public final class AiBrainTest {
         check("设置映射", DrillSites.fromSetting(1) == efficiency
                 && DrillSites.fromSetting(0) == output
                 && DrillSites.fromSetting(9) == output);
+    }
+
+    /** 矿田选点：高分优先、互不重叠、留出走带间隙、数量上限。 */
+    private static void testMiningField() {
+        section("矿田选点");
+
+        MiningField.Site first = new MiningField.Site(0, 0, 100);
+        MiningField.Site overlapping = new MiningField.Site(2, 0, 90);
+        MiningField.Site far = new MiningField.Site(5, 0, 80);
+        MiningField.Site farther = new MiningField.Site(9, 0, 70);
+
+        java.util.List<MiningField.Site> picked =
+                MiningField.select(java.util.List.of(first, overlapping, far, farther), 3, 2);
+        check("高分优先", !picked.isEmpty() && picked.get(0) == first);
+        check("重叠位置被跳过", !picked.contains(overlapping));
+        check("留出走带间隙", picked.size() == 3 && noOverlap(picked, 2, 1));
+        check("数量上限", MiningField.select(java.util.List.of(first, far, farther), 2, 2).size() == 2);
+
+        java.util.List<MiningField.Site> tight = MiningField.select(
+                java.util.List.of(new MiningField.Site(0, 0, 10), new MiningField.Site(2, 0, 9)),
+                2, 2, 0);
+        check("gap=0 时允许紧贴", tight.size() == 2);
+
+        check("空输入", MiningField.select(java.util.List.of(), 2, 2).isEmpty()
+                && MiningField.select(null, 2, 2).isEmpty());
+        check("数量为 0", MiningField.select(java.util.List.of(first), 0, 2).isEmpty());
+
+        java.util.Random random = new java.util.Random(20261214L);
+        java.util.List<MiningField.Site> candidates = new java.util.ArrayList<>();
+        for (int i = 0; i < 40; i++) {
+            candidates.add(new MiningField.Site(random.nextInt(60), random.nextInt(60),
+                    random.nextInt(1000)));
+        }
+        java.util.List<MiningField.Site> field = MiningField.select(candidates, 8, 2);
+        check("随机矿田：最多 8 台且互不冲突",
+                field.size() <= 8 && noOverlap(field, 2, MiningField.DEFAULT_GAP));
+    }
+
+    private static boolean noOverlap(java.util.List<MiningField.Site> sites, int size, int gap) {
+        for (int i = 0; i < sites.size(); i++) {
+            for (int j = i + 1; j < sites.size(); j++) {
+                if (MiningField.overlaps(sites.get(i), sites.get(j), size, gap)) {
+                    return false;
+                }
+            }
+        }
+        return true;
+    }
+
+    private static void testReachability() {
+        section("地面可达性");
+
+        // 5x5，中间一列（x=2）是墙，左半边可达，右半边不可达。
+        boolean[] seen = Reachability.compute(5, 5, new int[]{0}, index -> index % 5 != 2);
+        check("起点可达", seen[0]);
+        check("墙左侧连通", seen[1] && seen[5] && seen[6]);
+        check("墙右侧不可达", !seen[2] && !seen[3] && !seen[4] && !seen[7]);
+        check("空起点返回全 false", !Reachability.compute(5, 5, new int[0], i -> true)[0]);
     }
 
     private static void testPathStraight() {

@@ -1,14 +1,17 @@
 package mindustryai.act;
 
 import arc.math.Mathf;
+import arc.struct.Seq;
 import arc.util.Log;
 import arc.util.Nullable;
 import mindustry.Vars;
 import mindustry.ai.types.BuilderAI;
 import mindustry.content.UnitTypes;
+import mindustry.entities.units.BuildPlan;
 import mindustry.game.Team;
 import mindustry.game.Teams.BlockPlan;
 import mindustry.gen.Unit;
+import mindustry.type.ItemStack;
 import mindustry.world.Block;
 import mindustry.world.Build;
 import mindustry.world.blocks.storage.CoreBlock.CoreBuild;
@@ -57,7 +60,79 @@ public final class Actuator {
         team.data().plans.add(plan);
         // 这里不再逐格写 JSONL：一条矿线就是几十格，旧版一局能写出 20 万条
         // “plan” 事件（27 MB），既占磁盘又拖慢主循环。汇总事件由调用方记。
+        dispatchPlans(team);
         return true;
+    }
+
+    /**
+     * 把队列里的计划分给工程单位。
+     *
+     * 原版 BuilderAI 只会在自己身边 buildRange 内找计划，不会主动走向远处工地；
+     * 我们的矿线常常离核心几十格，不分配的话 builder 会一直站在核心，计划永远建不完。
+     * 这里把计划塞进 builder 的 plans 队列，BuilderAI 就会朝它移动并施工。
+     */
+    public static void dispatchPlans(Team team) {
+        if (team == null) {
+            return;
+        }
+
+        Seq<Unit> builders = new Seq<>();
+        for (Unit unit : team.data().units) {
+            if (unit.isValid() && unit.controller() instanceof BuilderAI) {
+                builders.add(unit);
+            }
+        }
+        if (builders.isEmpty()) {
+            return;
+        }
+
+        for (BlockPlan plan : team.data().plans) {
+            if (plan.block == null || assigned(builders, plan)
+                    || !affordable(team, plan.block)) {
+                continue;
+            }
+
+            Unit best = null;
+            int bestSize = Integer.MAX_VALUE;
+            for (Unit unit : builders) {
+                int size = unit.plans.size;
+                if (size < bestSize) {
+                    best = unit;
+                    bestSize = size;
+                }
+            }
+
+            // 只给空闲 builder 派新计划；材料不够的计划先留在队列里，等矿线产出。
+            if (best == null || bestSize > 0) {
+                break;
+            }
+            best.addBuild(new BuildPlan(plan.x, plan.y, plan.rotation, plan.block, plan.config));
+        }
+    }
+
+    /** 队伍核心里的材料够不够建这个方块；避免 builder 守着一个缺料的计划干等。 */
+    private static boolean affordable(Team team, Block block) {
+        CoreBuild core = team.core();
+        if (core == null || block.requirements.length == 0) {
+            return true;
+        }
+        for (ItemStack stack : block.requirements) {
+            if (!core.items.has(stack.item, stack.amount)) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    private static boolean assigned(Seq<Unit> builders, BlockPlan plan) {
+        for (Unit unit : builders) {
+            for (BuildPlan assigned : unit.plans) {
+                if (assigned.x == plan.x && assigned.y == plan.y) {
+                    return true;
+                }
+            }
+        }
+        return false;
     }
 
     /** 检查一个计划是否会与队列里的建筑占用重叠。 */
