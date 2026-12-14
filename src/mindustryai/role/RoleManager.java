@@ -167,6 +167,13 @@ public final class RoleManager {
 
     private static void applyEnemyRules(Team team){
         var rules = team.rules();
+        // 0.6.4 纯挖矿：连原版 RTS AI / 核心出兵也关掉，避免它自己造兵进攻。
+        if(!ModSettings.MILITARY_ENABLED){
+            rules.rtsAi = false;
+            rules.buildAi = false;
+            rules.aiCoreSpawn = false;
+            return;
+        }
         rules.rtsAi = true;
         rules.buildAi = false;
         rules.aiCoreSpawn = true;
@@ -236,15 +243,23 @@ public final class RoleManager {
         }
 
         var rules = team.rules();
-        if(!rules.rtsAi || rules.buildAi){
+        if(!ModSettings.MILITARY_ENABLED){
+            if(rules.rtsAi || rules.buildAi || rules.aiCoreSpawn){
+                rules.rtsAi = false;
+                rules.buildAi = false;
+                rules.aiCoreSpawn = false;
+            }
+        }else if(!rules.rtsAi || rules.buildAi){
             rules.rtsAi = true;
             rules.buildAi = false;
             rules.aiCoreSpawn = true;
         }
 
         SimpleBrain.update(team);
-        ArmyCommander.update(team);
-        OrderExecutor.update(team);
+        if(ModSettings.MILITARY_ENABLED){
+            ArmyCommander.update(team);
+            OrderExecutor.update(team);
+        }
     }
 
     /** 双方托管：玩家队和敌方队各跑一份建造和军队状态。 */
@@ -258,8 +273,10 @@ public final class RoleManager {
             applyDuelTeam(player);
             if(player.core() != null){
                 SimpleBrain.update(player);
-                ArmyCommander.update(player);
-                OrderExecutor.update(player);
+                if(ModSettings.MILITARY_ENABLED){
+                    ArmyCommander.update(player);
+                    OrderExecutor.update(player);
+                }
             }
         }
 
@@ -267,8 +284,10 @@ public final class RoleManager {
             applyDuelTeam(enemy);
             if(enemy.core() != null){
                 SimpleBrain.update(enemy);
-                ArmyCommander.update(enemy);
-                OrderExecutor.update(enemy);
+                if(ModSettings.MILITARY_ENABLED){
+                    ArmyCommander.update(enemy);
+                    OrderExecutor.update(enemy);
+                }
             }
         }
     }
@@ -276,7 +295,13 @@ public final class RoleManager {
     /** 双方托管时两支队伍都用 RTS 规则，原版建造 AI 关闭。 */
     private static void applyDuelTeam(Team team){
         var rules = team.rules();
-        if(!rules.rtsAi || rules.buildAi || !rules.aiCoreSpawn){
+        if(!ModSettings.MILITARY_ENABLED){
+            if(rules.rtsAi || rules.buildAi || rules.aiCoreSpawn){
+                rules.rtsAi = false;
+                rules.buildAi = false;
+                rules.aiCoreSpawn = false;
+            }
+        }else if(!rules.rtsAi || rules.buildAi || !rules.aiCoreSpawn){
             rules.rtsAi = true;
             rules.buildAi = false;
             rules.aiCoreSpawn = true;
@@ -285,7 +310,7 @@ public final class RoleManager {
 
     /** 双方托管开启后接管玩家单位；玩家自己按 WASD 交还后不再抢回。 */
     private static void tryDuelPilot(){
-        if(duelPilotTried || AvatarManager.enabled()){
+        if(!ModSettings.MILITARY_ENABLED || duelPilotTried || AvatarManager.enabled()){
             duelPilotTried = true;
             return;
         }
@@ -337,7 +362,13 @@ public final class RoleManager {
         if(core != null){
             Actuator.ensureBuilders(team, core, ALLY_BUILDERS);
             // 采矿/维修指令直接翻译成真实建造：补钻机、补维修器。
-            AllyOrders.update(team, core);
+            if(ModSettings.MILITARY_ENABLED){
+                AllyOrders.update(team, core);
+            }
+        }
+
+        if(!ModSettings.MILITARY_ENABLED){
+            return;
         }
 
         for(Unit unit : team.data().units){

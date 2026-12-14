@@ -2,6 +2,8 @@
 
 > 对齐参考项目的 PLAYER-PARITY 思路：明确 AI 与人类玩家的能力边界，避免把“AI 很强”误解成“AI 什么都能做”。
 
+> 0.6.4 临时状态：所有兵/攻击逻辑暂停（`ModSettings.MILITARY_ENABLED = false`），AI 只做采矿、冶炼、电力与物流；下表保留完整能力说明，恢复开关后重新生效。
+
 [← 返回 README](../README.md)
 
 ## 能力对照

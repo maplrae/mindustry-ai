@@ -571,7 +571,7 @@ public final class MainHud {
         if (RoleManager.isEnabled(Role.DUEL)) {
             statusLabel.setText("双方托管\n"
                     + teamLine(RoleManager.playerTeam()) + "\n"
-                    + teamLine(team));
+                    + teamLine(team) + militaryNote());
             return;
         }
 
@@ -587,7 +587,13 @@ public final class MainHud {
                         + "  ·  状态：" + SimpleBrain.phaseName(team)
                         + "/" + SimpleBrain.stageName(team)
                         + "  ·  布局：" + SimpleBrain.layoutName(team)
-                        + "  ·  局势：" + SimpleBrain.situationName(team));
+                        + "  ·  局势：" + SimpleBrain.situationName(team)
+                        + militaryNote());
+    }
+
+    /** 0.6.4：纯挖矿阶段在状态里明确提示军队/防御没有运行。 */
+    private static String militaryNote() {
+        return ModSettings.MILITARY_ENABLED ? "" : "\n军队/防御：已暂停（专注挖矿）";
     }
 
     /** 一支队伍在双方托管面板里的简要状态。 */

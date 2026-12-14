@@ -46,6 +46,7 @@
 - **0.6.1**：参考四个开源 Mindustry AI 项目——`llm/StrategyFile` 把 `mindustry-ai/strategy.md` 注入 LLM system prompt；`/ai miners|army|builders N` 与 `/ai build|attack|expand on|off` 配置指令；行为开关接入 `SimpleBrain`/`ArmyCommander`；新增 `docs/player-parity.md`。`test-ai.ps1` 125 → 136 项。已归档到 `dist/`。
 - **0.6.2**：借鉴 AutoBuild——`brain/DrillSites` 给钻机位置打分（覆盖矿数 − 其它矿 − 距离），`SimpleBrain` 先排序再逐个试接带；`LayoutPlanner.Board.penalty` 让线路绕开其它有价矿（绕不开仍可铺）；`/ai mode output|efficiency` 切换产量/材料效率。`test-ai.ps1` 136 → 145 项，`sim-layout.ps1` 23 → 27 项。已归档到 `dist/`。
 - **0.6.3**：主面板拆成角色/指挥/LLM/设置四页；`FreeBuilder` 统计已排队的模块，修掉维修器刷屏；重构器避开陆军/空军工厂；威胁统计半径 1100 并按单位去重。`test-ai.ps1` 145 项、`sim-layout.ps1` 27 项。已归档到 `dist/`。
+- **0.6.4**：纯挖矿阶段。`ModSettings.MILITARY_ENABLED = false` 暂停军队、工厂、炮塔、重构器、维修器、代打、护卫与原版 RTS AI；铜/铅 4 台、煤/沙 3 台钻机，维护期持续补钻，所有机械钻升级气动。`test-ai.ps1` 145 项、`sim-layout.ps1` 27 项、`sim-ai.ps1` 3 项。已归档到 `dist/`。
 
 ---
 

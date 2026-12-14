@@ -29,6 +29,13 @@ public final class ModSettings {
     /** 优先从环境变量读 key，避免把密钥写进 settings.json。 */
     public static final String LLM_KEY_ENV = "MINDUSTRY_AI_LLM_KEY";
 
+    /**
+     * 0.6.4 临时开关：false 时暂停所有“兵/攻击”逻辑（军队、工厂、炮塔、重构器、维修器），
+     * 只保留经济、电力、物流与挖矿，方便单独调好采矿。
+     * 恢复时把它改回 true 即可，相关类仍然保留。
+     */
+    public static final boolean MILITARY_ENABLED = false;
+
     private ModSettings() {
     }
 

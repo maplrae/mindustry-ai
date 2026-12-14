@@ -9,6 +9,7 @@ import mindustry.world.Tile;
 import mindustry.world.blocks.storage.CoreBlock.CoreBuild;
 import mindustryai.act.Actuator;
 import mindustryai.log.JsonlLog;
+import mindustryai.ModSettings;
 
 /**
  * 通用自由建造：不依赖固定坐标模板，在任意合法位置摆模块。
@@ -64,7 +65,7 @@ public final class FreeBuilder {
         if (solar < SOLAR_TARGET) {
             place(team, ModuleLibrary.SOLAR, core.tile.x, core.tile.y, MAX_SCAN);
         }
-        if (mender < MENDER_TARGET) {
+        if (ModSettings.MILITARY_ENABLED && mender < MENDER_TARGET) {
             place(team, ModuleLibrary.MENDER, core.tile.x, core.tile.y, MAX_SCAN);
         }
     }

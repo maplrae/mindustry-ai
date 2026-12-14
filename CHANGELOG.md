@@ -2,6 +2,27 @@
 
 本项目按里程碑逐版本归档，构建产物保留在 `dist/`，方便对比和回退。
 
+## 0.6.4 - 2026-12-14
+
+纯挖矿阶段：暂停所有兵/攻击逻辑，把资源和维护全部投到采矿与经济上。
+
+### 修改
+
+- **临时关闭军队与攻击**（`ModSettings.MILITARY_ENABLED = false`）：
+  - `SimpleBrain` 跳过兵营、工厂、炮塔、重构器、维修器、前线电网/电弧/墙等阶段（阶段仍会推进）；
+  - `ensureReactive`、`ensureFactoryProduction`、维护期的军工重建全部停用；
+  - `RoleManager` 不再调用 `ArmyCommander` / `OrderExecutor`，关闭代打、护卫与队友维修指令；
+  - `AvatarManager` 停止代打更新，`WorldModel`/`ArmyTactics` 不再后台预训练；
+  - 敌方队伍关闭原版 RTS AI、建造 AI 与核心出兵（`rtsAi/buildAi/aiCoreSpawn = false`）。
+- **挖矿目标提高**：铜/铅 4 台钻机、煤/沙 3 台；维护期会持续把钻机补到目标数量。
+- **所有机械钻机都升级气动钻机**（原来只升级煤/沙），铜/铅线钻速也提升。
+- 主面板状态行显示“军队/防御：已暂停（专注挖矿）”。
+
+### 验证
+
+- `.\test-ai.ps1` 145 项、`.\sim-layout.ps1` 27 项、`.\sim-ai.ps1` 3 项通过；Gradle 编译打包、`dist/mindustry-ai-0.6.4-desktop.jar` 归档。
+- 恢复方式：把 `ModSettings.MILITARY_ENABLED` 改回 `true` 并重新构建。
+
 ## 0.6.3 - 2026-12-14
 
 M4.5 补丁：面板多级菜单、维修器刷屏与威胁统计修复。

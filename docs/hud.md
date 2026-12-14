@@ -42,6 +42,8 @@
 - **配置指令**：`/ai miners N`、`/ai army N`、`/ai builders N`、`/ai build on|off`、`/ai attack on|off`、`/ai expand on|off`、`/ai mode output|efficiency`（也接受中文键与 `开|关`、`产量|效率`）。
 - **LLM 对话**：`/llm 自然语言`、`/llm history`、`/llm reject`、`/llm reset`。
 
+> 0.6.4 起为纯挖矿阶段：面板仍保留四个页签，但军队/防御逻辑暂停，状态行会显示“军队/防御：已暂停（专注挖矿）”。
+
 完整的能做什么/不能做什么见 [player-parity.md](player-parity.md)。
 
 ---

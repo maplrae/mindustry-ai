@@ -99,6 +99,10 @@ public final class AvatarManager {
 
     /** 每帧调用（Trigger.update）。 */
     public static void update() {
+        // 0.6.4 临时：纯挖矿阶段关闭代打，避免玩家单位参与战斗。
+        if (!ModSettings.MILITARY_ENABLED) {
+            return;
+        }
         if (!enabled) {
             return;
         }

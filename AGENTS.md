@@ -61,7 +61,8 @@ Mindustry v8（build 160.8，桌面端）Java mod，源码在 `src/mindustryai/`
 
 ## 当前状态
 
-- 最新归档：`0.6.3`（2026-12-14）。
+- 最新归档：`0.6.4`（2026-12-14）。
+- 0.6.4 临时：`ModSettings.MILITARY_ENABLED = false`，暂停所有兵/攻击逻辑（军队、工厂、炮塔、重构器、维修器、代打、护卫、原版 RTS AI），专注挖矿。`SimpleBrain` 跳过军工阶段；维护期持续补铜/铅 4 台、煤/沙 3 台钻机；所有机械钻升级气动。恢复时把常量改回 `true`。
 - 0.6.3 修改：主面板拆成“角色/指挥/LLM/设置”四页（固定高度滚动区）；`FreeBuilder` 统计已排队的太阳能/维修器并在队列过满时停手，修掉维修器刷屏；`SimpleBrain` 的 `additiveReconstructor` 避开陆军/空军工厂一格；`Observer` 威胁半径 720 → 1100、被打建筑 400 像素补充扫描并按单位去重，`ArmyCommander` 用同一半径。`test-ai.ps1` 145 项、`sim-layout.ps1` 27 项不变。
 - 0.6.2 新增：`brain/DrillSites`（钻机位置按“覆盖矿数 − 其它矿 − 距离”评分，产量/材料效率两种模式）；`SimpleBrain.tryMineToBox` 改为候选评分排序后逐个尝试；`LayoutPlanner.Board.penalty` + `planConveyor` 给其它有价矿加通行代价（能绕就绕，绕不开仍可铺）；`/ai mode output|efficiency`。`test-ai.ps1` 136 → 145 项，`sim-layout.ps1` 23 → 27 项。
 - 0.6.1 新增：`llm/StrategyFile`（`%APPDATA%/Mindustry/mindustry-ai/strategy.md` 注入 LLM system prompt，最长 1200 字）；`/ai miners|army|builders N`、`/ai build|attack|expand on|off`（`ChatCommand.parseSetting` + `ChatDispatch`）；`ModSettings` 行为开关接入 `SimpleBrain`（build off 停止建造、builders/miners 覆盖目标）、`ArmyCommander`（attack/expand 开关、army 作为进攻下限，玩家/LLM 指令优先）；新增 `docs/player-parity.md`。`test-ai.ps1` 125 → 136 项。
