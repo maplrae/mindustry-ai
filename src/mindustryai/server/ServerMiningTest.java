@@ -177,6 +177,10 @@ public final class ServerMiningTest {
             }
         }
 
+        StringBuilder stuck = new StringBuilder();
+        int belts = 0;
+        int heldCopper = 0;
+
         for (Building building : team.data().buildings) {
             if (building.block == Blocks.mechanicalDrill) {
                 mechanical++;
@@ -190,6 +194,22 @@ public final class ServerMiningTest {
                 else if (drill.dominantItem == Items.lead) leadDrills++;
                 else if (drill.dominantItem == Items.coal) coalDrills++;
                 else if (drill.dominantItem == Items.sand) sandDrills++;
+            }
+            if (building.block.group == mindustry.world.meta.BlockGroup.transportation) {
+                belts++;
+            }
+            // 核心以外的建筑里积压的铜：积在钻机/带子上说明料线断了，运不到核心。
+            if (building.items != null
+                    && !(building instanceof mindustry.world.blocks.storage.CoreBlock.CoreBuild)) {
+                heldCopper += building.items.get(Items.copper);
+            }
+            if (building instanceof DrillBuild drill && drill.items.total() > 0) {
+                // 钻机里积压的物品说明它的出料口没接上，运不到核心。
+                stuck.append(drill.block.name).append("@")
+                        .append(drill.tile.x).append(",").append(drill.tile.y)
+                        .append(":").append(drill.dominantItem == null ? "-" : drill.dominantItem.name)
+                        .append("=").append(drill.items.total())
+                        .append("/").append(drill.block.itemCapacity).append(" ");
             }
         }
 
@@ -206,6 +226,7 @@ public final class ServerMiningTest {
                         + " drills mech=@ pneumatic=@ laser=@"
                         + " (cu=@ pb=@ coal=@ sand=@)"
                         + " plans=@ (belt=@ drill=@ other=@ first=@)"
+                        + " belts=@ heldCu=@"
                         + " builders=@ [@] stage=@",
                 tag, Math.round((System.nanoTime() - startedAt) / 1e9),
                 copper, lead, coal, sand, snapshot.item(Items.silicon),
@@ -218,13 +239,46 @@ public final class ServerMiningTest {
                 copperDrills, leadDrills, coalDrills, sandDrills,
                 team.data().plans.size,
                 beltPlans, drillPlans, otherPlans, firstPlan,
+                belts, heldCopper,
                 Actuator.countBuilders(team), builders.toString().trim(),
                 SimpleBrain.stageName(team));
+
+        if (stuck.length() > 0) {
+            Log.info("[aimining]   drill-backlog @", stuck.toString().trim());
+        }
+        if ("final".equals(tag) && Boolean.getBoolean("mindustryai.test.dump")) {
+            dumpTransport();
+        }
 
         lastCopper = copper;
         lastLead = lead;
         lastCoal = coal;
         lastSand = sand;
         lastSampleAt = System.nanoTime();
+    }
+
+    /** 结束前把传送带、路由器、钻机的坐标和朝向打出来，便于离线核对线路有没有接错。 */
+    private static void dumpTransport() {
+        StringBuilder out = new StringBuilder();
+        int count = 0;
+        for (Building building : team.data().buildings) {
+            boolean transport = building.block.group == mindustry.world.meta.BlockGroup.transportation;
+            boolean production = building.block.group == mindustry.world.meta.BlockGroup.drills;
+            if (!transport && !production) {
+                continue;
+            }
+            if (count++ >= 400) {
+                out.append("...");
+                break;
+            }
+            out.append(building.block.name).append("@")
+                    .append(building.tile.x).append(",").append(building.tile.y)
+                    .append("r").append(building.rotation);
+            if (building.items != null && building.items.total() > 0) {
+                out.append("[").append(building.items.total()).append("]");
+            }
+            out.append(" ");
+        }
+        Log.info("[aimining] dump @", out.toString().trim());
     }
 }

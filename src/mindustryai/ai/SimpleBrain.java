@@ -155,6 +155,8 @@ public final class SimpleBrain {
     private static final int MINING_LEAD_TARGET = 4;
     private static final int MINING_COAL_TARGET = 3;
     private static final int MINING_SAND_TARGET = 3;
+    /** 建压机之前至少要几台铅钻：压机 30 铅、熔炉 25 铅，2 台约 37 秒能凑够。 */
+    private static final int MINING_GATE_LEAD = 2;
     /** 路由器枢纽建成后，再补几台钻头一起喂它。 */
     private static final int HUB_EXTRA_DRILLS = 2;
     /** 核心石墨存到这个数才把机械钻机升级成气动钻机，避免抢占前期建设材料。 */
@@ -937,7 +939,14 @@ public final class SimpleBrain {
         return pending;
     }
 
-    /** 纯挖矿模式：按顺序把铜/铅/煤/沙补到目标钻机数；没有这种矿或找不到位置就跳过。 */
+    /**
+     * 纯挖矿模式的入场门槛：铜按目标铺满，铅先补 2 台，煤/沙各 1 台就放行。
+     *
+     * 之前要求煤 3、沙 3 才肯建压机，但沙矿离核心很远：第三台沙钻要铺 43 格传送带，
+     * 铜全被这些提前铺的线吃掉，压机（75 铜 + 30 铅）反而更晚建好。
+     * 压机只要有 1 台煤钻就能跑，其余煤/沙钻机由阶段表（压机煤线、熔炉沙线）继续补，
+     * 维护期再把四种矿一起补到目标数量。
+     */
     private static boolean miningTargetsMet(Team team, CoreBuild core) {
         Box coreBox = box(core.tile.x, core.tile.y, core.block);
 
@@ -946,15 +955,15 @@ public final class SimpleBrain {
             return false;
         }
         if(hasOreNearCore(team, Items.lead)
-                && !ensureMining(team, Items.lead, minerTarget(MINING_LEAD_TARGET), coreBox)){
+                && !ensureMining(team, Items.lead, MINING_GATE_LEAD, coreBox)){
             return false;
         }
         if(hasOreNearCore(team, Items.coal)
-                && !ensureMining(team, Items.coal, minerTarget(MINING_COAL_TARGET), coreBox)){
+                && !ensureMining(team, Items.coal, 1, coreBox)){
             return false;
         }
         if(hasOreNearCore(team, Items.sand)
-                && !ensureMining(team, Items.sand, minerTarget(MINING_SAND_TARGET), coreBox)){
+                && !ensureMining(team, Items.sand, 1, coreBox)){
             return false;
         }
         return true;

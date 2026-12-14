@@ -18,6 +18,7 @@ import mindustry.world.Block;
 import mindustry.world.Build;
 import mindustry.world.blocks.ConstructBlock.ConstructBuild;
 import mindustry.world.blocks.storage.CoreBlock.CoreBuild;
+import mindustry.world.meta.BlockGroup;
 import mindustryai.log.JsonlLog;
 
 import java.util.HashMap;
@@ -134,6 +135,7 @@ public final class Actuator {
         }
 
         sortStartableFirst(team, plans);
+        dedupeBuilders(builders);
 
         for (int i = plans.size - 1; i >= 0; i--) {
             BlockPlan plan = plans.get(i);
@@ -192,18 +194,11 @@ public final class Actuator {
                 continue;
             }
 
-            BlockPlan best = null;
-            float bestDistance = Float.MAX_VALUE;
-            for (BlockPlan plan : plans) {
-                if (plan.block == null || taken.contains(key(plan.x, plan.y))
-                        || !startable(team, plan.block)) {
-                    continue;
-                }
-                float distance = unit.dst(plan.x * Vars.tilesize, plan.y * Vars.tilesize);
-                if (distance < bestDistance) {
-                    bestDistance = distance;
-                    best = plan;
-                }
+            // 先派建筑，再派传送带：矿线一铺就是几十格，每格吃 1 铜，
+            // 三台 builder 全在铺带子时，压机/熔炉永远等不到那 1 个铜开工。
+            BlockPlan best = nearest(team, unit, plans, taken, true);
+            if (best == null) {
+                best = nearest(team, unit, plans, taken, false);
             }
 
             if (best == null) {
@@ -211,6 +206,67 @@ public final class Actuator {
             }
             taken.add(key(best.x, best.y));
             unit.addBuild(new BuildPlan(best.x, best.y, best.rotation, best.block, best.config));
+        }
+    }
+
+    /** 离 builder 最近的、现在就能开工的计划；structureOnly 时只看非传送带类建筑。 */
+    private static @Nullable BlockPlan nearest(Team team, Unit unit, Queue<BlockPlan> plans,
+                                               HashSet<Long> taken, boolean structureOnly) {
+        BlockPlan best = null;
+        float bestDistance = Float.MAX_VALUE;
+        for (BlockPlan plan : plans) {
+            if (plan.block == null || taken.contains(key(plan.x, plan.y))
+                    || !startable(team, plan.block)) {
+                continue;
+            }
+            if (structureOnly && plan.block.group == BlockGroup.transportation) {
+                continue;
+            }
+            float distance = unit.dst(plan.x * Vars.tilesize, plan.y * Vars.tilesize);
+            if (distance < bestDistance) {
+                bestDistance = distance;
+                best = plan;
+            }
+        }
+        return best;
+    }
+
+    /**
+     * 同一个工地只留一个 builder。
+     *
+     * 原版 BuilderAI 空闲时会把队伍队首塞给自己，队列里只有一两条计划时，
+     * 三台 builder 会一起走到同一格，两台全程干看着。这里留离工地最近的那台，
+     * 其余的把这条计划删掉，交给 {@link #assignPlans} 重新派活。
+     */
+    private static void dedupeBuilders(Seq<Unit> builders) {
+        HashMap<Long, Unit> owner = new HashMap<>();
+        for (Unit unit : builders) {
+            BuildPlan current = unit.buildPlan();
+            if (current == null || current.breaking || current.block == null) {
+                continue;
+            }
+
+            long key = key(current.x, current.y);
+            Unit keeper = owner.get(key);
+            if (keeper == null) {
+                owner.put(key, unit);
+                continue;
+            }
+
+            Unit drop = unit;
+            float dst = unit.dst(current.x * Vars.tilesize, current.y * Vars.tilesize);
+            float keepDst = keeper.dst(current.x * Vars.tilesize, current.y * Vars.tilesize);
+            if (dst < keepDst) {
+                drop = keeper;
+                owner.put(key, unit);
+            }
+
+            for (int i = drop.plans.size - 1; i >= 0; i--) {
+                BuildPlan plan = drop.plans.get(i);
+                if (!plan.breaking && plan.x == current.x && plan.y == current.y) {
+                    drop.plans.removeIndex(i);
+                }
+            }
         }
     }
 
@@ -379,15 +435,17 @@ public final class Actuator {
         }
 
         BuilderAI ai = new BuilderAI();
-        // 原版空闲时每 60 tick（开了 buildAi 规则只有 10 tick）直接取队伍队首，
-        // 不看距离也不看别人是不是已经在建同一个计划，三台 builder 会一起挤到同一格上。
-        // 我们自己的派工每 20 tick 跑一次，会挑“最近、现在就能开工、还没人接”的计划，
-        // 所以把原版的自取频率放慢，只留它做兜底。
-        ai.rebuildPeriod = 120f;
+        // 关掉原版的自取计划：它空闲时只拿队伍队首，既不看距离，也不看别的 builder
+        // 是不是已经接了同一个工地。队列里只有一两条计划时，三台 builder 会一起走到
+        // 同一格，两台全程干看着（实测三台 q=1 指向同一个坐标）。
+        // 派工由 {@link #tickDispatch} 每 20 tick 做一次，这里把它关掉只影响原版兜底。
+        ai.rebuildPeriod = 1e9f;
         ai.unit(unit);
         unit.controller(ai);
         JsonlLog.event("builder-spawn", "team", team.name, "unit", unit.type.name,
                 "count", count + 1);
+        // 新工程单位出生后立刻接手队列里已经排好的计划（玩家队伍不一定有 SimpleBrain 在跑）。
+        assignPlans(team);
         return true;
     }
 

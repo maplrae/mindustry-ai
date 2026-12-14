@@ -4,6 +4,7 @@ param(
     [string]$Team = "sharded",
     [int]$Seconds = 120,
     [int]$BuildSpeed = 8,
+    [switch]$Dump,
     [string]$ServerJar = "D:\Downloads\server-release.jar"
 )
 
@@ -28,9 +29,15 @@ if($null -eq $jar){
     throw "dist/ 里没有 mod jar，请先运行 .\build.ps1"
 }
 
-$dir = Join-Path $env:TEMP "mindustry-ai-server-test"
-Remove-Item -Recurse -Force $dir -ErrorAction SilentlyContinue
+# 每次测试用独立目录：两个测试同时跑时不会抢同一个 server.log。
+$dir = Join-Path $env:TEMP "mindustry-ai-server-test-$([DateTime]::Now.ToString('MMdd-HHmmss'))"
 New-Item -ItemType Directory -Force "$dir\config\mods", "$dir\config\maps" | Out-Null
+
+# 只留最近 3 次，避免临时目录越积越多。
+Get-ChildItem $env:TEMP -Directory -Filter "mindustry-ai-server-test-*" -ErrorAction SilentlyContinue |
+    Sort-Object LastWriteTime -Descending |
+    Select-Object -Skip 3 |
+    ForEach-Object { Remove-Item $_.FullName -Recurse -Force -ErrorAction SilentlyContinue }
 
 Copy-Item $jar.FullName "$dir\config\mods\$($jar.Name)" -Force
 Copy-Item $mapFile "$dir\config\maps\" -Force
@@ -48,6 +55,7 @@ try{
         "-Dmindustryai.test.team=$Team" `
         "-Dmindustryai.test.seconds=$Seconds" `
         "-Dmindustryai.test.buildSpeed=$BuildSpeed" `
+        "-Dmindustryai.test.dump=$($Dump.IsPresent.ToString().ToLower())" `
         -jar $serverJar "host $Map survival" *> "$dir\server.log"
     $exit = $LASTEXITCODE
 }finally{
