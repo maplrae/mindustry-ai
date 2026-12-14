@@ -21,6 +21,7 @@ import mindustryai.SpeedControl;
 import mindustryai.act.Actuator;
 import mindustryai.ai.ArmyCommander;
 import mindustryai.ai.CommandInput;
+import mindustryai.ai.LlmBridge;
 import mindustryai.ai.OrderExecutor;
 import mindustryai.ai.SimpleBrain;
 import mindustryai.map.SymmetricTestMap;
@@ -57,6 +58,7 @@ public final class MainHud {
     private static Label overlayLabel;
     private static TextButton commandTargetButton;
     private static TextButton llmButton;
+    private static Label llmSuggestionLabel;
     private static final TextButton[] squadButtons = new TextButton[5];
     private static final Map<Order.Stance, TextButton> stanceButtons =
             new EnumMap<>(Order.Stance.class);
@@ -188,7 +190,22 @@ public final class MainHud {
             ModSettings.setLlmEnabled(!ModSettings.llmEnabled());
             refreshDialog();
         });
-        command.add(llmButton).size(548f, 38f).pad(3f).colspan(2).row();
+        command.add(llmButton).size(404f, 38f).pad(3f);
+
+        TextButton llmSettings = new TextButton("LLM 设置", Styles.defaultt);
+        llmSettings.clicked(MainHud::showLlmSettings);
+        command.add(llmSettings).size(140f, 38f).pad(3f).row();
+
+        llmSuggestionLabel = new Label("", Styles.defaultLabel);
+        llmSuggestionLabel.setWrap(true);
+        command.add(llmSuggestionLabel).width(404f).left().pad(3f);
+
+        TextButton applySuggestion = new TextButton("应用建议", Styles.defaultt);
+        applySuggestion.clicked(() -> {
+            LlmBridge.applySuggestion(CommandInput.team());
+            refreshDialog();
+        });
+        command.add(applySuggestion).size(140f, 38f).pad(3f).row();
 
         for (int i = 1; i <= 4; i++) {
             int squadIndex = i;
@@ -301,6 +318,13 @@ public final class MainHud {
                     : "（聊天 /llm 帮我守住核心）"));
         }
 
+        if (llmSuggestionLabel != null) {
+            var suggestion = LlmBridge.lastSuggestion();
+            llmSuggestionLabel.setText(suggestion == null || !suggestion.ok() ? ""
+                    : "LLM 建议：" + suggestion.action().name()
+                    + (suggestion.reason().isEmpty() ? "" : "（" + suggestion.reason() + "）"));
+        }
+
         float now = Time.time;
         for (int i = 1; i <= 4; i++) {
             TextButton button = squadButtons[i];
@@ -332,6 +356,26 @@ public final class MainHud {
         commandStatusLabel.setText("当前指令："
                 + (order == null ? "无（自动决策）" : order.describe())
                 + "  ·  " + OrderExecutor.status(target));
+    }
+
+    /** LLM 配置：依次填写 endpoint、model、key（留空则用环境变量）。 */
+    private static void showLlmSettings() {
+        Vars.ui.showTextInput("LLM Endpoint", "OpenAI 兼容接口，例如 https://api.openai.com/v1/chat/completions",
+                200, ModSettings.llmEndpoint(), endpoint -> {
+                    ModSettings.setLlmEndpoint(endpoint.isBlank()
+                            ? ModSettings.DEFAULT_LLM_ENDPOINT : endpoint.trim());
+                    Vars.ui.showTextInput("LLM Model", "例如 gpt-4o-mini", 80,
+                            ModSettings.llmModel(), model -> {
+                                ModSettings.setLlmModel(model.isBlank()
+                                        ? ModSettings.DEFAULT_LLM_MODEL : model.trim());
+                                Vars.ui.showTextInput("LLM Key",
+                                        "留空则使用环境变量 " + ModSettings.LLM_KEY_ENV,
+                                        200, "", key -> {
+                                            ModSettings.setLlmKey(key.trim());
+                                            refreshDialog();
+                                        });
+                            });
+                });
     }
 
     /** 快捷键 1–4 选编队；聊天框打开时不抢按键。 */

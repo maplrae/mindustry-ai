@@ -60,7 +60,8 @@ Mindustry v8（build 160.8，桌面端）Java mod，源码在 `src/mindustryai/`
 
 ## 当前状态
 
-- 最新归档：`0.5.0`（2026-12-14）。
+- 最新归档：`0.5.1`（2026-12-14）。
+- 0.5.1 新增：HUD 里直接配置 LLM endpoint/model/key；`llm/LlmHistory` 多轮上下文（3 轮、成对裁剪、`/llm reset`）；自动建议（默认关闭，每 60 秒最多一次，只显示到 HUD，点“应用建议”才执行）。`test-ai.ps1` 104 → 108 项。
 - 0.5.0 新增：LLM 桥接（OpenAI 兼容、默认关闭）。`llm/Json` + `llm/LlmIntent`（纯 Java，可离线测试）、`ai/LlmBridge`（后台单线程、超时、失败回退，只把校验后的意图交给 `OrderBus`，来源 LLM、TTL 20 秒）；聊天 `/llm 自然语言` 触发；key 优先读环境变量 `MINDUSTRY_AI_LLM_KEY`；HUD 加 LLM 开关。`test-ai.ps1` 93 → 104 项。
 - 0.4.30 新增：`order/Formation`（横线/楔形/纵队偏移，障碍处自动松散）、`order/ChatCommand` + `ai/ChatDispatch`（`/ai attack|defend|follow|mine|repair|rally|retreat|cancel|status|stance|formation`，中文别名）；`AvatarAI` 接入 FOLLOW/ATTACK_TARGET/HOLD/RETREAT，`CompanionAI` 接入跟随/停留/护卫/攻击；`CommandInput.save/restore` 用 `Core.settings` 在读档后恢复编队号/姿态/指挥对象；`test-ai.ps1` 76 → 93 项。
 - 0.4.29 新增：操控核心 `order/Order`、`order/OrderBus`（队伍+编队、优先级 PLAYER>LLM>AI、TTL）、`order/Squad`/`SquadManager`（编队 1–4）、`ai/OrderExecutor`（原生 CommandAI 执行，采矿/维修走 AllyOrders/Actuator）、`ai/CommandInput`（HUD/快捷键入口）；HUD 指挥页 + 快捷键 1–4；ArmyCommander 消费全队指令并跳过有编队指令的单位；`test-ai.ps1` 51 → 76 项。

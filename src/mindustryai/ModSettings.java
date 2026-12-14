@@ -14,6 +14,7 @@ public final class ModSettings {
     private static final String LLM_MODEL = "mindustryai.llm.model";
     private static final String LLM_KEY = "mindustryai.llm.key";
     private static final String LLM_TIMEOUT = "mindustryai.llm.timeout";
+    private static final String LLM_AUTO_SUGGEST = "mindustryai.llm.autoSuggest";
 
     public static final String DEFAULT_LLM_ENDPOINT = "https://api.openai.com/v1/chat/completions";
     public static final String DEFAULT_LLM_MODEL = "gpt-4o-mini";
@@ -90,5 +91,14 @@ public final class ModSettings {
 
     public static void setLlmTimeoutSeconds(int value) {
         Core.settings.put(LLM_TIMEOUT, Math.max(3, Math.min(60, value)));
+    }
+
+    /** 是否每 60 秒让 LLM 给出一条建议（只显示，不自动执行）。 */
+    public static boolean llmAutoSuggest() {
+        return Core.settings.getBool(LLM_AUTO_SUGGEST, false);
+    }
+
+    public static void setLlmAutoSuggest(boolean value) {
+        Core.settings.put(LLM_AUTO_SUGGEST, value);
     }
 }

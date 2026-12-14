@@ -15,6 +15,7 @@ import mindustryai.act.Actuator;
 import mindustryai.ai.ArmyCommander;
 import mindustryai.ai.CompanionAI;
 import mindustryai.ai.CommandInput;
+import mindustryai.ai.LlmBridge;
 import mindustryai.ai.OrderExecutor;
 import mindustryai.ai.SimpleBrain;
 import mindustryai.log.JsonlLog;
@@ -219,6 +220,12 @@ public final class RoleManager {
                     OrderExecutor.update(player);
                 }
             }
+        }
+
+        // LLM 自动建议（默认关闭）：只对当前指挥对象，每 60 秒最多一次。
+        Team suggestTeam = CommandInput.team();
+        if(suggestTeam != null && suggestTeam.core() != null){
+            LlmBridge.tick(suggestTeam);
         }
     }
 

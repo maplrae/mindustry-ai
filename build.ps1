@@ -16,7 +16,7 @@ function Get-ConfiguredVersion {
             return ($line -split "=", 2)[1].Trim()
         }
     }
-    return "0.5.0"
+    return "0.5.1"
 }
 
 if($Version -eq ""){

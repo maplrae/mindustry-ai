@@ -27,6 +27,11 @@ public final class ChatDispatch {
         String trimmed = message == null ? "" : message.trim();
         if (trimmed.toLowerCase().startsWith("/llm")) {
             String text = trimmed.substring(4).trim();
+            if (text.equalsIgnoreCase("reset") || text.equals("重置")) {
+                LlmBridge.resetHistory();
+                toast("LLM 上下文已清空");
+                return;
+            }
             LlmBridge.ask(CommandInput.team(), text);
             return;
         }

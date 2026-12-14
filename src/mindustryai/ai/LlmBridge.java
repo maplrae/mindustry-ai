@@ -54,6 +54,10 @@ public final class LlmBridge {
     });
 
     private static final AtomicBoolean busy = new AtomicBoolean(false);
+    private static final mindustryai.llm.LlmHistory history =
+            new mindustryai.llm.LlmHistory(6);
+    private static volatile LlmIntent.Result lastSuggestion;
+    private static float nextSuggestAt;
 
     private LlmBridge() {
     }
@@ -81,18 +85,76 @@ public final class LlmBridge {
             return;
         }
 
-        String request = buildRequest(team, text);
+        String request = buildRequest(team, text, false);
         toast("LLM 处理中…");
 
         pool.submit(() -> {
             try {
                 String content = post(request);
                 LlmIntent.Result intent = LlmIntent.parse(content);
-                Core.app.post(() -> apply(team, intent));
+                Core.app.post(() -> {
+                    history.add(text, content);
+                    apply(team, intent);
+                });
             } catch (Throwable error) {
                 Log.warn("[mindustry-ai] LLM 请求失败: @", error.toString());
                 JsonlLog.event("llm-error", "reason", shortMessage(error));
                 Core.app.post(() -> toast("LLM 失败，保持规则 AI：" + shortMessage(error)));
+            } finally {
+                busy.set(false);
+            }
+        });
+    }
+
+    public static void resetHistory() {
+        history.clear();
+    }
+
+    public static @Nullable LlmIntent.Result lastSuggestion() {
+        return lastSuggestion;
+    }
+
+    /** 应用最近一次自动建议（HUD 按钮）；执行逻辑与手动指令完全一致。 */
+    public static void applySuggestion(Team team) {
+        LlmIntent.Result suggestion = lastSuggestion;
+        if (suggestion == null || team == null) {
+            return;
+        }
+        apply(team, suggestion);
+        lastSuggestion = null;
+    }
+
+    /** 每 60 tick 调用：开启自动建议时，每 60 秒最多请求一次，只存不执行。 */
+    public static void tick(Team team) {
+        if (team == null || team.core() == null) {
+            return;
+        }
+        if (!ModSettings.llmAutoSuggest() || !ModSettings.llmEnabled()
+                || ModSettings.llmKey().isEmpty()) {
+            return;
+        }
+        if (Time.time < nextSuggestAt) {
+            return;
+        }
+        nextSuggestAt = Time.time + 60f;
+        suggest(team);
+    }
+
+    private static void suggest(Team team) {
+        if (!busy.compareAndSet(false, true)) {
+            return;
+        }
+
+        String request = buildRequest(team, "根据当前局势给出一条最关键的下一步指令", true);
+
+        pool.submit(() -> {
+            try {
+                String content = post(request);
+                lastSuggestion = LlmIntent.parse(content);
+                JsonlLog.event("llm-suggest", "reason",
+                        lastSuggestion.ok() ? lastSuggestion.reason() : lastSuggestion.error());
+            } catch (Throwable error) {
+                Log.warn("[mindustry-ai] LLM 建议失败: @", error.toString());
             } finally {
                 busy.set(false);
             }
@@ -220,7 +282,7 @@ public final class LlmBridge {
 
     // ---------------- HTTP ----------------
 
-    private static String buildRequest(Team team, String text) {
+    private static String buildRequest(Team team, String text, boolean suggestion) {
         String system = "你是 Mindustry 战局的指挥官助手。只输出一个 JSON 对象，不要解释、不要 Markdown。"
                 + "可用 action：attack、attack_target、hold、follow、retreat、mine、repair、rally、"
                 + "move、stance、formation、cancel、status、noop。"
@@ -228,17 +290,28 @@ public final class LlmBridge {
                 + "stance（aggressive|balanced|defensive|economy）、"
                 + "formation（none|line|wedge|column）、reason。"
                 + "不要输出建造/拆建筑指令，建造和采矿由内置规则处理。";
+        if (suggestion) {
+            system += "这是自动建议请求：只给出一条最关键的下一步指令，reason 用一句话说明。";
+        }
 
-        String user = "局势：" + situationText(team) + "\n玩家指令：" + text;
+        String user = suggestion
+                ? "局势：" + situationText(team) + "\n请给出下一步最关键的指令。"
+                : "局势：" + situationText(team) + "\n玩家指令：" + text;
+
+        StringBuilder messages = new StringBuilder();
+        messages.append("{\"role\":\"system\",\"content\":\"").append(escape(system)).append("\"}");
+        for (mindustryai.llm.LlmHistory.Message message : history.messages()) {
+            messages.append(",{\"role\":\"").append(message.role())
+                    .append("\",\"content\":\"").append(escape(message.content())).append("\"}");
+        }
+        messages.append(",{\"role\":\"user\",\"content\":\"").append(escape(user)).append("\"}");
 
         return "{"
                 + "\"model\":\"" + escape(ModSettings.llmModel()) + "\","
                 + "\"temperature\":0.2,"
                 + "\"max_tokens\":200,"
-                + "\"messages\":["
-                + "{\"role\":\"system\",\"content\":\"" + escape(system) + "\"},"
-                + "{\"role\":\"user\",\"content\":\"" + escape(user) + "\"}"
-                + "]}";
+                + "\"messages\":[" + messages + "]"
+                + "}";
     }
 
     private static String situationText(Team team) {

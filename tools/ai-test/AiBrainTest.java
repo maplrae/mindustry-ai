@@ -7,6 +7,7 @@ import mindustryai.brain.GridPathfinder;
 import mindustryai.brain.TinyNetwork;
 import mindustryai.brain.UnitPathfinder;
 import mindustryai.llm.Json;
+import mindustryai.llm.LlmHistory;
 import mindustryai.llm.LlmIntent;
 import mindustryai.order.ChatCommand;
 import mindustryai.order.Formation;
@@ -55,6 +56,7 @@ public final class AiBrainTest {
         testChatCommand();
         testJson();
         testLlmIntent();
+        testLlmHistory();
 
         long millis = (System.nanoTime() - start) / 1_000_000;
         System.out.println();
@@ -627,6 +629,28 @@ public final class AiBrainTest {
                 && clamped.squad() == 4 && clamped.x() <= 100000f);
 
         check("空回复被拒", !LlmIntent.parse("").ok());
+    }
+
+    /** 多轮上下文：成对裁剪、清空、上限 0。 */
+    private static void testLlmHistory() {
+        section("LLM 上下文");
+
+        LlmHistory history = new LlmHistory(4);
+        history.add("a", "b");
+        history.add("c", "d");
+        check("保留两轮", history.size() == 4);
+
+        history.add("e", "f");
+        check("超出上限成对裁剪", history.size() == 4
+                && history.messages().get(0).content().equals("c")
+                && history.messages().get(3).content().equals("f"));
+
+        history.clear();
+        check("清空上下文", history.size() == 0);
+
+        LlmHistory none = new LlmHistory(0);
+        none.add("x", "y");
+        check("上限 0 不保存", none.size() == 0);
     }
 
     private static void section(String title) {
