@@ -150,6 +150,14 @@ public final class SimpleBrain {
     private static final int BELT_BRANCH_RADIUS = 16;
     /** 分线支线最多几格。 */
     private static final int BELT_BRANCH_MAX = 12;
+    /**
+     * 已经有这种矿的钻机时，新矿线的回本时间上限（秒）。
+     *
+     * 回本 =（钻机 12 铜 + 每格 1 铜）÷ 每秒产出。117 格的煤线要 300 多秒才回本，
+     * 铜全砸进去、别的组件全停，不如先等近处矿点或复用已有主干。
+     * 首条线没有例外限制——没有它这种矿就是 0。
+     */
+    private static final float MAX_LINE_PAYBACK = 240f;
     /** 桥带只跨近处障碍；源和目标太远时用普通传送带绕，不许拿桥链横穿基地。 */
     private static final float BRIDGE_MAX_SPAN = 16f;
     private static final int PLAN_LIMIT = 64;
@@ -1248,6 +1256,12 @@ public final class SimpleBrain {
             // 一条线要一次铺到底才有意义：核心铜不够钻机 + 整条线时先不排，
             // 铺到一半没钱就是“核心 0 铜、线不通、铜也回不来”的死锁。
             if(!affordableLine(team, drill, plan.length)){
+                continue;
+            }
+            // 已经有这种矿的钻机在产：超长线先不铺（几百秒才回本，铜不如留给别处）。
+            if(countDrills(team, item, null) > 0
+                    && !BeltFlow.worthBuilding(drillRate(drill), 1, plan.length,
+                    MAX_LINE_PAYBACK)){
                 continue;
             }
             if(queueChain(team, item, site.x(), site.y(), plan, drill)){

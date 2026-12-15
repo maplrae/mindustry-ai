@@ -25,8 +25,10 @@ public final class ProcessingComponent implements EconomyComponent {
     private static final int LANE_RANGE = 30;
     /** 工厂贴着矿线放，最多离带子几格。 */
     private static final int BELT_GAP = 2;
-    /** 预算门槛：压机 75 铜 + 30 铅，熔炉 30 铜 + 25 铅，再加出料线。 */
-    private static final int BUDGET_COPPER = 120;
+    /** 压机预算：75 铜 + 30 铅，再加一条出料线；比熔炉先开工。 */
+    private static final int PRESS_BUDGET_COPPER = 90;
+    /** 熔炉预算：30 铜 + 25 铅，再加出料线和沙线。 */
+    private static final int SMELTER_BUDGET_COPPER = 120;
 
     @Override
     public String name() {
@@ -40,16 +42,17 @@ public final class ProcessingComponent implements EconomyComponent {
 
     @Override
     public boolean update(Team team, CoreBuild core) {
-        if(!team.data().plans.isEmpty()
-                || !MiningComponent.satisfied(team)
-                || SimpleBrain.coreCopper(team) < BUDGET_COPPER){
+        if(!team.data().plans.isEmpty() || !MiningComponent.satisfied(team)){
             return false;
         }
 
         SimpleBrain.Box coreBox = SimpleBrain.box(core.tile.x, core.tile.y, core.block);
 
-        // 石墨压机：贴着离核心最近的煤矿线放。
+        // 石墨压机：贴着离核心最近的煤矿线放（预算比熔炉低，先开工）。
         if(SimpleBrain.structureBox(team, Blocks.graphitePress) == null){
+            if(SimpleBrain.coreCopper(team) < PRESS_BUDGET_COPPER){
+                return false;
+            }
             SimpleBrain.Box lane = SimpleBrain.laneNearCore(team, Items.coal, coreBox,
                     CORE_GAP, LANE_RANGE);
             if(lane == null){
@@ -73,6 +76,9 @@ public final class ProcessingComponent implements EconomyComponent {
 
         // 硅熔炉：贴着离核心最近的沙线放，煤再就近分线/接新线。
         if(SimpleBrain.structureBox(team, Blocks.siliconSmelter) == null){
+            if(SimpleBrain.coreCopper(team) < SMELTER_BUDGET_COPPER){
+                return false;
+            }
             SimpleBrain.Box lane = SimpleBrain.laneNearCore(team, Items.sand, coreBox,
                     CORE_GAP, LANE_RANGE);
             if(lane == null){

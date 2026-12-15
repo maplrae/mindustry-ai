@@ -295,6 +295,11 @@ public final class LayoutPlanner {
                     if (!allowJunction) {
                         continue;
                     }
+                    // 不要贴着已有交叉器再交叉：一连串交叉器会把一条主干切碎，
+                    // 支线再也找不到“干净的传送带格”来分线（实测煤线被切成一串交叉器）。
+                    if (nearJunction(board, nx, ny)) {
+                        continue;
+                    }
                     nextCrossing = true;
                     // 异类线穿越要多花一点：能绕开时优先绕开，减少对既有产线的切割。
                     crossCost = lane.item.equals(next.item) ? CROSS_COST : CROSS_COST + 2;
@@ -360,6 +365,17 @@ public final class LayoutPlanner {
         }
 
         return new Result(true, "ok", steps);
+    }
+
+    /** 这一格的四邻有没有已有交叉器；贴着交叉器再交叉会把主干切碎。 */
+    private static boolean nearJunction(Board board, int x, int y) {
+        for (int dir = 0; dir < 4; dir++) {
+            Cell neighbor = board.at(x + dx(dir), y + dy(dir));
+            if (neighbor != null && neighbor.kind == JUNCTION) {
+                return true;
+            }
+        }
+        return false;
     }
 
     private static void seed(Board board, Lane lane, int x, int y, boolean allowJunction,
