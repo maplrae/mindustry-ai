@@ -24,7 +24,7 @@ public final class PowerComponent implements EconomyComponent {
     /** 煤矿线离核心最多几格；再远就等（电池线通常就在核心附近）。 */
     private static final int LANE_RANGE = 10;
     /** 预算门槛：核心铜/铅不够就先攒，别把挖矿的钱花掉。 */
-    private static final int BUDGET_COPPER = 100;
+    private static final int BUDGET_COPPER = 70;
     private static final int BUDGET_LEAD = 30;
 
     @Override
@@ -41,7 +41,7 @@ public final class PowerComponent implements EconomyComponent {
     public boolean update(Team team, CoreBuild core) {
         if(!team.data().plans.isEmpty()
                 || !MiningComponent.satisfied(team)
-                || SimpleBrain.coreCopper(team) < BUDGET_COPPER
+                || !SimpleBrain.canAfford(team, BUDGET_COPPER)
                 || SimpleBrain.coreStock(team, Items.lead) < BUDGET_LEAD){
             return false;
         }

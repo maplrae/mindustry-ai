@@ -28,7 +28,7 @@ public final class ProcessingComponent implements EconomyComponent {
     /** 压机预算：75 铜 + 30 铅，再加一条出料线；比熔炉先开工。 */
     private static final int PRESS_BUDGET_COPPER = 90;
     /** 熔炉预算：30 铜 + 25 铅，再加出料线和沙线。 */
-    private static final int SMELTER_BUDGET_COPPER = 120;
+    private static final int SMELTER_BUDGET_COPPER = 50;
 
     @Override
     public String name() {
@@ -50,7 +50,7 @@ public final class ProcessingComponent implements EconomyComponent {
 
         // 石墨压机：贴着离核心最近的煤矿线放（预算比熔炉低，先开工）。
         if(SimpleBrain.structureBox(team, Blocks.graphitePress) == null){
-            if(SimpleBrain.coreCopper(team) < PRESS_BUDGET_COPPER){
+            if(!SimpleBrain.canAfford(team, PRESS_BUDGET_COPPER)){
                 return false;
             }
             SimpleBrain.Box lane = SimpleBrain.laneNearCore(team, Items.coal, coreBox,
@@ -76,7 +76,7 @@ public final class ProcessingComponent implements EconomyComponent {
 
         // 硅熔炉：贴着离核心最近的沙线放，煤再就近分线/接新线。
         if(SimpleBrain.structureBox(team, Blocks.siliconSmelter) == null){
-            if(SimpleBrain.coreCopper(team) < SMELTER_BUDGET_COPPER){
+            if(!SimpleBrain.canAfford(team, SMELTER_BUDGET_COPPER)){
                 return false;
             }
             SimpleBrain.Box lane = SimpleBrain.laneNearCore(team, Items.sand, coreBox,

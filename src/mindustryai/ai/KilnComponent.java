@@ -17,7 +17,7 @@ import mindustryai.ModSettings;
 public final class KilnComponent implements EconomyComponent {
 
     /** 窑炉造价 60 铜 + 30 石墨 + 30 铅，再加出料线和两条输入线。 */
-    private static final int BUDGET_COPPER = 100;
+    private static final int BUDGET_COPPER = 90;
     private static final int BUDGET_GRAPHITE = 30;
     private static final int BUDGET_LEAD = 40;
     /** 窑炉离核心至少几格。 */
@@ -41,7 +41,7 @@ public final class KilnComponent implements EconomyComponent {
     public boolean update(Team team, CoreBuild core) {
         if(!team.data().plans.isEmpty()
                 || !MiningComponent.satisfied(team)
-                || SimpleBrain.coreCopper(team) < BUDGET_COPPER
+                || !SimpleBrain.canAfford(team, BUDGET_COPPER)
                 || SimpleBrain.coreStock(team, Items.graphite) < BUDGET_GRAPHITE
                 || SimpleBrain.coreStock(team, Items.lead) < BUDGET_LEAD){
             return false;

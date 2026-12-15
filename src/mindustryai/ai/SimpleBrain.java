@@ -7,6 +7,7 @@ import arc.struct.Seq;
 import arc.util.Interval;
 import arc.util.Log;
 import arc.util.Nullable;
+import arc.util.Time;
 import mindustry.Vars;
 import mindustry.content.Blocks;
 import mindustry.content.Items;
@@ -523,6 +524,12 @@ public final class SimpleBrain {
         }
 
         if(stage >= STAGE_NAMES.length){
+            // 维护期经济交给组件（挖矿/加工/发电/窑炉），阶段表只管军事和扩张。
+            // 这样 MINING_ONLY=false 时也是同一套经济逻辑，不再是两套代码。
+            EconomyModules.update(team, snapshot.core);
+            if(!team.data().plans.isEmpty()){
+                return;
+            }
             maintain(team, snapshot.core);
             // 维护期用通用模块库自由补太阳能/维修器，位置随地图变化。
             FreeBuilder.ensure(team, snapshot.core);
@@ -2726,6 +2733,40 @@ public final class SimpleBrain {
         return core == null ? 0 : core.items.get(item);
     }
 
+    /** 铜库存采样：每 30 秒记一次，用来判断“铜在涨还是在跌”。 */
+    private static final HashMap<Team, CopperSample> copperSamples = new HashMap<>();
+
+    private record CopperSample(int value, float time, boolean growing) {
+    }
+
+    /** 最近一次采样里铜在涨（挖矿在扩张，值得等）。 */
+    static boolean copperGrowing(Team team) {
+        int current = coreCopper(team);
+        float now = Time.time / 60f;
+        CopperSample sample = copperSamples.get(team);
+
+        if(sample == null || now - sample.time() >= 30f){
+            boolean growing = sample != null && current > sample.value();
+            copperSamples.put(team, new CopperSample(current, now, growing));
+            return growing;
+        }
+        return current > sample.value();
+    }
+
+    /**
+     * 这个工程现在开不开得起。
+     *
+     * 库存够预算当然开工；库存只有预算的四分之三、但铜正在涨时也开工——
+     * 否则铜长期在 100 左右徘徊的地图上，加工永远等不到“攒够”的那一刻。
+     */
+    static boolean canAfford(Team team, int budget) {
+        int have = coreCopper(team);
+        if(have >= budget){
+            return true;
+        }
+        return have >= budget * 3 / 4 && copperGrowing(team);
+    }
+
     /**
      * 离核心最近的、运这种矿的已建成传送带格子（距离在 minDistance~maxDistance 之间）。
      *
@@ -3960,6 +4001,12 @@ public final class SimpleBrain {
                     if(drillsNear(team, item, bx, by, 6) >= maxDrills){
                         continue;
                     }
+                    // 并入点限 4 台还不够：远距离主干可能被多个并入点加起来塞满，
+                    // 整段主干也按吞吐卡住（机械钻 8 台、气动 5 台、激光 1 台）。
+                    if(drillsAlongLane(team, bx, by, 32)
+                            >= BeltFlow.drillsPerLane(drillRate(drill))){
+                        continue;
+                    }
 
                     // 贴着旧带子：钻机自己就会往里倒料，一格带子都不用铺。
                     if(touches(drillX, drillY, drill.size, bx, by)){
@@ -4000,6 +4047,41 @@ public final class SimpleBrain {
             }
         }
         return false;
+    }
+
+    /**
+     * 沿这条带子往下游走，数这一段主干上紧贴了多少台钻机。
+     *
+     * 并入点本身限 4 台还不够：远距离主干会被多个并入点加起来塞满，
+     * 所以整段主干也要按吞吐卡住（{@link BeltFlow#drillsPerLane}）。
+     */
+    private static int drillsAlongLane(Team team, int bx, int by, int maxSteps) {
+        HashSet<Integer> drills = new HashSet<>();
+        HashSet<Integer> cells = new HashSet<>();
+        int x = bx, y = by;
+
+        for(int i = 0; i < maxSteps; i++){
+            if(!cells.add(GridPathfinder.pack(x, y))){
+                break;
+            }
+
+            for(int d = 0; d < 4; d++){
+                Building building = Vars.world.build(x + d4x(d), y + d4y(d));
+                if(building != null && building.team == team
+                        && building.block.group == BlockGroup.drills){
+                    drills.add(GridPathfinder.pack(building.tile.x, building.tile.y));
+                }
+            }
+
+            Integer dir = builtBeltRotation(team, x, y);
+            if(dir == null){
+                break;
+            }
+            x += d4x(dir);
+            y += d4y(dir);
+        }
+
+        return drills.size();
     }
 
     /** 这一格上的带子还在（排队中或已建成）。 */
