@@ -16,6 +16,7 @@ import mindustry.game.Team;
 import mindustry.game.Teams.BlockPlan;
 import mindustry.gen.Building;
 import mindustry.type.Item;
+import mindustry.type.ItemStack;
 import mindustry.world.Block;
 import mindustry.world.Build;
 import mindustry.world.Tile;
@@ -445,6 +446,12 @@ public final class SimpleBrain {
         // 后来的传送带只能绕着这些“幽灵工地”布线，基地越铺越乱。
         reconcilePlans(team);
 
+        // 压机/熔炉是整条经济链的咽喉：计划被 reconcilePlans 清掉或被拆后，
+        // 阶段表已经走过去了、不会再回头补，这里每轮兜底一次。
+        if(!ModSettings.MILITARY_ENABLED && ensureKeyStructures(team, snapshot.core)){
+            return;
+        }
+
         // 一次只推进一个阶段：当前工地没建完就不再开新工地。
         // 否则工程单位会去抢后面的压机/熔炉，把前面矿线的传送带永远拖住。
         if(!team.data().plans.isEmpty()){
@@ -516,6 +523,28 @@ public final class SimpleBrain {
                     "name", STAGE_NAMES[stage]);
             nextStage();
         }
+    }
+
+    /**
+     * 纯挖矿模式的关键建筑兜底：压机、熔炉。
+     *
+     * 阶段表只在对应阶段建它们；计划被清理或被敌人拆掉后不会回头补，
+     * 经济链就永远断在“没石墨/没硅”。这里每轮检查一次，缺了就重新排队。
+     *
+     * @return 本轮是否刚排上了一个关键建筑
+     */
+    private static boolean ensureKeyStructures(Team team, CoreBuild core) {
+        if(stage < 2){
+            return false;
+        }
+        Box coreBox = box(core.tile.x, core.tile.y, core.block);
+        if(structureBox(team, Blocks.graphitePress) == null){
+            return placeStructure(team, coreBox, Blocks.graphitePress, true, 1, 3);
+        }
+        if(stage >= 4 && structureBox(team, Blocks.siliconSmelter) == null){
+            return placeStructure(team, coreBox, Blocks.siliconSmelter, true, 1, 4);
+        }
+        return false;
     }
 
     /** 推进到下一阶段；新阶段重新给旧位置一次机会。 */
@@ -989,6 +1018,27 @@ public final class SimpleBrain {
         return ok;
     }
 
+    /**
+     * 核心里的材料够不够开始建这台钻机（每种材料至少 1 个，和原版开工条件一致）。
+     *
+     * 只用来挡“明显建不了”的计划，不追求一次备齐：真正施工时按格扣料。
+     */
+    private static boolean affordableDrill(Team team, Block drill) {
+        if(Vars.state.rules.infiniteResources || team.rules().infiniteResources){
+            return true;
+        }
+        CoreBuild core = team.core();
+        if(core == null){
+            return false;
+        }
+        for(ItemStack stack : drill.requirements){
+            if(!core.items.has(stack.item, 1)){
+                return false;
+            }
+        }
+        return true;
+    }
+
     private static boolean mineToBox(Team team, Item item, @Nullable Box target, Block drill) {
         return mineField(team, item, target, drill, 1) > 0;
     }
@@ -1003,6 +1053,11 @@ public final class SimpleBrain {
      */
     private static int mineField(Team team, Item item, @Nullable Box target, Block drill, int count) {
         if(target == null || count <= 0){
+            return 0;
+        }
+        // 材料不够的钻机别排：气动钻机要石墨，没石墨时会排上一堆永远开不了工的计划，
+        // 把队列占死（阶段推进要求队列为空），煤线/沙线反而一直铺不出来。
+        if(!affordableDrill(team, drill)){
             return 0;
         }
 
@@ -3123,8 +3178,18 @@ public final class SimpleBrain {
         return best;
     }
 
-    /** 钻机产的是不是这种矿。 */
+    /**
+     * 钻机产的是不是这种矿。
+     *
+     * 塞满的钻机不算：矿机存满说明出料口没接出去（线被拆、被占、接错目标），
+     * 这时应该让 AI 换一个位置补一台，而不是继续把它当成正常产能。
+     */
     private static boolean drillDrops(Block block, int x, int y, Item item) {
+        Building built = Vars.world.build(x, y);
+        if(built instanceof DrillBuild drill && drill.items != null
+                && drill.items.total() >= drill.block.itemCapacity){
+            return false;
+        }
         return drillOutput(block, x, y) == item;
     }
 
