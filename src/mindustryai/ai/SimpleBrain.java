@@ -2874,6 +2874,11 @@ public final class SimpleBrain {
                     if(!reachableNear(candidate)){
                         continue;
                     }
+                    // 预留一格进料口：四周至少要有一格空地能铺支线，
+                    // 否则工厂贴了矿线也接不上料（实测压机建好石墨一直是 0）。
+                    if(!hasFreeNeighbor(team, candidate)){
+                        continue;
+                    }
                     if(Actuator.queue(team, block, x, y, 0)){
                         Log.info("[mindustry-ai] @ 规划 @ (@, @)", team.name, block.name, x, y);
                         return true;
@@ -2883,6 +2888,30 @@ public final class SimpleBrain {
         }
 
         return false;
+    }
+
+    /** 建筑四周至少有一格能铺传送带的空地（进料口）。 */
+    private static boolean hasFreeNeighbor(Team team, Box box) {
+        for(int x = box.x0; x <= box.x1; x++){
+            if(isFreeCell(team, x, box.y0 - 1) || isFreeCell(team, x, box.y1 + 1)){
+                return true;
+            }
+        }
+        for(int y = box.y0; y <= box.y1; y++){
+            if(isFreeCell(team, box.x0 - 1, y) || isFreeCell(team, box.x1 + 1, y)){
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /** 这一格能不能放传送带（空地和矿上都行，有建筑/悬崖/深水不行）。 */
+    private static boolean isFreeCell(Team team, int x, int y) {
+        Tile tile = Vars.world.tile(x, y);
+        if(tile == null || tile.build != null){
+            return false;
+        }
+        return Build.validPlace(Blocks.conveyor, team, x, y, 0);
     }
 
     /**
@@ -2920,6 +2949,21 @@ public final class SimpleBrain {
                     }
 
                     Box hub = box(bx, by, Blocks.router);
+
+                    // 建筑就贴着这格带子：直接换成路由器即可，路由器会向四周输出，
+                    // 工厂自动进料（一格支线都不用铺）。
+                    if(touches(target, hub)){
+                        if(!Actuator.queue(team, Blocks.router, bx, by, 0)){
+                            continue;
+                        }
+                        BeltLedger.clearCell(team, bx, by);
+                        Log.info("[mindustry-ai] @ @ 从主干分线：路由器 (@, @) 直接贴工厂",
+                                team.name, item.name, bx, by);
+                        JsonlLog.event("belt-branch", "team", team.name, "item", item.name,
+                                "x", bx, "y", by, "conveyors", 0);
+                        return true;
+                    }
+
                     LayoutPlanner.Result plan = planConveyor(team, item, target, hub);
                     if(plan == null){
                         return false;
