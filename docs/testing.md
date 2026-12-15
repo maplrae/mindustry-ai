@@ -61,7 +61,7 @@
     .\server-test.ps1 -Map Maze -MapFile ".tools/Mindustry-git/core/assets/maps/default/maze.msav" -Seconds 180
     .\server-test.ps1 -Map Fork -MapFile ".tools/Mindustry-git/core/assets/maps/default/fork.msav" -Seconds 150
     ```
-    实测：Fork 150 秒 10 台钻机（铜 4/铅 2/煤 2/沙 2）、铜 107/铅 71/煤 84/沙 79；Maze 180 秒压机建成（出料线 4 格）、石墨 2、熔炉已排。日志里应能看到 `belt-join`（钻机共用主干）和 `从主干分线：路由器 … 支线 N 格`（在传送带格上建路由器分线）。
+    实测：Fork 150 秒 10 台钻机（铜 4/铅 2/煤 2/沙 2）、铜 107/铅 71/煤 84/沙 79；Maze 180 秒压机建成（出料线 4 格）、石墨 2、熔炉已排。日志里应能看到 `belt-join`（钻机共用主干）、`从主干分线：路由器 … 支线 N 格`（在传送带格上建路由器分线）和 `belt-junction`（传送带经过传送带时在交点换成交叉器）。
 39. **0.6.11 组件开关**：三个下游组件各自独立（`PROCESSING_ENABLED` / `POWER_ENABLED` / `KILN_ENABLED`，默认都开）。单独关掉某个后，其余组件应照常工作；关掉发电时窑炉不应开工（没电）。所有下游组件都要等 `MiningComponent.satisfied` 和核心铜预算，所以早期几十秒看不到加工建筑是正常的；如果核心铜一路贴 0 或 `plans` 长期挂着几十格带子，说明有组件插队或线成环。
 
 ---

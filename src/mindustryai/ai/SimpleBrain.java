@@ -136,6 +136,14 @@ public final class SimpleBrain {
     private static final int BELT_JOIN_RADIUS = 12;
     /** 并线时最多铺几格短线。 */
     private static final int BELT_JOIN_MAX = 14;
+    /**
+     * 同一个并入点附近最多并几台钻机。
+     *
+     * 理论上一条带子能带 8 台机械钻（`BeltFlow.drillsPerLane`），但侧面进料要求带子接近空；
+     * 几台钻机都往同一格倒料会形成热点，带子一满就都不收，钻机全塞成 10/10
+     * （Maze 实测 4 台铜钻塞满、带上积 137 个铜）。所以并入点单独限一个小数字。
+     */
+    private static final int BELT_JOIN_DRILLS = 4;
     /** 从已有主干分线时，最远在多远的主干格上建路由器。 */
     private static final int BELT_BRANCH_RADIUS = 16;
     /** 分线支线最多几格。 */
@@ -1915,6 +1923,23 @@ public final class SimpleBrain {
             }
         }
 
+        // 已建成的传送带也要进棋盘：新线穿过它时，规划器才能在交点生成“换成交叉器”的步骤。
+        // 原来只登记了排队中的计划，已建成的带子被 Build.validPlace 判成墙，
+        // 线路只能绕远或者干脆接不上（“经过传送带时不放交叉器”就是这个原因）。
+        for(Building building : team.data().buildings){
+            if(building.team != team){
+                continue;
+            }
+            if(building.block == Blocks.conveyor){
+                Item carried = BeltLedger.itemAt(team, building.tile.x, building.tile.y);
+                if(carried != null){
+                    board.belt(building.tile.x, building.tile.y, carried.name, building.rotation);
+                }
+            }else if(building.block == Blocks.junction){
+                board.junction(building.tile.x, building.tile.y);
+            }
+        }
+
         for(BlockPlan plan : team.data().plans){
             if(plan.block == Blocks.conveyor){
                 Item planned = BeltLedger.itemAt(team, plan.x, plan.y);
@@ -1936,15 +1961,10 @@ public final class SimpleBrain {
                 source.x0, source.y0, source.x1, source.y1,
                 target.x0, target.y0, target.x1, target.y1);
 
-        // 布局网络决定“允许交叉器还是尽量绕开”，具体路线仍由规划器算。
+        // 传送带经过传送带时，在交点放一个交叉器（用户约定）。
+        // 布局网络的结果仍然记录到 HUD，但不再禁止交叉——绕一大圈通常比一个交叉器更贵。
         LayoutTactics.Result decision = LayoutTactics.decide(layoutSituation(board, lane));
-        boolean allowJunction = decision.strategy() != LayoutTactics.Strategy.DETOUR;
-
-        LayoutPlanner.Result result = LayoutPlanner.route(board, lane, MAX_PATH, allowJunction);
-        if(!result.ok && !allowJunction){
-            // 网络选绕行但绕不过去时，退回允许交叉器，避免整条线规划失败。
-            result = LayoutPlanner.route(board, lane, MAX_PATH, true);
-        }
+        LayoutPlanner.Result result = LayoutPlanner.route(board, lane, MAX_PATH, true);
 
         recordLayout(team, decision);
         return result;
@@ -3798,7 +3818,7 @@ public final class SimpleBrain {
             return false;
         }
         Box source = box(drillX, drillY, drill);
-        int maxDrills = BeltFlow.drillsPerLane(drillRate(drill));
+        int maxDrills = Math.min(BELT_JOIN_DRILLS, BeltFlow.drillsPerLane(drillRate(drill)));
 
         for(int radius = 1; radius <= BELT_JOIN_RADIUS; radius++){
             for(int dx = -radius; dx <= radius; dx++){
@@ -3954,6 +3974,14 @@ public final class SimpleBrain {
                 }
                 return false;
             }
+            // 已建成的传送带：只有“在交点改交叉器”才能动它，其它情况不能改方向。
+            Building built = Vars.world.build(step.x, step.y);
+            if(built != null && built.team == team && built.block == Blocks.conveyor){
+                if(!step.junction || !canQueue(team, Blocks.junction, step.x, step.y, 0)){
+                    return false;
+                }
+                continue;
+            }
             if(!canQueue(team, Blocks.conveyor, step.x, step.y, step.rotation)){
                 return false;
             }
@@ -4047,6 +4075,7 @@ public final class SimpleBrain {
 
         List<long[]> added = new ArrayList<>();
         List<RestoredPlan> restored = new ArrayList<>();
+        List<RestoredBelt> replacedBuilt = new ArrayList<>();
 
         for(LayoutPlanner.Step step : plan.steps){
             BlockPlan existing = plannedAt(team, step.x, step.y);
@@ -4061,19 +4090,37 @@ public final class SimpleBrain {
                     restored.add(new RestoredPlan(existing, previous));
                     team.data().plans.remove(existing);
                     if(!Actuator.queue(team, Blocks.junction, step.x, step.y, 0)){
-                        rollbackPlan(team, added, restored);
+                        rollbackPlan(team, added, restored, replacedBuilt);
                         return false;
                     }
                     added.add(new long[]{step.x, step.y});
                     BeltLedger.setJunction(team, step.x, step.y);
+                    JsonlLog.event("belt-junction", "team", team.name, "item", item.name,
+                            "x", step.x, "y", step.y);
                 }else{
                     BeltLedger.setItem(team, step.x, step.y, item);
                 }
                 continue;
             }
 
+            // 已建成的传送带：在交点直接换成交叉器（同组同尺寸，游戏允许覆盖）。
+            Building built = Vars.world.build(step.x, step.y);
+            if(built != null && built.team == team && built.block == Blocks.conveyor){
+                Item previous = BeltLedger.itemAt(team, step.x, step.y);
+                if(!Actuator.queue(team, Blocks.junction, step.x, step.y, 0)){
+                    rollbackPlan(team, added, restored, replacedBuilt);
+                    return false;
+                }
+                added.add(new long[]{step.x, step.y});
+                replacedBuilt.add(new RestoredBelt(step.x, step.y, previous));
+                BeltLedger.setJunction(team, step.x, step.y);
+                JsonlLog.event("belt-junction", "team", team.name, "item", item.name,
+                        "x", step.x, "y", step.y);
+                continue;
+            }
+
             if(!Actuator.queue(team, Blocks.conveyor, step.x, step.y, step.rotation)){
-                rollbackPlan(team, added, restored);
+                rollbackPlan(team, added, restored, replacedBuilt);
                 return false;
             }
             added.add(new long[]{step.x, step.y});
@@ -4129,7 +4176,8 @@ public final class SimpleBrain {
         }
     }
 
-    private static void rollbackPlan(Team team, List<long[]> added, List<RestoredPlan> restored) {
+    private static void rollbackPlan(Team team, List<long[]> added, List<RestoredPlan> restored,
+                                     List<RestoredBelt> replacedBuilt) {
         for(long[] cell : added){
             removePlannedAt(team, (int)cell[0], (int)cell[1]);
             BeltLedger.clearCell(team, (int)cell[0], (int)cell[1]);
@@ -4140,9 +4188,18 @@ public final class SimpleBrain {
                 BeltLedger.setItem(team, entry.plan().x, entry.plan().y, entry.item());
             }
         }
+        // 已建成带子被换成交叉器的那一格：把台账物品还回去。
+        for(RestoredBelt entry : replacedBuilt){
+            if(entry.item() != null){
+                BeltLedger.setItem(team, entry.x(), entry.y(), entry.item());
+            }
+        }
     }
 
     private record RestoredPlan(BlockPlan plan, Item item) {
+    }
+
+    private record RestoredBelt(int x, int y, @Nullable Item item) {
     }
 
     /** 按路径顺序算传送带朝向；最后一格必须能指向目标建筑。 */
