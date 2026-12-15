@@ -3,6 +3,7 @@ import mindustryai.brain.ArmyTactics.Decision;
 import mindustryai.brain.ArmyTactics.Result;
 import mindustryai.brain.ArmyTactics.Situation;
 import mindustryai.brain.BuildSituation;
+import mindustryai.brain.BeltFlow;
 import mindustryai.brain.DrillSites;
 import mindustryai.brain.GridPathfinder;
 import mindustryai.brain.MiningField;
@@ -50,6 +51,7 @@ public final class AiBrainTest {
         testDecisions();
         testBuildSituation();
         testDrillSites();
+        testBeltFlow();
         testMiningField();
         testReachability();
         testPathStraight();
@@ -282,6 +284,34 @@ public final class AiBrainTest {
                 DrillSites.upperBound(output, 4, 2) > DrillSites.upperBound(output, 4, 20)
                         && DrillSites.upperBound(output, 4, 2)
                         >= DrillSites.score(output, 4, 0, 2, 4));
+    }
+
+    /** 传送带吞吐与钻机回本：一条主干带几台、多远还算值得铺。 */
+    private static void testBeltFlow() {
+        section("传送带吞吐");
+
+        check("机械钻一条主干能带 8 台",
+                BeltFlow.drillsPerLane(BeltFlow.MECH_RATE) == 8);
+        check("气动钻一条主干能带 5 台",
+                BeltFlow.drillsPerLane(BeltFlow.PNEUMATIC_RATE) == 5);
+        check("激光钻一条主干只能带 1 台",
+                BeltFlow.drillsPerLane(BeltFlow.LASER_RATE) == 1);
+        check("产出为 0 时至少算 1 台",
+                BeltFlow.drillsPerLane(0f) == 1);
+
+        check("机械钻 10 格线约 62.5 秒回本（钻机 12 + 带 10 + 路由器 3）",
+                Math.abs(BeltFlow.paybackSeconds(BeltFlow.MECH_RATE, 1, 10) - 62.5f) < 0.01f);
+        check("线越长回本越慢",
+                BeltFlow.paybackSeconds(BeltFlow.MECH_RATE, 1, 40)
+                        > BeltFlow.paybackSeconds(BeltFlow.MECH_RATE, 1, 10));
+        check("多台钻机分摊更快回本",
+                BeltFlow.paybackSeconds(BeltFlow.MECH_RATE, 4, 40)
+                        < BeltFlow.paybackSeconds(BeltFlow.MECH_RATE, 1, 40));
+        check("150 秒内回本才值得铺",
+                BeltFlow.worthBuilding(BeltFlow.MECH_RATE, 1, 10, 150f)
+                        && !BeltFlow.worthBuilding(BeltFlow.MECH_RATE, 1, 90, 150f));
+        check("四台钻机共用 40 格主干值得铺",
+                BeltFlow.worthBuilding(BeltFlow.MECH_RATE, 4, 40, 150f));
     }
 
     /** 矿田选点：高分优先、互不重叠、留出走带间隙、数量上限。 */

@@ -33,6 +33,7 @@ import mindustryai.Difficulty;
 import mindustryai.ModSettings;
 import mindustryai.act.Actuator;
 import mindustryai.act.BeltLedger;
+import mindustryai.brain.BeltFlow;
 import mindustryai.brain.BuildSituation;
 import mindustryai.brain.DrillSites;
 import mindustryai.brain.GridPathfinder;
@@ -167,6 +168,14 @@ public final class SimpleBrain {
     private static final int MINING_SAND_TARGET = 3;
     /** 建压机之前至少要几台铅钻：压机 30 铅、熔炉 25 铅，2 台约 37 秒能凑够。 */
     private static final int MINING_GATE_LEAD = 2;
+    /** 收益视角的库存目标与补齐时间：缺多少、多久补齐，决定要几台钻机。 */
+    private static final int COPPER_STOCK = 150;
+    private static final int LEAD_STOCK = 80;
+    private static final int COAL_STOCK = 80;
+    private static final int SAND_STOCK = 80;
+    private static final float REFILL_SECONDS = 120f;
+    /** 单种矿最多几台钻机，避免库存长期不足时把矿区铺满。 */
+    private static final int MAX_DRILLS_PER_ORE = 6;
     /** 路由器枢纽建成后，再补几台钻头一起喂它。 */
     private static final int HUB_EXTRA_DRILLS = 2;
     /** 核心石墨存到这个数才把机械钻机升级成气动钻机，避免抢占前期建设材料。 */
@@ -978,7 +987,7 @@ public final class SimpleBrain {
     }
 
     /**
-     * 纯挖矿模式的入场门槛：铜按目标铺满，铅先补 2 台，煤/沙各 1 台就放行。
+     * 纯挖矿模式的入场门槛：铜按“库存缺口”算需要几台，铅 2 台，煤/沙各 1 台就放行。
      *
      * 之前要求煤 3、沙 3 才肯建压机，但沙矿离核心很远：第三台沙钻要铺 43 格传送带，
      * 铜全被这些提前铺的线吃掉，压机（75 铜 + 30 铅）反而更晚建好。
@@ -987,24 +996,86 @@ public final class SimpleBrain {
      */
     private static boolean miningTargetsMet(Team team, CoreBuild core) {
         Box coreBox = box(core.tile.x, core.tile.y, core.block);
+        boolean ok = true;
 
+        // 四种矿各自尝试，一种补不上不能挡住后面的矿：
+        // Fork 上铅矿点被铜矿包住时，铜目标永远差一台，之前会让铅/煤/沙一直轮不到。
         if(hasOreNearCore(team, Items.copper)
-                && !ensureMining(team, Items.copper, minerTarget(MINING_COPPER_TARGET), coreBox)){
-            return false;
+                && !ensureMining(team, Items.copper, miningNeed(team, Items.copper), coreBox)){
+            ok = false;
         }
         if(hasOreNearCore(team, Items.lead)
                 && !ensureMining(team, Items.lead, MINING_GATE_LEAD, coreBox)){
-            return false;
+            ok = false;
         }
         if(hasOreNearCore(team, Items.coal)
                 && !ensureMining(team, Items.coal, 1, coreBox)){
-            return false;
+            ok = false;
         }
         if(hasOreNearCore(team, Items.sand)
                 && !ensureMining(team, Items.sand, 1, coreBox)){
-            return false;
+            ok = false;
         }
-        return true;
+        return ok;
+    }
+
+    /**
+     * 收益视角的钻机数量：基准台数 + 库存修正。
+     *
+     * - 基准台数是“维持这条经济链”的最低产能：铜要供给所有建造，所以最高；
+     * - 库存离目标越远，就按“缺口 ÷ 期望补齐时间 ÷ 单台产出”多加几台；
+     * - 库存远超目标（≥ 两倍）时收掉一台，把铜省给建筑和更缺的矿；
+     * - 上限 {@link #MAX_DRILLS_PER_ORE}，避免库存长期不足时把矿区铺满。
+     *
+     * `/ai miners N` 仍然可以强制覆盖。
+     */
+    private static int miningNeed(Team team, Item item) {
+        int override = ModSettings.targetMiners();
+        if(override > 0){
+            return override;
+        }
+        CoreBuild core = team.core();
+        int stock = core == null ? 0 : core.items.get(item);
+        int desired = desiredStock(item);
+        int base = baseDrills(item);
+
+        // 库存已经很充足：不再扩张，留基准少一台维持即可。
+        if(stock >= desired * 2){
+            return Math.max(1, base - 1);
+        }
+
+        int missing = Math.max(0, desired - stock);
+        float rate = missing / REFILL_SECONDS;
+        int byStock = (int)Math.ceil(rate / BeltFlow.MECH_RATE);
+        return Math.min(MAX_DRILLS_PER_ORE, Math.max(base, byStock));
+    }
+
+    /** 维持经济链的最低钻机数（铜要供给所有建造）。 */
+    private static int baseDrills(Item item) {
+        if(item == Items.copper){
+            return MINING_COPPER_TARGET;
+        }
+        if(item == Items.lead){
+            return MINING_GATE_LEAD;
+        }
+        return 2;
+    }
+
+    /** 每种矿希望攒到的库存。 */
+    private static int desiredStock(Item item) {
+        if(item == Items.copper){
+            return COPPER_STOCK;
+        }
+        if(item == Items.lead){
+            return LEAD_STOCK;
+        }
+        if(item == Items.coal){
+            return COAL_STOCK;
+        }
+        if(item == Items.sand){
+            return SAND_STOCK;
+        }
+        return 40;
     }
 
     /** 补钻机；连续几轮一个位置都排不进去时放弃这种矿，继续后面的矿种。 */
@@ -1113,8 +1184,7 @@ public final class SimpleBrain {
                 markChainFailed(item, site.x(), site.y());
                 continue;
             }
-            if(queueChain(team, item, site.x(), site.y(), plan, drill,
-                    hasInput(team, target, item))){
+            if(queueChain(team, item, site.x(), site.y(), plan, drill)){
                 placed++;
             }else{
                 markChainFailed(item, site.x(), site.y());
@@ -1280,8 +1350,7 @@ public final class SimpleBrain {
                                 markChainFailed(item, px, py);
                                 continue;
                             }
-                            if(queueChain(team, item, px, py, plan, Blocks.mechanicalDrill,
-                                    hasInput(team, target, item))){
+                            if(queueChain(team, item, px, py, plan, Blocks.mechanicalDrill)){
                                 JsonlLog.event("expansion", "team", team.name, "item", item.name,
                                         "x", px, "y", py);
                                 return true;
@@ -3320,34 +3389,6 @@ public final class SimpleBrain {
     }
 
     /**
-     * 多台钻机共用一条主干：在附近找一条同物品的已有传送带，
-     * 在它背面那格放路由器，钻机把矿直接倒进路由器，由路由器并进主干。
-     *
-     * 这样多台钻机不会各铺一条平行带，后续再由路由器从主干分给多台设备。
-     */
-    private static boolean tryMergeIntoTrunk(Team team, Item item, int drillX, int drillY, Block drill) {
-        int[] spot = mergeSpot(team, item, drillX, drillY, drill);
-        if(spot == null){
-            return false;
-        }
-
-        int rx = spot[0], ry = spot[1];
-        if(!Actuator.queue(team, Blocks.router, rx, ry, 0)){
-            return false;
-        }
-        if(!Actuator.queue(team, drill, drillX, drillY, 0)){
-            removePlannedAt(team, rx, ry);
-            return false;
-        }
-
-        Log.info("[mindustry-ai] @ @ 钻机并入主干：(@, @) -> 路由器 (@, @)",
-                team.name, item.name, drillX, drillY, rx, ry);
-        JsonlLog.event("belt-merge", "team", team.name, "item", item.name,
-                "x", drillX, "y", drillY, "routerX", rx, "routerY", ry);
-        return true;
-    }
-
-    /**
      * 钻机能不能用一台路由器并进附近已有的同物品主干；能则返回路由器位置，否则返回 null。
      *
      * 只做检查、不下单：选点时也用它给“能并入主干”的位置加分，
@@ -3474,8 +3515,8 @@ public final class SimpleBrain {
 
     /** 布线失败的钻机位置记一笔，下一轮先跳过，别在原地反复下单。 */
     private static boolean queueChain(Team team, Item item, int drillX, int drillY,
-                                      LayoutPlanner.Result plan, Block drill, boolean allowMerge) {
-        boolean ok = queueChainInner(team, item, drillX, drillY, plan, drill, allowMerge);
+                                      LayoutPlanner.Result plan, Block drill) {
+        boolean ok = queueChainInner(team, item, drillX, drillY, plan, drill);
         if(!ok){
             markChainFailed(item, drillX, drillY);
         }
@@ -3483,13 +3524,9 @@ public final class SimpleBrain {
     }
 
     private static boolean queueChainInner(Team team, Item item, int drillX, int drillY,
-                                           LayoutPlanner.Result plan, Block drill, boolean allowMerge) {
+                                           LayoutPlanner.Result plan, Block drill) {
         if(!canQueue(team, drill, drillX, drillY, 0)){
             return false;
-        }
-        // 目标已经有这种料线时，新钻机用路由器并入主干，不再铺第二条平行线。
-        if(allowMerge && tryMergeIntoTrunk(team, item, drillX, drillY, drill)){
-            return true;
         }
         if(plan == null || !plan.ok){
             return false;
@@ -3502,7 +3539,7 @@ public final class SimpleBrain {
             return false;
         }
         if(!applyConveyorPlan(team, item, plan, "矿线")){
-            // 传送带失败时把钻机计划也撤掉，避免留下孤零零的钻机。
+            // 传送带失败时把钻机计划也撤掉，避免留下孤零零的建筑。
             removePlannedAt(team, drillX, drillY);
             return false;
         }
@@ -3534,6 +3571,11 @@ public final class SimpleBrain {
                 }
                 if(existing.block == Blocks.conveyor
                         && BeltLedger.itemAt(team, step.x, step.y) == item){
+                    // 复用已有带子时必须同向：反向复用会把矿推回上游，
+                    // 实测 Fork 上铜堆在带子上 100 多个、核心一直是 0。
+                    if(existing.rotation != step.rotation){
+                        return false;
+                    }
                     continue;
                 }
                 return false;
