@@ -51,6 +51,15 @@
     确认每种矿在地图上有矿时都能补到钻机（Maze 要有煤、Fork 要有沙）；`drill-backlog` 里不应出现我们造的钻机；`drill-backlog` 里的 `scrap` 钻机是 Fortress 地图自带建筑，可以忽略。注意这些地图的矿是随机生成的，单次数值会有波动，看趋势。
 36. **0.6.9**：再跑上面三张图，重点看两件事：一是队列不应被“永远开不了工的计划”占住（`plans` 里长期只有 `pneumatic-drill` 且石墨为 0 就是复现了旧 bug）；二是压机建成后应产出石墨（Maze 实测 150 秒有 7 石墨），`graphite-press` 计划被清掉后应在一轮内重新排上。`drill-backlog` 里持续出现的自家钻机说明该矿线堵了，正常情况下 AI 会换位置补一台。
 37. **0.6.10**：跑 `.\test-ai.ps1`，确认 167 项全绿（新增 8 项传送带吞吐/回本）。服务器实测 Maze/Fork 各 150 秒，重点看 `heldCu`：它应该长期是个位数，如果涨到几十、同时核心铜是 0，说明带子被反向复用、铜堆在路上了。另外钻机数量现在按“基准 + 库存修正”，铜库存攒到接近 150 时铜钻会从 4 台往下降，这是预期行为。
+38. **0.6.11**（只做挖矿）：`ModSettings.MINING_ONLY = true` 时，服务器日志里**不应该**出现 `graphite-press`/`silicon-smelter`/`combustion-generator`/`*-factory`/第二核心的计划，`stage=` 会一直停在“铜矿线”。验收看三点：
+    - 四种矿只要有矿就要有钻机：Maze 期望 10 台（铜 4/铅 2/煤 2/沙 2）；
+    - `plans` 不应长期挂着几十格传送带（一次只排一条线，且只排买得起的线）；
+    - `drill-backlog` 里不应出现 10/10 塞满的自家钻机（塞满＝出料口没接出去）。
+    ```powershell
+    .\server-test.ps1 -Map Maze -MapFile ".tools/Mindustry-git/core/assets/maps/default/maze.msav" -Seconds 150
+    .\server-test.ps1 -Map Fork -MapFile ".tools/Mindustry-git/core/assets/maps/default/fork.msav" -Seconds 150
+    ```
+    实测：Maze 150 秒核心铜 171/铅 102/煤 74/沙 101、`heldCu` 14；Fork 铜 263、沙 93（该局 130 格内没有铅/煤）。日志里应能看到 `belt-join`（`钻机并入主干 … 传送带 N 格`），说明多台钻机是靠传送带直接对接共用主干，而不是路由器。
 
 ---
 

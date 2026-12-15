@@ -107,6 +107,14 @@ public final class SimpleBrain {
      */
     private static final int MAX_SEARCH_RADIUS = 60;
     private static final int FAR_SEARCH_RADIUS = 90;
+    /**
+     * 最后一级搜索半径。
+     *
+     * Fork/Maze 这些 default 地图的矿是开局随机生成的，偶尔铅/煤会落到 90 格以外；
+     * 这时宁可拉一条长线，也不能让压机永远缺铅（整条经济链会断在这里）。
+     * 只有前三级一个候选都没有时才会扫这一圈。
+     */
+    private static final int EXTREME_SEARCH_RADIUS = 130;
     private static final int MAX_PATH = 160;
     private static final int MAX_CHAIN_ATTEMPTS = 256;
     /** 远距离分矿每次只尝试这么多候选钻机位置，避免每秒重复跑完所有 BFS。 */
@@ -124,6 +132,10 @@ public final class SimpleBrain {
     private static final int OTHER_ORE_ROUTE_COST = 4;
     /** 能直接并入已有主干的位置加分：一台路由器换掉一整条传送带，约等于 1.5 格矿的收益。 */
     private static final int MERGE_BONUS = 150;
+    /** 新钻机最多离已有带子多少格还能直接并进去；再远就不如自己铺一条。 */
+    private static final int BELT_JOIN_RADIUS = 12;
+    /** 并线时最多铺几格短线。 */
+    private static final int BELT_JOIN_MAX = 14;
     /** 桥带只跨近处障碍；源和目标太远时用普通传送带绕，不许拿桥链横穿基地。 */
     private static final float BRIDGE_MAX_SPAN = 16f;
     private static final int PLAN_LIMIT = 64;
@@ -440,9 +452,11 @@ public final class SimpleBrain {
             return;
         }
 
-        ensureFactoryProduction(team);
-        // 局势反应：被打、被空袭、缺电、缺料时插队补建，不打断主线阶段。
-        ensureReactive(team, snapshot.core);
+        if(!ModSettings.MINING_ONLY){
+            ensureFactoryProduction(team);
+            // 局势反应：被打、被空袭、缺电、缺料时插队补建，不打断主线阶段。
+            ensureReactive(team, snapshot.core);
+        }
         // 石墨有余量时，把早期铺的机械钻机原地升级成气动钻机（钻速约 1.5 倍）。
         if(upgradeTimer.get(0, 60f)){
             maybeUpgradeDrills(team, snapshot.core);
@@ -457,13 +471,20 @@ public final class SimpleBrain {
 
         // 压机/熔炉是整条经济链的咽喉：计划被 reconcilePlans 清掉或被拆后，
         // 阶段表已经走过去了、不会再回头补，这里每轮兜底一次。
-        if(!ModSettings.MILITARY_ENABLED && ensureKeyStructures(team, snapshot.core)){
+        if(!ModSettings.MINING_ONLY && !ModSettings.MILITARY_ENABLED
+                && ensureKeyStructures(team, snapshot.core)){
             return;
         }
 
         // 一次只推进一个阶段：当前工地没建完就不再开新工地。
         // 否则工程单位会去抢后面的压机/熔炉，把前面矿线的传送带永远拖住。
         if(!team.data().plans.isEmpty()){
+            return;
+        }
+
+        // 只做挖矿：补钻机 + 铺传送带，阶段表（压机/熔炉/发电/工厂/第二核心）整套不碰。
+        if(ModSettings.MINING_ONLY){
+            miningOnly(team, snapshot.core);
             return;
         }
 
@@ -911,7 +932,7 @@ public final class SimpleBrain {
 
         boolean found = false;
         scan:
-        for(int radius = 2; radius <= FAR_SEARCH_RADIUS; radius++){
+        for(int radius = 2; radius <= EXTREME_SEARCH_RADIUS; radius++){
             for(int dx = -radius; dx <= radius; dx++){
                 for(int dy = -radius; dy <= radius; dy++){
                     if(Math.max(Math.abs(dx), Math.abs(dy)) != radius){
@@ -984,6 +1005,29 @@ public final class SimpleBrain {
             }
         }
         return pending;
+    }
+
+    /**
+     * 只做挖矿：四种矿各自补钻机，其余一概不建。
+     *
+     * 与 {@link #miningTargetsMet} 的区别是用完整目标（铜 4、铅/煤/沙 2），
+     * 不再为了赶着建压机/熔炉而放宽到 1 台；阶段表也完全不走。
+     *
+     * 一次只排一条线：排上一条矿线就收工，等它彻底建完再排下一条。
+     * 同时排几条（Fork 上排到 99 格铜线 + 三条别的线）会把核心铜一次花光，
+     * 线铺到一半没钱、铜也运不回来，整局直接卡死。
+     */
+    private static void miningOnly(Team team, CoreBuild core) {
+        Box coreBox = box(core.tile.x, core.tile.y, core.block);
+        for(Item item : new Item[]{Items.copper, Items.lead, Items.coal, Items.sand}){
+            if(!hasOreNearCore(team, item)){
+                continue;
+            }
+            ensureMining(team, item, miningNeed(team, item), coreBox);
+            if(!team.data().plans.isEmpty()){
+                return;
+            }
+        }
     }
 
     /**
@@ -1146,11 +1190,15 @@ public final class SimpleBrain {
         if(placed == 0){
             placed = mineFieldPass(team, item, target, drill, minOre, mode, count, FAR_SEARCH_RADIUS);
         }
+        if(placed == 0){
+            placed = mineFieldPass(team, item, target, drill, minOre, mode, count,
+                    EXTREME_SEARCH_RADIUS);
+        }
 
         // 产量优先：满覆盖放不下时退而求其次，允许只盖住一半矿。
         if(mode == DrillSites.Mode.OUTPUT && placed < count && footprint > 2){
             int relaxed = Math.max(1, footprint / 2);
-            int radius = placed == 0 ? FAR_SEARCH_RADIUS : MAX_SEARCH_RADIUS;
+            int radius = placed == 0 ? EXTREME_SEARCH_RADIUS : MAX_SEARCH_RADIUS;
             placed += mineFieldPass(team, item, target, drill, relaxed, mode, count - placed, radius);
         }
         return placed;
@@ -1175,6 +1223,13 @@ public final class SimpleBrain {
             }
 
             Box source = box(site.x(), site.y(), drill);
+
+            // 先试直接并到附近已有的同物品带子上：不用路由器，也不用再铺一条长线。
+            if(joinBelt(team, item, site.x(), site.y(), drill)){
+                placed++;
+                continue;
+            }
+
             LayoutPlanner.Result plan = planConveyor(team, item, target, source);
             if(plan == null){
                 // 本轮布线额度用完，位置本身没失败，留给下一轮。
@@ -1182,6 +1237,11 @@ public final class SimpleBrain {
             }
             if(!plan.ok){
                 markChainFailed(item, site.x(), site.y());
+                continue;
+            }
+            // 一条线要一次铺到底才有意义：核心铜不够钻机 + 整条线时先不排，
+            // 铺到一半没钱就是“核心 0 铜、线不通、铜也回不来”的死锁。
+            if(!affordableLine(team, drill, plan.length)){
                 continue;
             }
             if(queueChain(team, item, site.x(), site.y(), plan, drill)){
@@ -3521,6 +3581,126 @@ public final class SimpleBrain {
             markChainFailed(item, drillX, drillY);
         }
         return ok;
+    }
+
+    /**
+     * 把新钻机直接并到附近已有的同物品带子上（多台钻机共用一条主干）。
+     *
+     * Mindustry 的传送带本身就能直接对接：新带子的末格指向旧带子的任意一格，
+     * 旧带子会从侧面把物品收进去（`Conveyor.acceptItem` 里侧面进料要求带子接近空，
+     * 而一台钻机只有 0.4 物品/秒、带子能跑 5 物品/秒，完全够用）。
+     * 所以这里**不用路由器**——路由器是“一对多分发”用的，拿它合并会引入
+     * “容量只有 1、一满就堵”的问题（0.6.10 实测堵死过整条煤线）。
+     *
+     * 两种接法：
+     * 1. 钻机就贴着旧带子：直接下钻机，钻机会把矿倒进旁边那条带子；
+     * 2. 离得有点远：铺一条不超过 {@link #BELT_JOIN_MAX} 格的小带，末格指向旧带子。
+     *
+     * @return 是否成功接上（成功时钻机计划已写入队列）
+     */
+    private static boolean joinBelt(Team team, Item item, int drillX, int drillY, Block drill) {
+        if(!canQueue(team, drill, drillX, drillY, 0)
+                || !affordableLine(team, drill, 0)){
+            return false;
+        }
+        Box source = box(drillX, drillY, drill);
+        int maxDrills = BeltFlow.drillsPerLane(drillRate(drill));
+
+        for(int radius = 1; radius <= BELT_JOIN_RADIUS; radius++){
+            for(int dx = -radius; dx <= radius; dx++){
+                for(int dy = -radius; dy <= radius; dy++){
+                    if(Math.max(Math.abs(dx), Math.abs(dy)) != radius){
+                        continue;
+                    }
+
+                    int bx = drillX + drill.size / 2 + dx;
+                    int by = drillY + drill.size / 2 + dy;
+                    if(BeltLedger.itemAt(team, bx, by) != item || !beltAlive(team, bx, by)){
+                        continue;
+                    }
+                    // 一条带子按吞吐只带得动这么多台，再多会在带上排队。
+                    if(drillsNear(team, item, bx, by, 6) >= maxDrills){
+                        continue;
+                    }
+
+                    // 贴着旧带子：钻机自己就会往里倒料，一格带子都不用铺。
+                    if(touches(drillX, drillY, drill.size, bx, by)){
+                        if(Actuator.queue(team, drill, drillX, drillY, 0)){
+                            JsonlLog.event("belt-join", "team", team.name, "item", item.name,
+                                    "x", drillX, "y", drillY, "joinX", bx, "joinY", by,
+                                    "conveyors", 0);
+                            return true;
+                        }
+                        continue;
+                    }
+
+                    // 铺一条短带，末格指向旧带子的这一格。
+                    LayoutPlanner.Result plan = planConveyor(team, item,
+                            box(bx, by, Blocks.conveyor), source);
+                    if(plan == null){
+                        return false;
+                    }
+                    if(!plan.ok || plan.length > BELT_JOIN_MAX
+                            || !affordableLine(team, drill, plan.length)
+                            || !canApplyConveyorPlan(team, item, plan)){
+                        continue;
+                    }
+                    if(!Actuator.queue(team, drill, drillX, drillY, 0)){
+                        continue;
+                    }
+                    if(!applyConveyorPlan(team, item, plan, "并入主干")){
+                        removePlannedAt(team, drillX, drillY);
+                        continue;
+                    }
+                    Log.info("[mindustry-ai] @ @ 钻机并入主干：(@, @) -> 带子 (@, @)，传送带 @ 格",
+                            team.name, item.name, drillX, drillY, bx, by, plan.length);
+                    JsonlLog.event("belt-join", "team", team.name, "item", item.name,
+                            "x", drillX, "y", drillY, "joinX", bx, "joinY", by,
+                            "conveyors", plan.length);
+                    return true;
+                }
+            }
+        }
+        return false;
+    }
+
+    /** 这一格上的带子还在（排队中或已建成）。 */
+    private static boolean beltAlive(Team team, int x, int y) {
+        BlockPlan planned = plannedAt(team, x, y);
+        if(planned != null && planned.block == Blocks.conveyor){
+            return true;
+        }
+        Building built = Vars.world.build(x, y);
+        return built != null && built.team == team && built.block == Blocks.conveyor;
+    }
+
+    /** 这台钻机的产出速率（物品/秒），用来算一条带子能并几台。 */
+    private static float drillRate(Block drill) {
+        if(drill == Blocks.pneumaticDrill){
+            return BeltFlow.PNEUMATIC_RATE;
+        }
+        if(drill == Blocks.laserDrill){
+            return BeltFlow.LASER_RATE;
+        }
+        return BeltFlow.MECH_RATE;
+    }
+
+    /**
+     * 这条矿线现在铺不铺得起。
+     *
+     * 核心铜要同时付钻机和整条传送带；不够就别开工——铺到一半没铜，
+     * 线接不通、钻机也停摆，铜再也回不到核心（Fork 上 99 格铜线就是这样卡的）。
+     * 一次的排队里只有这一条线，所以核心库存就是全部预算。
+     */
+    private static boolean affordableLine(Team team, Block drill, int lineLength) {
+        CoreBuild core = team.core();
+        if(core == null){
+            return false;
+        }
+        float drillCost = drill == Blocks.pneumaticDrill
+                ? BeltFlow.PNEUMATIC_COST : BeltFlow.MECH_COST;
+        float cost = drillCost + BeltFlow.BELT_COST * Math.max(0, lineLength);
+        return core.items.get(Items.copper) >= cost;
     }
 
     private static boolean queueChainInner(Team team, Item item, int drillX, int drillY,

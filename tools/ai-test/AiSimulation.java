@@ -50,7 +50,7 @@ public final class AiSimulation {
 
     public static void main(String[] args) {
         long start = System.nanoTime();
-        System.out.println("== Mindustry AI 0.6.10 离线战局模拟（不启动游戏进程）==");
+        System.out.println("== Mindustry AI 0.6.11 离线战局模拟（不启动游戏进程）==");
         System.out.println("每 " + SAMPLE_SECONDS + " 秒采样一次局势，共模拟 " + DURATION
                 + " 秒；决策全部调用游戏内同一份规则代码，资源与敌人用简化模型推进。");
 

@@ -36,6 +36,15 @@ public final class ModSettings {
      */
     public static final boolean MILITARY_ENABLED = false;
 
+    /**
+     * 0.6.11 临时开关：只做挖矿。
+     *
+     * 只补铜/铅/煤/沙的钻机和传送带，把矿送回核心；压机、熔炉、发电、工厂、
+     * 炮塔、第二核心整套阶段表都跳过。这样“矿能不能运回核心”这一环可以单独调，
+     * 不会被后续建筑抢走铜。改回 false 即恢复完整阶段表。
+     */
+    public static final boolean MINING_ONLY = true;
+
     private ModSettings() {
     }
 
