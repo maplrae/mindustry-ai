@@ -51,16 +51,18 @@
     确认每种矿在地图上有矿时都能补到钻机（Maze 要有煤、Fork 要有沙）；`drill-backlog` 里不应出现我们造的钻机；`drill-backlog` 里的 `scrap` 钻机是 Fortress 地图自带建筑，可以忽略。注意这些地图的矿是随机生成的，单次数值会有波动，看趋势。
 36. **0.6.9**：再跑上面三张图，重点看两件事：一是队列不应被“永远开不了工的计划”占住（`plans` 里长期只有 `pneumatic-drill` 且石墨为 0 就是复现了旧 bug）；二是压机建成后应产出石墨（Maze 实测 150 秒有 7 石墨），`graphite-press` 计划被清掉后应在一轮内重新排上。`drill-backlog` 里持续出现的自家钻机说明该矿线堵了，正常情况下 AI 会换位置补一台。
 37. **0.6.10**：跑 `.\test-ai.ps1`，确认 167 项全绿（新增 8 项传送带吞吐/回本）。服务器实测 Maze/Fork 各 150 秒，重点看 `heldCu`：它应该长期是个位数，如果涨到几十、同时核心铜是 0，说明带子被反向复用、铜堆在路上了。另外钻机数量现在按“基准 + 库存修正”，铜库存攒到接近 150 时铜钻会从 4 台往下降，这是预期行为。
-38. **0.6.11**（只做挖矿）：`ModSettings.MINING_ONLY = true` 时，服务器日志里**不应该**出现 `graphite-press`/`silicon-smelter`/`combustion-generator`/`*-factory`/第二核心的计划，`stage=` 会一直停在“铜矿线”。验收看三点：
-    - 四种矿只要有矿就要有钻机：Maze 期望 10 台（铜 4/铅 2/煤 2/沙 2）；
+38. **0.6.11 经济模块**：`ModSettings.MINING_ONLY = true` 时只跑 `EconomyModules`（挖矿 → 发电 → 加工 → 窑炉），阶段表整套不走，`stage=` 会一直停在“铜矿线”。验收看五点：
+    - 四种矿只要有矿就要有钻机（Maze 期望 9~10 台、Fork 10 台）；
     - `plans` 不应长期挂着几十格传送带（一次只排一条线，且只排买得起的线）；
-    - `drill-backlog` 里不应出现 10/10 塞满的自家钻机（塞满＝出料口没接出去）。
+    - `drill-backlog` 里不应出现 10/10 塞满的自家钻机（塞满＝出料口没接出去，或带子成环）；
+    - `heldCu` 应该是个位数到十几，涨到几十同时核心铜 0 就是成环/反向复用；
+    - 加工/窑炉/发电机必须离核心 ≥3 格（日志里 `规划 graphite-press (x, y)` 的坐标不能贴着核心），并且有 `factory-link` 出料线。
     ```powershell
-    .\server-test.ps1 -Map Maze -MapFile ".tools/Mindustry-git/core/assets/maps/default/maze.msav" -Seconds 150
+    .\server-test.ps1 -Map Maze -MapFile ".tools/Mindustry-git/core/assets/maps/default/maze.msav" -Seconds 180
     .\server-test.ps1 -Map Fork -MapFile ".tools/Mindustry-git/core/assets/maps/default/fork.msav" -Seconds 150
     ```
-    实测：Maze 150 秒核心铜 171/铅 102/煤 74/沙 101、`heldCu` 14；Fork 铜 263、沙 93（该局 130 格内没有铅/煤）。日志里应能看到 `belt-join`（`钻机并入主干 … 传送带 N 格`），说明多台钻机是靠传送带直接对接共用主干，而不是路由器。
-39. **0.6.11 加工组件**：加工默认关闭（`ModSettings.PROCESSING_ENABLED = false`）。要看加工效果时把它改成 `true` 重新 `.\build.ps1`，服务器日志里应出现 `规划 graphite-press (x, y)` / `规划 silicon-smelter (x, y)`，并且压机/熔炉紧贴核心。验收前提：加工只在挖矿目标达标后才开工（`miningSatisfied`），所以早期几十秒看不到压机是正常的；如果开了加工后铜一路贴 0、`plans` 长期挂着几十格带子，就是加工插队把矿线卡死了，检查 `miningSatisfied`。
+    实测：Fork 150 秒 10 台钻机（铜 4/铅 2/煤 2/沙 2）、铜 107/铅 71/煤 84/沙 79；Maze 180 秒压机建成（出料线 4 格）、石墨 2、熔炉已排。日志里应能看到 `belt-join`（钻机共用主干）和 `从主干分线：路由器 … 支线 N 格`（在传送带格上建路由器分线）。
+39. **0.6.11 组件开关**：三个下游组件各自独立（`PROCESSING_ENABLED` / `POWER_ENABLED` / `KILN_ENABLED`，默认都开）。单独关掉某个后，其余组件应照常工作；关掉发电时窑炉不应开工（没电）。所有下游组件都要等 `MiningComponent.satisfied` 和核心铜预算，所以早期几十秒看不到加工建筑是正常的；如果核心铜一路贴 0 或 `plans` 长期挂着几十格带子，说明有组件插队或线成环。
 
 ---
 

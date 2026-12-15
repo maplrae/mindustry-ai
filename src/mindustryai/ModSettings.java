@@ -48,10 +48,23 @@ public final class ModSettings {
     /**
      * 加工组件开关：压机（铜/煤 → 石墨）和熔炉（沙/煤 → 硅）。
      *
-     * 默认关闭，先把“矿能不能运回核心”调稳；打开后由 {@code ProcessingComponent}
-     * 贴着核心建加工建筑并接煤线/沙线。
+     * 由 {@code ProcessingComponent} 负责，开工会检查挖矿是否达标、核心铜够不够预算。
      */
-    public static final boolean PROCESSING_ENABLED = false;
+    public static final boolean PROCESSING_ENABLED = true;
+
+    /**
+     * 发电组件开关：燃烧发电机 + 煤线。
+     *
+     * 由 {@code PowerComponent} 负责，发电机离核心至少 3 格。
+     */
+    public static final boolean POWER_ENABLED = true;
+
+    /**
+     * 窑炉组件开关：玻璃窑炉（沙 + 铅 → 玻璃）。
+     *
+     * 由 {@code KilnComponent} 负责；窑炉要 0.6 电力，所以必须有发电机才开工。
+     */
+    public static final boolean KILN_ENABLED = true;
 
     private ModSettings() {
     }

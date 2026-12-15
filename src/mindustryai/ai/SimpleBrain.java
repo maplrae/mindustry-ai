@@ -136,6 +136,10 @@ public final class SimpleBrain {
     private static final int BELT_JOIN_RADIUS = 12;
     /** 并线时最多铺几格短线。 */
     private static final int BELT_JOIN_MAX = 14;
+    /** 从已有主干分线时，最远在多远的主干格上建路由器。 */
+    private static final int BELT_BRANCH_RADIUS = 16;
+    /** 分线支线最多几格。 */
+    private static final int BELT_BRANCH_MAX = 12;
     /** 桥带只跨近处障碍；源和目标太远时用普通传送带绕，不许拿桥链横穿基地。 */
     private static final float BRIDGE_MAX_SPAN = 16f;
     private static final int PLAN_LIMIT = 64;
@@ -792,7 +796,7 @@ public final class SimpleBrain {
     }
 
     /** 在参考建筑周围批量下单同一建筑，返回实际加入队列的数量。 */
-    private static int placeStructures(Team team, Box reference, Block block,
+    static int placeStructures(Team team, Box reference, Block block,
                                        boolean touch, int minRadius, int maxRadius, int maxCount) {
         int rx = centerX(reference);
         int ry = centerY(reference);
@@ -1008,14 +1012,13 @@ public final class SimpleBrain {
     }
 
     /**
-     * 组件化经济：挖矿组件 + 加工组件，阶段表整套不碰。
+     * 组件化经济：按注册顺序跑各经济组件（挖矿 → 发电 → 加工 → 窑炉），阶段表整套不碰。
      *
-     * 两个组件各自管自己的开关与节流（加工见 {@link ModSettings#PROCESSING_ENABLED}），
-     * 每次只排一条线，队列非空就等下一轮。
+     * 每个组件自己管开关与预算，排上计划就返回，后面的组件让路——
+     * 一次只推进一件事，避免多台建筑同时抢铜。
      */
     private static void miningOnly(Team team, CoreBuild core) {
-        MiningComponent.update(team, core);
-        ProcessingComponent.update(team, core);
+        EconomyModules.update(team, core);
     }
 
     /**
@@ -1609,7 +1612,7 @@ public final class SimpleBrain {
      * 把生产建筑（如硅熔炉）的产物用传送带接到目标建筑。
      * 与 mineToBox 的区别是不需要钻机，只铺传送带。
      */
-    private static boolean connectStructures(Team team, Block sourceBlock, @Nullable Box target) {
+    static boolean connectStructures(Team team, Block sourceBlock, @Nullable Box target) {
         if(target == null){
             return false;
         }
@@ -2134,7 +2137,7 @@ public final class SimpleBrain {
     }
 
     /** 生产建筑 -> 它产出的物品，用于给连接线标注物品。 */
-    private static @Nullable Item outputItem(Block block) {
+    static @Nullable Item outputItem(Block block) {
         if(block == Blocks.graphitePress) return Items.graphite;
         if(block == Blocks.siliconSmelter) return Items.silicon;
         if(block == Blocks.kiln) return Items.metaglass;
@@ -2481,7 +2484,7 @@ public final class SimpleBrain {
     }
 
     /** 目标建筑是否有一条运指定物品的输入线（路由器转接也算）。 */
-    private static boolean hasInput(Team team, Box box, Item item) {
+    static boolean hasInput(Team team, Box box, Item item) {
         return conveyorInputCount(team, box, item) > 0;
     }
 
@@ -2595,7 +2598,7 @@ public final class SimpleBrain {
         return out;
     }
 
-    private static Seq<Box> structureBoxes(Team team, Block block) {
+    static Seq<Box> structureBoxes(Team team, Block block) {
         Seq<Box> out = new Seq<>(4);
 
         for(Building building : team.data().buildings){
@@ -2612,7 +2615,7 @@ public final class SimpleBrain {
         return out;
     }
 
-    private static int countStructures(Team team, Block block) {
+    static int countStructures(Team team, Block block) {
         int count = 0;
 
         for(Building building : team.data().buildings){
@@ -2630,7 +2633,7 @@ public final class SimpleBrain {
     }
 
     /** 找到第一个缺少指定物品输入线的同类建筑。 */
-    private static @Nullable Box structureMissingInput(Team team, Block block, Item... items) {
+    static @Nullable Box structureMissingInput(Team team, Block block, Item... items) {
         for(Box box : structureBoxes(team, block)){
             for(Item item : items){
                 if(!hasInput(team, box, item)){
@@ -2668,6 +2671,204 @@ public final class SimpleBrain {
             }
         }
         return false;
+    }
+
+    // ---------------- 经济组件共用的建造原语 ----------------
+
+    /** 核心里的铜，经济组件拿它当总预算。 */
+    static int coreCopper(Team team) {
+        CoreBuild core = team.core();
+        return core == null ? 0 : core.items.get(Items.copper);
+    }
+
+    /** 核心里某种物品的库存。 */
+    static int coreStock(Team team, Item item) {
+        CoreBuild core = team.core();
+        return core == null ? 0 : core.items.get(item);
+    }
+
+    /** 在参考建筑周围放建筑，但和参考矩形至少隔 minGap 格（核心周围留出通道）。 */
+    static boolean placeStructureAway(Team team, Box reference, Block block, int minGap,
+                                      int minRadius, int maxRadius) {
+        return placeStructuresAway(team, reference, block, minGap, minRadius, maxRadius, 1) > 0;
+    }
+
+    /**
+     * 同 {@link #placeStructures}，但要求新建筑与参考矩形之间至少留 {@code minGap} 格空地。
+     *
+     * 核心周围 3 格不建工厂：出料口和工程单位进出的通道要留空，
+     * 贴着核心盖压机/熔炉会把核心围死。
+     */
+    static int placeStructuresAway(Team team, Box reference, Block block, int minGap,
+                                   int minRadius, int maxRadius, int maxCount) {
+        int rx = centerX(reference);
+        int ry = centerY(reference);
+        int placed = 0;
+
+        for(int radius = minRadius; radius <= maxRadius && placed < maxCount; radius++){
+            for(int dx = -radius; dx <= radius && placed < maxCount; dx++){
+                for(int dy = -radius; dy <= radius; dy++){
+                    if(Math.max(Math.abs(dx), Math.abs(dy)) != radius){
+                        continue;
+                    }
+
+                    int x = rx + dx, y = ry + dy;
+                    if(!Build.validPlace(block, team, x, y, 0)){
+                        continue;
+                    }
+                    if(Actuator.overlapsPlanned(team, block, x, y)){
+                        continue;
+                    }
+
+                    Box candidate = box(x, y, block);
+                    // within(..., minGap-1) 为真说明两矩形间空地不足 minGap 格。
+                    if(within(candidate, reference, Math.max(0, minGap - 1))){
+                        continue;
+                    }
+                    if(!reachableNear(candidate)){
+                        continue;
+                    }
+                    if(Actuator.queue(team, block, x, y, 0)){
+                        Log.info("[mindustry-ai] @ 规划 @ (@, @)", team.name, block.name, x, y);
+                        placed++;
+                        if(placed >= maxCount){
+                            break;
+                        }
+                    }
+                }
+            }
+        }
+
+        return placed;
+    }
+
+    /**
+     * 在参考建筑周围放一台建筑，同时要求离 avoid 至少 {@code avoidGap} 格。
+     *
+     * 窑炉用：贴着发电机放（电直接连通），但不能挤进核心周围 3 格。
+     */
+    static boolean placeStructureNear(Team team, Box reference, Box avoid, Block block,
+                                      int avoidGap, int minRadius, int maxRadius) {
+        int rx = centerX(reference);
+        int ry = centerY(reference);
+
+        for(int radius = minRadius; radius <= maxRadius; radius++){
+            for(int dx = -radius; dx <= radius; dx++){
+                for(int dy = -radius; dy <= radius; dy++){
+                    if(Math.max(Math.abs(dx), Math.abs(dy)) != radius){
+                        continue;
+                    }
+
+                    int x = rx + dx, y = ry + dy;
+                    if(!Build.validPlace(block, team, x, y, 0)){
+                        continue;
+                    }
+                    if(Actuator.overlapsPlanned(team, block, x, y)){
+                        continue;
+                    }
+
+                    Box candidate = box(x, y, block);
+                    if(within(candidate, avoid, Math.max(0, avoidGap - 1))){
+                        continue;
+                    }
+                    if(!reachableNear(candidate)){
+                        continue;
+                    }
+                    if(Actuator.queue(team, block, x, y, 0)){
+                        Log.info("[mindustry-ai] @ 规划 @ (@, @)", team.name, block.name, x, y);
+                        return true;
+                    }
+                }
+            }
+        }
+
+        return false;
+    }
+
+    /**
+     * 从已有矿线上分一路料给建筑：直接在传送带上建路由器。
+     *
+     * 游戏允许在传送带格上直接放路由器（同属 transportation 组、同尺寸、可替换），
+     * 路由器把进来的矿轮流分给各个出口——一路继续沿主干走，一路进支线。
+     * 这是路由器正确的用法（一对多分配）；合并仍然靠传送带直接对接。
+     *
+     * @return 是否排上了“路由器 + 支线”
+     */
+    static boolean branchFromBelt(Team team, Item item, Box target) {
+        if(team.data().plans.size >= PLAN_LIMIT - 8){
+            return false;
+        }
+
+        int cx = centerX(target);
+        int cy = centerY(target);
+
+        for(int radius = 1; radius <= BELT_BRANCH_RADIUS; radius++){
+            for(int dx = -radius; dx <= radius; dx++){
+                for(int dy = -radius; dy <= radius; dy++){
+                    if(Math.max(Math.abs(dx), Math.abs(dy)) != radius){
+                        continue;
+                    }
+
+                    int bx = cx + dx, by = cy + dy;
+                    if(BeltLedger.itemAt(team, bx, by) != item){
+                        continue;
+                    }
+                    // 只换已经建成的传送带：计划里的带子还没落地，换掉会让那条规划失效。
+                    Building built = Vars.world.build(bx, by);
+                    if(built == null || built.team != team || built.block != Blocks.conveyor){
+                        continue;
+                    }
+
+                    Box hub = box(bx, by, Blocks.router);
+                    LayoutPlanner.Result plan = planConveyor(team, item, target, hub);
+                    if(plan == null){
+                        return false;
+                    }
+                    if(!plan.ok || plan.length > BELT_BRANCH_MAX
+                            || !canApplyConveyorPlan(team, item, plan)){
+                        continue;
+                    }
+
+                    if(!Actuator.queue(team, Blocks.router, bx, by, 0)){
+                        continue;
+                    }
+                    if(!applyConveyorPlan(team, item, plan, "分线")){
+                        removePlannedAt(team, bx, by);
+                        continue;
+                    }
+
+                    // 这一格从“运这种矿的带子”变成长着路由器的节点。
+                    BeltLedger.clearCell(team, bx, by);
+                    Log.info("[mindustry-ai] @ @ 从主干分线：路由器 (@, @) -> 支线 @ 格",
+                            team.name, item.name, bx, by, plan.length);
+                    JsonlLog.event("belt-branch", "team", team.name, "item", item.name,
+                            "x", bx, "y", by, "conveyors", plan.length);
+                    return true;
+                }
+            }
+        }
+        return false;
+    }
+
+    /**
+     * 给加工建筑接一种料：优先从已有矿线分线（传送带上建路由器），
+     * 分不出来再开一条新矿线。
+     *
+     * @return 已排计划或已经接好时返回 true
+     */
+    static boolean feedStructure(Team team, Block block, Item item) {
+        Box target = structureMissingInput(team, block, item);
+        if(target == null){
+            return true;
+        }
+        if(branchFromBelt(team, item, target)){
+            return true;
+        }
+        if(!team.data().plans.isEmpty()){
+            return true;
+        }
+        mineInputLine(team, block, item);
+        return !hasMissingInput(team, block, item);
     }
 
     /**
@@ -3757,7 +3958,81 @@ public final class SimpleBrain {
                 return false;
             }
         }
-        return true;
+        // 接进已有网络后不能绕回自己：物品在环里会一直转圈，
+        // 钻机塞满 10/10、核心却拿不到铜（Maze 实测 8 格环里积了 89 个铜）。
+        return !beltLoops(team, plan);
+    }
+
+    /**
+     * 这条线接进已有网络后会不会成环。
+     *
+     * 从每个新格子沿下游走最多 64 步（新线用计划方向、已有带子用实际方向），
+     * 走回新线自己的格子就说明成环。走到建筑、路由器、空地就停——
+     * 路由器是多出口节点，这里不追（保守处理，宁可少布一条线也不成环）。
+     */
+    private static boolean beltLoops(Team team, LayoutPlanner.Result plan) {
+        if(plan == null || !plan.ok || plan.steps.isEmpty()){
+            return false;
+        }
+
+        HashMap<Integer, Integer> planned = new HashMap<>();
+        for(LayoutPlanner.Step step : plan.steps){
+            planned.put(GridPathfinder.pack(step.x, step.y), step.rotation);
+        }
+
+        for(LayoutPlanner.Step start : plan.steps){
+            HashSet<Integer> visited = new HashSet<>();
+            int x = start.x, y = start.y;
+
+            for(int i = 0; i < 64; i++){
+                int key = GridPathfinder.pack(x, y);
+                if(!visited.add(key)){
+                    // 绕回自己：只有环里包含新线的格子时才拦。
+                    return planned.containsKey(key);
+                }
+
+                Integer dir = planned.get(key);
+                if(dir == null){
+                    dir = builtBeltRotation(team, x, y);
+                }
+                if(dir == null){
+                    break;
+                }
+                x += d4x(dir);
+                y += d4y(dir);
+            }
+        }
+
+        return false;
+    }
+
+    /** 已建成的本队传送带朝向；没有就返回 null。 */
+    private static @Nullable Integer builtBeltRotation(Team team, int x, int y) {
+        Building building = Vars.world.build(x, y);
+        if(building != null && building.team == team && building.block == Blocks.conveyor){
+            return building.rotation;
+        }
+        BlockPlan plan = plannedAt(team, x, y);
+        if(plan != null && plan.block == Blocks.conveyor){
+            return (int)plan.rotation;
+        }
+        return null;
+    }
+
+    private static int d4x(int dir) {
+        return switch(dir){
+            case 0 -> 1;
+            case 2 -> -1;
+            default -> 0;
+        };
+    }
+
+    private static int d4y(int dir) {
+        return switch(dir){
+            case 1 -> 1;
+            case 3 -> -1;
+            default -> 0;
+        };
     }
 
     /**
