@@ -39,11 +39,19 @@ public final class ModSettings {
     /**
      * 0.6.11 临时开关：只做挖矿。
      *
-     * 只补铜/铅/煤/沙的钻机和传送带，把矿送回核心；压机、熔炉、发电、工厂、
-     * 炮塔、第二核心整套阶段表都跳过。这样“矿能不能运回核心”这一环可以单独调，
-     * 不会被后续建筑抢走铜。改回 false 即恢复完整阶段表。
+     * 打开后只跑经济组件（挖矿 + 加工），压机/熔炉/发电/工厂/炮塔/第二核心
+     * 这些阶段表整套跳过。挖矿组件总是启用，加工组件再看
+     * {@link #PROCESSING_ENABLED}。改回 false 即恢复完整阶段表。
      */
     public static final boolean MINING_ONLY = true;
+
+    /**
+     * 加工组件开关：压机（铜/煤 → 石墨）和熔炉（沙/煤 → 硅）。
+     *
+     * 默认关闭，先把“矿能不能运回核心”调稳；打开后由 {@code ProcessingComponent}
+     * 贴着核心建加工建筑并接煤线/沙线。
+     */
+    public static final boolean PROCESSING_ENABLED = false;
 
     private ModSettings() {
     }

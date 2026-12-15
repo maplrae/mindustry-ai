@@ -60,6 +60,7 @@
     .\server-test.ps1 -Map Fork -MapFile ".tools/Mindustry-git/core/assets/maps/default/fork.msav" -Seconds 150
     ```
     实测：Maze 150 秒核心铜 171/铅 102/煤 74/沙 101、`heldCu` 14；Fork 铜 263、沙 93（该局 130 格内没有铅/煤）。日志里应能看到 `belt-join`（`钻机并入主干 … 传送带 N 格`），说明多台钻机是靠传送带直接对接共用主干，而不是路由器。
+39. **0.6.11 加工组件**：加工默认关闭（`ModSettings.PROCESSING_ENABLED = false`）。要看加工效果时把它改成 `true` 重新 `.\build.ps1`，服务器日志里应出现 `规划 graphite-press (x, y)` / `规划 silicon-smelter (x, y)`，并且压机/熔炉紧贴核心。验收前提：加工只在挖矿目标达标后才开工（`miningSatisfied`），所以早期几十秒看不到压机是正常的；如果开了加工后铜一路贴 0、`plans` 长期挂着几十格带子，就是加工插队把矿线卡死了，检查 `miningSatisfied`。
 
 ---
 

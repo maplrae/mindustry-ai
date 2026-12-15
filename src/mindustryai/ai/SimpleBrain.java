@@ -751,7 +751,7 @@ public final class SimpleBrain {
         return countStructures(team, block) >= target;
     }
 
-    private static boolean placeStructure(Team team, Box reference, Block block,
+    static boolean placeStructure(Team team, Box reference, Block block,
                                           boolean touch, int minRadius, int maxRadius) {
         return placeStructures(team, reference, block, touch, minRadius, maxRadius, 1) > 0;
     }
@@ -912,7 +912,7 @@ public final class SimpleBrain {
     }
 
     /** 核心周围有没有这种矿；只判定“地图上有没有”，所以用最大搜索半径。 */
-    private static boolean hasOreNearCore(Team team, Item item) {
+    static boolean hasOreNearCore(Team team, Item item) {
         CoreBuild core = team.core();
         if(core == null){
             return true;
@@ -1008,26 +1008,14 @@ public final class SimpleBrain {
     }
 
     /**
-     * 只做挖矿：四种矿各自补钻机，其余一概不建。
+     * 组件化经济：挖矿组件 + 加工组件，阶段表整套不碰。
      *
-     * 与 {@link #miningTargetsMet} 的区别是用完整目标（铜 4、铅/煤/沙 2），
-     * 不再为了赶着建压机/熔炉而放宽到 1 台；阶段表也完全不走。
-     *
-     * 一次只排一条线：排上一条矿线就收工，等它彻底建完再排下一条。
-     * 同时排几条（Fork 上排到 99 格铜线 + 三条别的线）会把核心铜一次花光，
-     * 线铺到一半没钱、铜也运不回来，整局直接卡死。
+     * 两个组件各自管自己的开关与节流（加工见 {@link ModSettings#PROCESSING_ENABLED}），
+     * 每次只排一条线，队列非空就等下一轮。
      */
     private static void miningOnly(Team team, CoreBuild core) {
-        Box coreBox = box(core.tile.x, core.tile.y, core.block);
-        for(Item item : new Item[]{Items.copper, Items.lead, Items.coal, Items.sand}){
-            if(!hasOreNearCore(team, item)){
-                continue;
-            }
-            ensureMining(team, item, miningNeed(team, item), coreBox);
-            if(!team.data().plans.isEmpty()){
-                return;
-            }
-        }
+        MiningComponent.update(team, core);
+        ProcessingComponent.update(team, core);
     }
 
     /**
@@ -1073,7 +1061,7 @@ public final class SimpleBrain {
      *
      * `/ai miners N` 仍然可以强制覆盖。
      */
-    private static int miningNeed(Team team, Item item) {
+    static int miningNeed(Team team, Item item) {
         int override = ModSettings.targetMiners();
         if(override > 0){
             return override;
@@ -1122,8 +1110,13 @@ public final class SimpleBrain {
         return 40;
     }
 
+    /** 这种矿连续多少轮放不下钻机（见 {@link #ensureMining}），给别的组件判断“是不是该放弃”。 */
+    static int miningStallRounds(Item item) {
+        return miningStalls[item.id];
+    }
+
     /** 补钻机；连续几轮一个位置都排不进去时放弃这种矿，继续后面的矿种。 */
-    private static boolean ensureMining(Team team, Item item, int target, Box box) {
+    static boolean ensureMining(Team team, Item item, int target, Box box) {
         int before = countDrills(team, item, null);
         boolean ok = ensureDrillCount(team, item, target, box);
         if(!ok && countDrills(team, item, null) <= before){
@@ -2649,7 +2642,7 @@ public final class SimpleBrain {
     }
 
     /** 给“还缺某种料”的同类建筑接矿线，全部接满时返回 true。 */
-    private static boolean mineInputLine(Team team, Block block, Item item) {
+    static boolean mineInputLine(Team team, Block block, Item item) {
         boolean missing = false;
         int drills = item == Items.coal ? COAL_LINE_DRILLS
                 : item == Items.sand ? SAND_LINE_DRILLS : 1;
@@ -3243,7 +3236,7 @@ public final class SimpleBrain {
     }
 
     /** 统计某种矿的钻头数量；only 不为空时只统计指定钻机。 */
-    private static int countDrills(Team team, Item item, @Nullable Block only) {
+    static int countDrills(Team team, Item item, @Nullable Block only) {
         int count = 0;
 
         for(Building building : team.data().buildings){
@@ -3983,7 +3976,7 @@ public final class SimpleBrain {
         return count;
     }
 
-    private static @Nullable Box structureBox(Team team, Block block) {
+    static @Nullable Box structureBox(Team team, Block block) {
         for(var building : team.data().buildings){
             if(building.block == block){
                 return box(building.tile.x, building.tile.y, block);
@@ -4030,7 +4023,7 @@ public final class SimpleBrain {
                 || (overlapY && (a.x1 + 1 == b.x0 || b.x1 + 1 == a.x0));
     }
 
-    private static Box box(int x, int y, Block block) {
+    static Box box(int x, int y, Block block) {
         int x0 = x + block.sizeOffset;
         int y0 = y + block.sizeOffset;
         return new Box(x0, y0, x0 + block.size - 1, y0 + block.size - 1);
@@ -4057,6 +4050,7 @@ public final class SimpleBrain {
         return 3;
     }
 
-    private record Box(int x0, int y0, int x1, int y1) {
+    /** 矩形范围（含端点），各经济组件共用。 */
+    record Box(int x0, int y0, int x1, int y1) {
     }
 }
