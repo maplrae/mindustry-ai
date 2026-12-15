@@ -86,6 +86,8 @@ public final class SimpleBrain {
     private static boolean noOreLogged;
     /** 台账清理节流：20 秒一次，避免传送带台账只增不减。 */
     private static Interval pruneTimer = new Interval(2);
+    /** 连接布线失败每 30 秒最多记一次日志，避免刷屏。 */
+    private static Interval linkWarnTimer = new Interval(2);
 
     /** 当前轮次的可达区域：工程单位走不过去的地方不排工地。 */
     private static boolean[] reachable;
@@ -1643,6 +1645,9 @@ public final class SimpleBrain {
 
         if(item != null && transport == Blocks.conveyor){
             LayoutPlanner.Result plan = planConveyor(team, item, target, source);
+            if(plan != null && !plan.ok && linkWarnTimer.get(0, 30f)){
+                Log.warn("[mindustry-ai] @ @ 布线失败：@", team.name, label, plan.note);
+            }
             if(plan != null && plan.ok && applyConveyorPlan(team, item, plan, label)){
                 Log.info("[mindustry-ai] @ @：@ 格（@ 单物品线）", team.name, label, plan.length,
                         item.name);
@@ -2705,6 +2710,67 @@ public final class SimpleBrain {
     static int coreStock(Team team, Item item) {
         CoreBuild core = team.core();
         return core == null ? 0 : core.items.get(item);
+    }
+
+    /**
+     * 离核心最近的、运这种矿的已建成传送带格子（距离在 minDistance~maxDistance 之间）。
+     *
+     * 加工建筑按“材料就近”摆放：贴着矿线放，输入线只要 1~2 格，
+     * 不用跨半个基地拉一条长带子。
+     */
+    static @Nullable Box laneNearCore(Team team, Item item, Box coreBox,
+                                      int minDistance, int maxDistance) {
+        Box best = null;
+        int bestDistance = Integer.MAX_VALUE;
+
+        for(Building building : team.data().buildings){
+            if(building.team != team || building.block != Blocks.conveyor){
+                continue;
+            }
+            if(BeltLedger.itemAt(team, building.tile.x, building.tile.y) != item){
+                continue;
+            }
+
+            int distance = distanceTo(building.tile.x, building.tile.y, coreBox);
+            if(distance < minDistance || distance > maxDistance || distance >= bestDistance){
+                continue;
+            }
+            bestDistance = distance;
+            best = box(building.tile.x, building.tile.y, Blocks.conveyor);
+        }
+
+        return best;
+    }
+
+    /** 离参考建筑最近的、运这种矿的已建成传送带格子（不超过 maxDistance 格）。 */
+    static @Nullable Box laneNear(Team team, Item item, Box reference, int maxDistance) {
+        Box best = null;
+        int bestDistance = Integer.MAX_VALUE;
+
+        for(Building building : team.data().buildings){
+            if(building.team != team || building.block != Blocks.conveyor){
+                continue;
+            }
+            if(BeltLedger.itemAt(team, building.tile.x, building.tile.y) != item){
+                continue;
+            }
+
+            int distance = distanceTo(building.tile.x, building.tile.y, reference);
+            if(distance > maxDistance || distance >= bestDistance){
+                continue;
+            }
+            bestDistance = distance;
+            best = box(building.tile.x, building.tile.y, Blocks.conveyor);
+        }
+
+        return best;
+    }
+
+    /** 格子到矩形的最小格数（贴边为 0）。 */
+    private static int distanceTo(int x, int y, Box box) {
+        int dx = Math.max(0, Math.max(box.x0 - x, x - box.x1));
+        int dy = Math.max(0, Math.max(box.y0 - y, y - box.y1));
+        return Math.max(dx, dy);
     }
 
     /** 在参考建筑周围放建筑，但和参考矩形至少隔 minGap 格（核心周围留出通道）。 */
