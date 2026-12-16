@@ -24,9 +24,13 @@ public final class ChatDispatch {
             return;
         }
 
-        // LLM 桥接：/llm 帮我守住核心
+        // LLM 桥接：/llm 帮我守住核心（前缀必须独立，/llmfoo 不算）
         String trimmed = message == null ? "" : message.trim();
-        if (trimmed.toLowerCase().startsWith("/llm")) {
+        boolean llmCommand = trimmed.equalsIgnoreCase("/llm")
+                || (trimmed.length() > 4
+                && trimmed.regionMatches(true, 0, "/llm", 0, 4)
+                && Character.isWhitespace(trimmed.charAt(4)));
+        if (llmCommand) {
             String text = trimmed.substring(4).trim();
             if (text.equalsIgnoreCase("reset") || text.equals("重置")) {
                 LlmBridge.resetHistory();

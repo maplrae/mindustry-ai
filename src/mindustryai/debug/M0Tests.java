@@ -224,7 +224,7 @@ public final class M0Tests {
                     if (Vars.world.tile(x, y) == null) {
                         continue;
                     }
-                    if (Build.validPlace(block, team, x, y, 0)) {
+                    if (Build.validPlaceIgnoreUnits(block, team, x, y, 0, true, true)) {
                         return new int[]{x, y};
                     }
                 }

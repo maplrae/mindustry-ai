@@ -246,6 +246,13 @@ public final class ServerMiningTest {
         if (stuck.length() > 0) {
             Log.info("[aimining]   drill-backlog @", stuck.toString().trim());
         }
+        StringBuilder structs = new StringBuilder();
+        for (Building building : team.data().buildings) {
+            if (isKeyStructure(building)) {
+                structs.append(describeBuilding(building)).append(" ");
+            }
+        }
+        Log.info("[aimining]   structs @", structs.length() == 0 ? "-" : structs.toString().trim());
         if ("final".equals(tag) && Boolean.getBoolean("mindustryai.test.dump")) {
             dumpTransport();
         }
@@ -257,27 +264,70 @@ public final class ServerMiningTest {
         lastSampleAt = System.nanoTime();
     }
 
-    /** 结束前把传送带、路由器、钻机的坐标和朝向打出来，便于离线核对线路有没有接错。 */
+    private static boolean isKeyStructure(Building building) {
+        return building.block == Blocks.graphitePress
+                || building.block == Blocks.siliconSmelter
+                || building.block == Blocks.siliconCrucible
+                || building.block == Blocks.combustionGenerator
+                || building.block == Blocks.thermalGenerator
+                || building.block == Blocks.kiln
+                || building.block == Blocks.powerNode
+                || building.block == Blocks.battery
+                || building.block == Blocks.batteryLarge;
+    }
+
+    private static String describeBuilding(Building building) {
+        StringBuilder out = new StringBuilder();
+        out.append(building.block.name).append("@")
+                .append(building.tile.x).append(",").append(building.tile.y)
+                .append("r").append(building.rotation);
+        if (building.items != null && building.items.total() > 0) {
+            out.append("[");
+            int[] first = {1};
+            building.items.each((item, amount) -> {
+                if (amount > 0) {
+                    if (first[0] == 0) {
+                        out.append(",");
+                    }
+                    out.append(item.name).append("=").append(amount);
+                    first[0] = 0;
+                }
+            });
+            out.append("]");
+        } else {
+            out.append("[]");
+        }
+        out.append(" en=").append(building.enabled ? 1 : 0);
+        if (building.power != null) {
+            out.append(" pw=").append(fmt(building.power.status));
+            if (building.power.graph != null) {
+                out.append(" gen=").append(fmt(building.power.graph.getPowerProduced()));
+                out.append(" need=").append(fmt(building.power.graph.getPowerNeeded()));
+                out.append(" grp=").append(Integer.toHexString(System.identityHashCode(building.power.graph)));
+            }
+        }
+        if (building instanceof mindustry.world.blocks.power.PowerGenerator.GeneratorBuild gen) {
+            out.append(" prod=").append(fmt(gen.productionEfficiency));
+            out.append(" make=").append(fmt(gen.getPowerProduction()));
+        }
+        out.append(" ef=").append(fmt(building.efficiency));
+        return out.toString();
+    }
+
+    private static String fmt(float value) {
+        return String.format(java.util.Locale.ROOT, "%.2f", value);
+    }
+
+    /** 结束前把所有建筑的坐标、朝向、库存和电力状态打出来，便于离线核对线路有没有接错。 */
     private static void dumpTransport() {
         StringBuilder out = new StringBuilder();
         int count = 0;
         for (Building building : team.data().buildings) {
-            boolean transport = building.block.group == mindustry.world.meta.BlockGroup.transportation;
-            boolean production = building.block.group == mindustry.world.meta.BlockGroup.drills;
-            if (!transport && !production) {
-                continue;
-            }
-            if (count++ >= 400) {
+            if (count++ >= 600) {
                 out.append("...");
                 break;
             }
-            out.append(building.block.name).append("@")
-                    .append(building.tile.x).append(",").append(building.tile.y)
-                    .append("r").append(building.rotation);
-            if (building.items != null && building.items.total() > 0) {
-                out.append("[").append(building.items.total()).append("]");
-            }
-            out.append(" ");
+            out.append(describeBuilding(building)).append(" ");
         }
         Log.info("[aimining] dump @", out.toString().trim());
     }

@@ -43,10 +43,6 @@ public final class CommandInput {
         save();
     }
 
-    public static void selectNextSquad() {
-        squad = squad >= 4 ? 1 : squad + 1;
-    }
-
     public static Team team() {
         if (targetTeamId >= 0 && targetTeamId < Team.all.length) {
             Team fixed = Team.all[targetTeamId];
@@ -195,7 +191,7 @@ public final class CommandInput {
         }
         Order order = OrderBus.current(team.id, squad, now());
         return team.name + " · " + OrderExecutor.status(team)
-                + " · 姿态 " + OrderBus.stance(team.id).title
+                + " · 姿态 " + OrderBus.stance(team.id, now()).title
                 + " · " + (order == null ? "无指令（自动决策）" : order.describe());
     }
 
@@ -214,7 +210,7 @@ public final class CommandInput {
         Core.settings.put(KEY_TARGET, targetTeamId);
         Team team = team();
         if (team != null) {
-            Core.settings.put(KEY_STANCE, OrderBus.stance(team.id).name());
+            Core.settings.put(KEY_STANCE, OrderBus.stance(team.id, now()).name());
         }
     }
 
@@ -228,6 +224,7 @@ public final class CommandInput {
         squad = Math.max(1, Math.min(4, Core.settings.getInt(KEY_SQUAD, 1)));
         targetTeamId = Math.max(-1,
                 Math.min(Team.all.length - 1, Core.settings.getInt(KEY_TARGET, -1)));
+        validateTarget();
 
         Team team = team();
         String name = Core.settings.getString(KEY_STANCE, "");
@@ -241,6 +238,22 @@ public final class CommandInput {
                     stance, Order.Source.PLAYER, 0f, now()));
         } catch (IllegalArgumentException ignored) {
             // 存档里的旧姿态名不认识就忽略，保持默认。
+        }
+    }
+
+    /** 校验存档/旧地图留下的指挥对象，失效时退回“跟随当前 AI 队伍”。 */
+    public static void validateTarget() {
+        if (targetTeamId < 0) {
+            targetTeamId = -1;
+            return;
+        }
+        if (targetTeamId >= Team.all.length || Team.all[targetTeamId] == null) {
+            targetTeamId = -1;
+            return;
+        }
+        Team fixed = Team.all[targetTeamId];
+        if (fixed != RoleManager.playerTeam() && fixed.core() == null) {
+            targetTeamId = -1;
         }
     }
 

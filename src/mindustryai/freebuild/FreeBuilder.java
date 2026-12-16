@@ -123,7 +123,7 @@ public final class FreeBuilder {
             return false;
         }
 
-        return Build.validPlace(module.block, team, x, y, 0);
+        return Build.validPlaceIgnoreUnits(module.block, team, x, y, 0, true, true);
     }
 
     private static boolean overlapsPlans(Team team, int x, int y, int size) {

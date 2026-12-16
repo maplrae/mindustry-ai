@@ -22,8 +22,8 @@ public final class ProcessingComponent implements EconomyComponent {
     private static final int CORE_GAP = 3;
     /** 材料线离核心最多几格；再远就不算“就近”。 */
     private static final int LANE_RANGE = 30;
-    /** 工厂贴着矿线放，最多离带子几格；放宽到 3 格，沙线旁常被别的带子挤满。 */
-    private static final int BELT_GAP = 3;
+    /** 工厂离矿线最多几格：留出一格空位给支线，也避免工厂贴着主矿线把产物 dump 进去。 */
+    private static final int BELT_GAP = 5;
     /** 熔炉要的两种料（沙、煤）两条矿线之间最多隔几格，才算“交汇处”。 */
     private static final int PAIR_GAP = 12;
     /** 压机预算：75 铜 + 30 铅，再加一条出料线；比熔炉先开工。 */
@@ -51,50 +51,42 @@ public final class ProcessingComponent implements EconomyComponent {
 
         // 石墨压机：贴着离核心最近的煤矿线放（预算比熔炉低，先开工）。
         if(SimpleBrain.structureBox(team, Blocks.graphitePress) == null){
-            if(!SimpleBrain.canAfford(team, PRESS_BUDGET_COPPER)){
-                return false;
-            }
-            // 顺着最近的几格煤矿线挨个试：某一格旁边被占满不代表整条线都放不下。
-            for(SimpleBrain.Box lane : SimpleBrain.lanesNearCore(team, Items.coal, coreBox,
-                    CORE_GAP, LANE_RANGE, 6)){
-                if(SimpleBrain.placeStructureNear(team, lane, coreBox, Blocks.graphitePress,
-                        CORE_GAP, 1, BELT_GAP)){
-                    return true;
+            if(SimpleBrain.canAfford(team, PRESS_BUDGET_COPPER)){
+                // 顺着最近的几格煤矿线挨个试：某一格旁边被占满不代表整条线都放不下。
+                // avoidTransport=true：工厂四周不贴别的带子/路由器，避免产物被 dump 进矿线。
+                for(SimpleBrain.Box lane : SimpleBrain.lanesNearCore(team, Items.coal, coreBox,
+                        0, LANE_RANGE, 12)){
+                    if(SimpleBrain.placeStructureNear(team, lane, coreBox, Blocks.graphitePress,
+                            CORE_GAP, 1, BELT_GAP, true)){
+                        return true;
+                    }
                 }
             }
-            return false;
-        }
-        if(!SimpleBrain.hasInput(team, coreBox, Items.graphite)){
-            SimpleBrain.connectStructures(team, Blocks.graphitePress, coreBox);
+            // 压机一时放不下也继续往下尝试熔炉，别让整个加工组件卡死。
+        }else{
+            if(!SimpleBrain.hasInput(team, coreBox, Items.graphite)){
+                SimpleBrain.connectStructures(team, Blocks.graphitePress, coreBox);
+                if(!team.data().plans.isEmpty()){
+                    return true;
+                }
+                // 出料线一时接不上也先把料接上：压机先攒石墨，出料线下一轮再试。
+            }
+            // 压机的煤只从附近煤矿线分线：主干已经有煤线，再单开一条纯属重复吃铜。
+            SimpleBrain.feedStructureNearby(team, Blocks.graphitePress, Items.coal);
             if(!team.data().plans.isEmpty()){
                 return true;
             }
-            // 出料线一时接不上也先把料接上：压机先攒石墨，出料线下一轮再试。
-        }
-        // 压机的煤只从附近煤矿线分线：主干已经有煤线，再单开一条纯属重复吃铜。
-        SimpleBrain.feedStructureNearby(team, Blocks.graphitePress, Items.coal);
-        if(!team.data().plans.isEmpty()){
-            return true;
         }
 
-        // 硅熔炉：优先放在沙线/煤线交汇处（两路料都能短距离分线），
-        // 找不到交汇点时退回“贴沙线”，煤线允许新开。
+        // 硅熔炉：优先放在“贴着发电机 + 贴着沙线”的位置；发电机旁被占满/离沙线太远时，
+        // 贴着沙线放并用电力节点接电。煤是共用料，允许之后从附近煤矿线分线。
         if(SimpleBrain.structureBox(team, Blocks.siliconSmelter) == null){
             if(!SimpleBrain.canAfford(team, SMELTER_BUDGET_COPPER)){
                 return false;
             }
-            SimpleBrain.Box paired = SimpleBrain.pairedLane(team, Items.sand, Items.coal,
-                    coreBox, CORE_GAP, LANE_RANGE, PAIR_GAP);
-            if(paired != null && SimpleBrain.placeStructureNear(team, paired, coreBox,
-                    Blocks.siliconSmelter, CORE_GAP, 1, BELT_GAP)){
+            if(SimpleBrain.placePoweredStructure(team, Blocks.siliconSmelter, coreBox,
+                    CORE_GAP, Items.sand, Items.coal)){
                 return true;
-            }
-            for(SimpleBrain.Box lane : SimpleBrain.lanesNearCore(team, Items.sand, coreBox,
-                    CORE_GAP, LANE_RANGE, 6)){
-                if(SimpleBrain.placeStructureNear(team, lane, coreBox, Blocks.siliconSmelter,
-                        CORE_GAP, 1, BELT_GAP)){
-                    return true;
-                }
             }
             return false;
         }

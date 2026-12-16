@@ -35,7 +35,7 @@ public final class ChatCommand {
         }
 
         String text = message.trim();
-        if (!text.startsWith("/ai")) {
+        if (!isCommand(text, "/ai")) {
             return Result.none();
         }
 
@@ -47,45 +47,46 @@ public final class ChatCommand {
         String[] parts = body.split("\\s+");
         String head = parts[0].toLowerCase();
         String arg = parts.length > 1 ? parts[1].toLowerCase() : "";
+        boolean noArgs = parts.length == 1;
 
         switch (head) {
             case "attack", "进攻", "攻击", "打" -> {
-                return result(Action.ATTACK);
+                return noArgs ? result(Action.ATTACK) : Result.none();
             }
             case "defend", "防守", "守家", "守住" -> {
-                return result(Action.DEFEND);
+                return noArgs ? result(Action.DEFEND) : Result.none();
             }
             case "follow", "跟随", "跟着我", "跟" -> {
-                return result(Action.FOLLOW);
+                return noArgs ? result(Action.FOLLOW) : Result.none();
             }
             case "mine", "采矿", "挖矿" -> {
-                return result(Action.MINE);
+                return noArgs ? result(Action.MINE) : Result.none();
             }
             case "repair", "维修", "修理" -> {
-                return result(Action.REPAIR);
+                return noArgs ? result(Action.REPAIR) : Result.none();
             }
             case "rally", "集结", "集合" -> {
-                return result(Action.RALLY);
+                return noArgs ? result(Action.RALLY) : Result.none();
             }
             case "retreat", "撤退", "撤" -> {
-                return result(Action.RETREAT);
+                return noArgs ? result(Action.RETREAT) : Result.none();
             }
             case "cancel", "取消", "停" -> {
-                return result(Action.CANCEL);
+                return noArgs ? result(Action.CANCEL) : Result.none();
             }
             case "status", "状态" -> {
-                return result(Action.STATUS);
+                return noArgs ? result(Action.STATUS) : Result.none();
             }
             case "move", "过来", "移动" -> {
-                return result(Action.MOVE);
+                return noArgs ? result(Action.MOVE) : Result.none();
             }
             case "stance", "姿态" -> {
-                Order.Stance stance = parseStance(arg);
+                Order.Stance stance = parts.length == 2 ? parseStance(arg) : null;
                 return stance == null ? Result.none()
                         : new Result(Action.STANCE, stance, Formation.NONE, true);
             }
             case "formation", "队形" -> {
-                Formation formation = parseFormation(arg);
+                Formation formation = parts.length == 2 ? parseFormation(arg) : null;
                 return formation == null ? Result.none()
                         : new Result(Action.FORMATION, Order.Stance.BALANCED, formation, true);
             }
@@ -106,7 +107,7 @@ public final class ChatCommand {
             return null;
         }
         String text = message.trim();
-        if (!text.startsWith("/ai")) {
+        if (!isCommand(text, "/ai")) {
             return null;
         }
 
@@ -149,6 +150,14 @@ public final class ChatCommand {
 
     private static Result result(Action action) {
         return new Result(action, Order.Stance.BALANCED, Formation.NONE, true);
+    }
+
+    /** 指令前缀必须独立：`/aifoo` 不能被当成 `/ai foo`。 */
+    private static boolean isCommand(String text, String prefix) {
+        return text.equalsIgnoreCase(prefix)
+                || (text.length() > prefix.length()
+                && text.regionMatches(true, 0, prefix, 0, prefix.length())
+                && Character.isWhitespace(text.charAt(prefix.length())));
     }
 
     public static Order.Stance parseStance(String text) {

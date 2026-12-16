@@ -198,7 +198,7 @@ public final class AvatarManager {
             if (Actuator.plannedAt(team, plan.x, plan.y)) {
                 continue;
             }
-            if (!Build.validPlace(plan.block, team, plan.x, plan.y, plan.rotation)) {
+            if (!Build.validPlaceIgnoreUnits(plan.block, team, plan.x, plan.y, plan.rotation, true, true)) {
                 continue;
             }
             if (Actuator.queue(team, plan.block, plan.x, plan.y, plan.rotation)) {

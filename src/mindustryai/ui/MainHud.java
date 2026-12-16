@@ -450,7 +450,7 @@ public final class MainHud {
             button.setText(mark + "编队 " + i + "（" + size + type + "）");
         }
 
-        Order.Stance stance = OrderBus.stance(target.id);
+        Order.Stance stance = OrderBus.stance(target.id, now);
         for (Map.Entry<Order.Stance, TextButton> entry : stanceButtons.entrySet()) {
             boolean active = entry.getKey() == stance;
             entry.getValue().setText((active ? "● " : "") + entry.getKey().title);

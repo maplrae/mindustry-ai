@@ -39,6 +39,20 @@ public final class PowerComponent implements EconomyComponent {
 
     @Override
     public boolean update(Team team, CoreBuild core) {
+        SimpleBrain.Box coreBox = SimpleBrain.box(core.tile.x, core.tile.y, core.block);
+
+        // 发电机已经建好但缺煤时，分线只花几铜（路由器 + 支线），
+        // 不能被“建设预算 / 挖矿队列”挡在门外；一台一台建好就马上接煤，
+        // 不能等两台都建完（等的时候别的组件可能先在矿线上放路由器，把分线位置占掉）。
+        if(team.data().plans.isEmpty()
+                && SimpleBrain.countStructures(team, Blocks.combustionGenerator) > 0){
+            SimpleBrain.Box target = SimpleBrain.structureMissingInput(team,
+                    Blocks.combustionGenerator, Items.coal);
+            if(target != null && SimpleBrain.branchFromBelt(team, Items.coal, target)){
+                return true;
+            }
+        }
+
         if(!team.data().plans.isEmpty()
                 || !MiningComponent.satisfied(team)
                 || !SimpleBrain.canAfford(team, BUDGET_COPPER)
@@ -46,25 +60,40 @@ public final class PowerComponent implements EconomyComponent {
             return false;
         }
 
-        SimpleBrain.Box coreBox = SimpleBrain.box(core.tile.x, core.tile.y, core.block);
-
         if(SimpleBrain.countStructures(team, Blocks.combustionGenerator) < GENERATORS){
+            // 优先放在煤矿线格子的正旁边：以后把那一格矿线换成路由器就能直接供煤，
+            // 不用再拉支线，也不会被别的带子/建筑围死。
+            for(SimpleBrain.Box laneBox : SimpleBrain.lanesNearCore(team, Items.coal, coreBox,
+                    0, LANE_RANGE, 12)){
+                if(SimpleBrain.placeGeneratorTouchingLane(team, laneBox, coreBox, CORE_GAP)){
+                    return true;
+                }
+            }
+            // 贴着矿线放不下时退而求其次：矿线附近 2 格内找位置。
+            // 矿线本身可以紧贴核心（煤矿离核心近时矿线只有 1~2 格）；
+            // “离核心至少 3 格”约束的是建筑位置，由 placeStructureNear 的 avoid 检查负责。
+            // 这里如果也按 CORE_GAP 过滤矿线，煤线就在核心边上的地图会一台发电机都放不下。
             SimpleBrain.Box lane = SimpleBrain.laneNearCore(team, Items.coal, coreBox,
-                    CORE_GAP, LANE_RANGE);
+                    0, LANE_RANGE);
             if(lane == null){
                 return false;
+            }
+            // 第二台发电机优先贴着第一台（或它在建的 1x1）：贴在一起后电网直接连通，
+            // 也不会为了放第二台去挑一条离煤线很近却和第一台隔开的位置。
+            int before = team.data().plans.size;
+            SimpleBrain.Box existing = SimpleBrain.structureBox(team, Blocks.combustionGenerator);
+            if(existing != null){
+                SimpleBrain.placeStructureNear(team, existing, coreBox, Blocks.combustionGenerator,
+                        CORE_GAP, 1, 2);
+                if(team.data().plans.size > before){
+                    return true;
+                }
             }
             SimpleBrain.placeStructureNear(team, lane, coreBox, Blocks.combustionGenerator,
                     CORE_GAP, 1, BELT_GAP);
             return !team.data().plans.isEmpty();
         }
 
-        // 供煤：只从煤矿线分线，不开新矿线。
-        SimpleBrain.Box target = SimpleBrain.structureMissingInput(team,
-                Blocks.combustionGenerator, Items.coal);
-        if(target != null){
-            SimpleBrain.branchFromBelt(team, Items.coal, target);
-        }
-        return !team.data().plans.isEmpty();
+        return false;
     }
 }

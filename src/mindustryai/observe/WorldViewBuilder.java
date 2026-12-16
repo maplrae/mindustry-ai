@@ -1,7 +1,7 @@
 package mindustryai.observe;
 
-import arc.util.Time;
 import mindustry.content.Items;
+import mindustry.Vars;
 import mindustry.game.Team;
 import mindustry.world.blocks.storage.CoreBlock.CoreBuild;
 import mindustryai.Difficulty;
@@ -33,7 +33,7 @@ public final class WorldViewBuilder {
                 WorldView.ratio(army, enemies),
                 snapshot.threat / 20f,
                 health,
-                Time.time / 60f / 20f,
+                Vars.state == null ? 0f : (float)(Vars.state.tick / 60.0 / 1200.0),
                 snapshot.item(Items.copper) / 5000f,
                 snapshot.item(Items.lead) / 3000f,
                 snapshot.item(Items.silicon) / 2000f,

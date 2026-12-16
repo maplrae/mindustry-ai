@@ -19,6 +19,8 @@ import mindustry.world.meta.BlockFlag;
 import mindustryai.brain.AvatarTactics;
 import mindustryai.brain.UnitPathfinder;
 import mindustryai.order.Order;
+import mindustryai.order.OrderBus;
+import mindustryai.order.SquadManager;
 
 /**
  * 代打控制器：自主作战 + 辅助建造，不再跟随鼠标。
@@ -261,7 +263,7 @@ public class AvatarAI extends AIController {
             if(distance >= bestDistance){
                 continue;
             }
-            if(!Build.validPlace(planned.block, team, planned.x, planned.y, planned.rotation)){
+            if(!Build.validPlaceIgnoreUnits(planned.block, team, planned.x, planned.y, planned.rotation, true, true)){
                 continue;
             }
             best = planned;
@@ -457,11 +459,18 @@ public class AvatarAI extends AIController {
             return;
         }
 
+        float now = Time.time;
         for(Unit other : team.data().units){
             if(other == unit || !other.isValid() || !other.isCommandable()){
                 continue;
             }
             if(!other.within(unit.x, unit.y, SQUAD_RADIUS)){
+                continue;
+            }
+            // 玩家/LLM 的明确指令优先：不要用代打的自动集结/进攻覆盖正在执行指令的友军。
+            Order order = OrderBus.current(team.id, SquadManager.squadIndex(other.id), now);
+            if(order != null && order.source != Order.Source.AI
+                    && order.type != Order.Type.STANCE){
                 continue;
             }
             CommandAI command = other.command();

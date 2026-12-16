@@ -625,6 +625,20 @@ public final class AiBrainTest {
         OrderBus.submit(team, stance);
         check("姿态被记录", OrderBus.stance(team) == Order.Stance.DEFENSIVE);
         check("姿态指令不占编队槽位", OrderBus.exact(team, 1, 10f) == player);
+        check("姿态不覆盖全队指令", OrderBus.current(team, 3, 10f) == all);
+        Order llmStance = new Order(Order.Type.STANCE, Order.ALL_SQUADS,
+                Order.NO_POSITION, Order.NO_POSITION, Order.NO_UNIT,
+                Order.Stance.AGGRESSIVE, Order.Source.LLM, 5f, 20f);
+        check("AI/LLM 姿态不能覆盖玩家姿态",
+                !OrderBus.submit(team, llmStance)
+                        && OrderBus.stance(team, 21f) == Order.Stance.DEFENSIVE);
+        int timed = 202;
+        Order timedStance = new Order(Order.Type.STANCE, Order.ALL_SQUADS,
+                Order.NO_POSITION, Order.NO_POSITION, Order.NO_UNIT,
+                Order.Stance.AGGRESSIVE, Order.Source.LLM, 5f, 20f);
+        OrderBus.submit(timed, timedStance);
+        check("LLM 姿态有效期内生效", OrderBus.stance(timed, 24.9f) == Order.Stance.AGGRESSIVE);
+        check("LLM 姿态过期回到均衡", OrderBus.stance(timed, 25.1f) == Order.Stance.BALANCED);
 
         check("teamId 越界被拒", !OrderBus.submit(-1, ai));
         check("squad 越界会被夹到 1~4",
@@ -722,6 +736,10 @@ public final class AiBrainTest {
         check("普通聊天不处理", !ChatCommand.parse("hello").handled());
         check("未知子命令不处理", !ChatCommand.parse("/ai unknown").handled());
         check("姿态参数错误不处理", !ChatCommand.parse("/ai stance 乱写").handled());
+        check("动作多余参数不触发", !ChatCommand.parse("/ai attack 5").handled()
+                && !ChatCommand.parse("/ai stance 保守 多余").handled());
+        check("指令前缀必须独立", !ChatCommand.parse("/aifoo").handled()
+                && ChatCommand.parseSetting("/aibuild off") == null);
         check("空消息不处理", !ChatCommand.parse(null).handled());
     }
 

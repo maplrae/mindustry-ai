@@ -17,8 +17,6 @@ public final class SpeedControl {
 
     /** 可切换的倍率。 */
     private static final int[] SPEEDS = {1, 2, 4, 8};
-    /** 原版单帧 delta 上限；加速时按倍率整体放大。 */
-    private static final float BASE_LIMIT = 3f;
 
     private static int index;
     private static boolean installed;
@@ -33,8 +31,18 @@ public final class SpeedControl {
         }
         installed = true;
 
-        Time.setDeltaProvider(() -> Mathf.clamp(
-                Core.graphics.getDeltaTime() * 60f * speed(), 0.0001f, BASE_LIMIT * speed()));
+        Time.setDeltaProvider(() -> {
+            float result = Core.graphics.getDeltaTime() * 60f;
+            if(Float.isNaN(result) || Float.isInfinite(result)){
+                return 1f;
+            }
+            int speed = speed();
+            if(speed <= 1){
+                // 1x 完全恢复原版公式（ClientLauncher 里的 delta 提供器）。
+                return Mathf.clamp(result, 0.0001f, Vars.maxDeltaClient);
+            }
+            return Mathf.clamp(result * speed, 0.0001f, Vars.maxDeltaClient * speed);
+        });
         Log.info("[mindustry-ai] 加速已安装：当前 @x", speed());
     }
 
@@ -54,5 +62,6 @@ public final class SpeedControl {
 
     public static void reset() {
         index = 0;
+        // 提供器读取 speed()，切回 1x 后自动走原版分支，无需重新安装。
     }
 }

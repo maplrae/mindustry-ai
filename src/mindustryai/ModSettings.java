@@ -126,7 +126,11 @@ public final class ModSettings {
     }
 
     public static void setLlmKey(String value) {
-        Core.settings.put(LLM_KEY, value);
+        if(value == null || value.isBlank()){
+            Core.settings.remove(LLM_KEY);
+        }else{
+            Core.settings.put(LLM_KEY, value.trim());
+        }
     }
 
     /** 单次请求超时（秒）。LLM 不在实时控制环里，超时就放弃并保持规则 AI。 */

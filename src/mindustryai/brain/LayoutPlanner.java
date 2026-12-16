@@ -281,7 +281,23 @@ public final class LayoutPlanner {
             boolean crossing = allowJunction && cellData.kind == BELT;
             boolean straightOnly = cellData.kind == JUNCTION || crossing;
 
+            // 目标侧的种子格如果本身是“要改成交叉器的传送带”，新线必须从交叉器正对面
+            // 进来、再直行进入目标；否则交叉器会把物品直行送过头（实测沙线最后一格
+            // 正好落在交叉器上，沙被送向侧面，核心沙一直是 0）。
+            int crossingSeedDir = -1;
+            if (crossing && cameDir == 4) {
+                int exit = directionToLane(lane, cx, cy);
+                if (exit < 0) {
+                    continue;
+                }
+                // 回溯一步的方向 = 进入交叉器方向的对面，这样直行出口才指向目标。
+                crossingSeedDir = (exit + 2) % 4;
+            }
+
             for (int dir = 0; dir < 4; dir++) {
+                if (crossingSeedDir >= 0 && dir != crossingSeedDir) {
+                    continue;
+                }
                 if (straightOnly && cameDir != 4 && dir != cameDir) {
                     continue;
                 }

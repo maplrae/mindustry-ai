@@ -116,13 +116,7 @@ public final class WorldModel {
                     outGrad[o] = probs[o] - (o == label ? 1f : 0f);
                 }
 
-                for (int o = 0; o < OUT; o++) {
-                    b2[o] -= learningRate * outGrad[o];
-                    for (int h = 0; h < HIDDEN; h++) {
-                        w2[o][h] -= learningRate * outGrad[o] * hidden[h];
-                    }
-                }
-
+                // 先按更新前的 w2 算隐层梯度，再更新 w2；反过来会把新权重混进本步梯度。
                 float[] hiddenGrad = new float[HIDDEN];
                 for (int h = 0; h < HIDDEN; h++) {
                     float sum = 0f;
@@ -130,6 +124,13 @@ public final class WorldModel {
                         sum += outGrad[o] * w2[o][h];
                     }
                     hiddenGrad[h] = sum * (1f - hidden[h] * hidden[h]);
+                }
+
+                for (int o = 0; o < OUT; o++) {
+                    b2[o] -= learningRate * outGrad[o];
+                    for (int h = 0; h < HIDDEN; h++) {
+                        w2[o][h] -= learningRate * outGrad[o] * hidden[h];
+                    }
                 }
 
                 for (int h = 0; h < HIDDEN; h++) {

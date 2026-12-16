@@ -55,18 +55,11 @@ public final class KilnComponent implements EconomyComponent {
 
         SimpleBrain.Box coreBox = SimpleBrain.box(core.tile.x, core.tile.y, core.block);
 
-        // 窑炉：发电机附近找铅线（铅是窑炉特有的料），找不到再找沙线。
+        // 窑炉必须贴着发电机才通电；同时要贴着沙线和铅线，
+        // 只贴发电机但离料线 10 格开外，建好了也是空转。
         if(SimpleBrain.structureBox(team, Blocks.kiln) == null){
-            SimpleBrain.Box lane = SimpleBrain.laneNear(team, Items.lead, generator,
-                    LANE_FROM_GENERATOR);
-            if(lane == null){
-                lane = SimpleBrain.laneNear(team, Items.sand, generator, LANE_FROM_GENERATOR);
-            }
-            if(lane == null){
-                return false;
-            }
-            SimpleBrain.placeStructureNear(team, lane, coreBox, Blocks.kiln,
-                    CORE_GAP, 1, BELT_GAP);
+            SimpleBrain.placePoweredStructure(team, Blocks.kiln, coreBox, CORE_GAP,
+                    Items.sand, Items.lead);
             return !team.data().plans.isEmpty();
         }
 

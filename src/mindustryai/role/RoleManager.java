@@ -3,7 +3,9 @@ package mindustryai.role;
 import arc.util.Interval;
 import arc.util.Log;
 import arc.util.Nullable;
+import arc.util.Time;
 import mindustry.Vars;
+import mindustry.ai.types.CommandAI;
 import mindustry.content.UnitTypes;
 import mindustry.game.Team;
 import mindustry.gen.Player;
@@ -19,6 +21,7 @@ import mindustryai.ai.LlmBridge;
 import mindustryai.ai.OrderExecutor;
 import mindustryai.ai.SimpleBrain;
 import mindustryai.log.JsonlLog;
+import mindustryai.order.Order;
 import mindustryai.order.OrderBus;
 import mindustryai.order.SquadManager;
 
@@ -310,7 +313,10 @@ public final class RoleManager {
 
     /** 双方托管开启后接管玩家单位；玩家自己按 WASD 交还后不再抢回。 */
     private static void tryDuelPilot(){
-        if(!ModSettings.MILITARY_ENABLED || duelPilotTried || AvatarManager.enabled()){
+        if(!ModSettings.MILITARY_ENABLED){
+            return;
+        }
+        if(duelPilotTried || AvatarManager.enabled()){
             duelPilotTried = true;
             return;
         }
@@ -377,13 +383,33 @@ public final class RoleManager {
             }
         }
 
-        Unit companion = UnitTypes.dagger.spawn(team, player.x + 32f, player.y + 16f);
+        // 护卫不再免费生成战斗单位：接管一台已经在场的友军 Dagger（由工厂真实生产或地图原有），
+        // 玩家/LLM 正在指挥的单位不动。
+        Unit companion = null;
+        float now = Time.time;
+        for(Unit unit : team.data().units){
+            if(!unit.isValid() || unit.isPlayer() || unit == player.unit()){
+                continue;
+            }
+            if(unit.type != UnitTypes.dagger || !(unit.controller() instanceof CommandAI)){
+                continue;
+            }
+            int squad = SquadManager.squadIndex(unit.id);
+            Order order = OrderBus.current(team.id, squad, now);
+            if(order != null && order.source != Order.Source.AI
+                    && order.type != Order.Type.STANCE){
+                continue;
+            }
+            companion = unit;
+            break;
+        }
+
         if(companion != null){
             CompanionAI ai = new CompanionAI(player.unit());
             ai.unit(companion);
             companion.controller(ai);
-            Log.info("[mindustry-ai] 已为玩家生成护卫 @", companion.type.name);
-            JsonlLog.event("ally-spawn", "team", team.name, "unit", companion.type.name);
+            Log.info("[mindustry-ai] 已接管友军 @ 作为护卫", companion.type.name);
+            JsonlLog.event("ally-companion", "team", team.name, "unit", companion.type.name);
         }
     }
 
@@ -392,7 +418,7 @@ public final class RoleManager {
      *
      * AI controller 是 transient 的，读档后单位上的控制器会丢；这里清掉上一局的
      * 经济与军队状态，下一拍 {@link #update()} 会按仍然开启的角色重新接管玩家单位、
-     * 重新生成队友并继续建造，不会带着旧地图的坐标乱跑。
+     * 重新挂上场内友军并继续建造，不会带着旧地图的坐标乱跑。
      */
     public static void reattachAfterLoad(){
         if(!Vars.state.isGame()){
@@ -404,8 +430,13 @@ public final class RoleManager {
         OrderBus.resetAll();
         SquadManager.resetAll();
         OrderExecutor.reset();
+        // 旧地图的队伍/代打快照与规则快照都失效，按新读入的地图重新判定。
+        enemyTeam = null;
+        duelPilotTried = false;
+        duelRulesSaved = false;
         // 单位 id 读档后已变，编队由 OrderExecutor 重新分配；这里恢复玩家选过的编队号/姿态。
         CommandInput.restore();
+        CommandInput.validateTarget();
         timer.clear();
         wasInGame = true;
         Log.info("[mindustry-ai] 读档完成：AI 控制器已重挂，经济与军队状态重置");

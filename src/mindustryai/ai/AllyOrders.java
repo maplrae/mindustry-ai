@@ -86,7 +86,7 @@ public final class AllyOrders {
                         continue;
                     }
                     seen++;
-                    if (Build.validPlace(Blocks.mender, team, x, y, 0)
+                    if (Build.validPlaceIgnoreUnits(Blocks.mender, team, x, y, 0, true, true)
                             && Actuator.queue(team, Blocks.mender, x, y, 0)) {
                         JsonlLog.event("ally-repair", "team", team.name, "x", x, "y", y);
                         return;
@@ -113,7 +113,7 @@ public final class AllyOrders {
                         continue;
                     }
                     seen++;
-                    if (Build.validPlace(Blocks.mechanicalDrill, team, x, y, 0)
+                    if (Build.validPlaceIgnoreUnits(Blocks.mechanicalDrill, team, x, y, 0, true, true)
                             && Actuator.queue(team, Blocks.mechanicalDrill, x, y, 0)) {
                         JsonlLog.event("ally-mine", "team", team.name, "item", tile.drop().name,
                                 "x", x, "y", y);

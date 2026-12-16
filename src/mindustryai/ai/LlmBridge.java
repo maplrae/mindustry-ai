@@ -387,7 +387,7 @@ public final class LlmBridge {
                 .append("，铅=").append(snapshot.item(Items.lead))
                 .append("，硅=").append(snapshot.item(Items.silicon))
                 .append("，").append(OrderExecutor.status(team))
-                .append("，姿态=").append(OrderBus.stance(team.id).title);
+                .append("，姿态=").append(OrderBus.stance(team.id, Time.time).title);
 
         for (int i = 1; i <= SquadManager.SQUADS; i++) {
             Squad squad = SquadManager.peek(team.id, i);

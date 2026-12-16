@@ -1,14 +1,12 @@
 package mindustryai.order;
 
-import java.util.HashMap;
-import java.util.Map;
-
 /**
  * 指令总线：按“队伍 + 编队”保存当前有效指令。
  *
  * - 人类（PLAYER）指令优先级最高，AI 指令不能覆盖它；
  * - AI / LLM 指令带 TTL，过期后自动清除；
- * - 编队指令优先于全队指令；取消某个编队不影响其它编队。
+ * - 编队指令优先于全队指令；取消某个编队不影响其它编队；
+ * - 姿态单独记录，不占全队指令槽位，也不受全队取消影响。
  *
  * 纯 Java 实现，不依赖游戏类型，离线测试可以直接调用。
  */
@@ -22,8 +20,8 @@ public final class OrderBus {
 
     /** [teamId][squad]；squad 0 表示全队。 */
     private static final Order[][] orders = new Order[TEAMS][SLOTS];
-    private static final Order.Stance[] stances = new Order.Stance[TEAMS];
-    private static final Map<Integer, Float> lastChanged = new HashMap<>();
+    /** 最近一条生效的姿态指令；保留整条以便按 TTL 过期。 */
+    private static final Order[] stanceOrders = new Order[TEAMS];
 
     private static int accepted;
     private static int rejected;
@@ -42,6 +40,18 @@ public final class OrderBus {
             return false;
         }
 
+        if (order.type == Order.Type.STANCE) {
+            Order previous = stanceOrders[teamId];
+            if (previous != null && !previous.expired(order.createdAt)
+                    && previous.priority() > order.priority()) {
+                rejected++;
+                return false;
+            }
+            stanceOrders[teamId] = order;
+            accepted++;
+            return true;
+        }
+
         int slot = slotOf(order.squad);
         Order current = orders[teamId][slot];
         if (current != null && !current.expired(order.createdAt)
@@ -52,9 +62,6 @@ public final class OrderBus {
         }
 
         orders[teamId][slot] = order;
-        if (order.type == Order.Type.STANCE) {
-            stances[teamId] = order.stance;
-        }
         if (order.type == Order.Type.CANCEL) {
             // 取消只清自己的槽位；全队取消时连编队一起清。
             orders[teamId][slot] = null;
@@ -65,7 +72,6 @@ public final class OrderBus {
             }
         }
 
-        lastChanged.put(teamId, order.createdAt);
         accepted++;
         return true;
     }
@@ -93,16 +99,26 @@ public final class OrderBus {
         return orders[teamId][slotOf(squad)];
     }
 
+    /** 当前姿态（不检查 TTL，供测试与拿不到时钟的调用方使用）。 */
     public static Order.Stance stance(int teamId) {
-        if (teamId < 0 || teamId >= TEAMS || stances[teamId] == null) {
+        if (teamId < 0 || teamId >= TEAMS) {
             return Order.Stance.BALANCED;
         }
-        return stances[teamId];
+        Order order = stanceOrders[teamId];
+        return order == null ? Order.Stance.BALANCED : order.stance;
     }
 
-    public static float lastChanged(int teamId) {
-        Float value = lastChanged.get(teamId);
-        return value == null ? 0f : value;
+    /** 当前姿态；LLM/AI 姿态过期后自动回到均衡。 */
+    public static Order.Stance stance(int teamId, float now) {
+        if (teamId < 0 || teamId >= TEAMS) {
+            return Order.Stance.BALANCED;
+        }
+        Order order = stanceOrders[teamId];
+        if (order != null && order.expired(now)) {
+            stanceOrders[teamId] = null;
+            order = null;
+        }
+        return order == null ? Order.Stance.BALANCED : order.stance;
     }
 
     public static void tick(float now) {
@@ -118,8 +134,7 @@ public final class OrderBus {
         for (int i = 0; i < SLOTS; i++) {
             orders[teamId][i] = null;
         }
-        stances[teamId] = null;
-        lastChanged.remove(teamId);
+        stanceOrders[teamId] = null;
     }
 
     public static void resetAll() {
@@ -144,6 +159,10 @@ public final class OrderBus {
             if (order != null && order.expired(now)) {
                 orders[teamId][i] = null;
             }
+        }
+        Order stance = stanceOrders[teamId];
+        if (stance != null && stance.expired(now)) {
+            stanceOrders[teamId] = null;
         }
     }
 
