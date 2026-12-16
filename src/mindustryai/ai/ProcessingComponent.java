@@ -3,7 +3,6 @@ package mindustryai.ai;
 import mindustry.content.Blocks;
 import mindustry.content.Items;
 import mindustry.game.Team;
-import mindustry.type.Item;
 import mindustry.world.blocks.storage.CoreBlock.CoreBuild;
 import mindustryai.ModSettings;
 
@@ -23,8 +22,8 @@ public final class ProcessingComponent implements EconomyComponent {
     private static final int CORE_GAP = 3;
     /** 材料线离核心最多几格；再远就不算“就近”。 */
     private static final int LANE_RANGE = 30;
-    /** 工厂贴着矿线放，最多离带子几格。 */
-    private static final int BELT_GAP = 2;
+    /** 工厂贴着矿线放，最多离带子几格；放宽到 3 格，沙线旁常被别的带子挤满。 */
+    private static final int BELT_GAP = 3;
     /** 压机预算：75 铜 + 30 铅，再加一条出料线；比熔炉先开工。 */
     private static final int PRESS_BUDGET_COPPER = 90;
     /** 熔炉预算：30 铜 + 25 铅，再加出料线和沙线。 */
@@ -53,14 +52,15 @@ public final class ProcessingComponent implements EconomyComponent {
             if(!SimpleBrain.canAfford(team, PRESS_BUDGET_COPPER)){
                 return false;
             }
-            SimpleBrain.Box lane = SimpleBrain.laneNearCore(team, Items.coal, coreBox,
-                    CORE_GAP, LANE_RANGE);
-            if(lane == null){
-                return false;
+            // 顺着最近的几格煤矿线挨个试：某一格旁边被占满不代表整条线都放不下。
+            for(SimpleBrain.Box lane : SimpleBrain.lanesNearCore(team, Items.coal, coreBox,
+                    CORE_GAP, LANE_RANGE, 6)){
+                if(SimpleBrain.placeStructureNear(team, lane, coreBox, Blocks.graphitePress,
+                        CORE_GAP, 1, BELT_GAP)){
+                    return true;
+                }
             }
-            SimpleBrain.placeStructureNear(team, lane, coreBox, Blocks.graphitePress,
-                    CORE_GAP, 1, BELT_GAP);
-            return !team.data().plans.isEmpty();
+            return false;
         }
         if(!SimpleBrain.hasInput(team, coreBox, Items.graphite)){
             SimpleBrain.connectStructures(team, Blocks.graphitePress, coreBox);
@@ -69,7 +69,8 @@ public final class ProcessingComponent implements EconomyComponent {
             }
             // 出料线一时接不上也先把料接上：压机先攒石墨，出料线下一轮再试。
         }
-        SimpleBrain.feedStructure(team, Blocks.graphitePress, Items.coal);
+        // 压机的煤只从附近煤矿线分线：主干已经有煤线，再单开一条纯属重复吃铜。
+        SimpleBrain.feedStructureNearby(team, Blocks.graphitePress, Items.coal);
         if(!team.data().plans.isEmpty()){
             return true;
         }
@@ -79,14 +80,14 @@ public final class ProcessingComponent implements EconomyComponent {
             if(!SimpleBrain.canAfford(team, SMELTER_BUDGET_COPPER)){
                 return false;
             }
-            SimpleBrain.Box lane = SimpleBrain.laneNearCore(team, Items.sand, coreBox,
-                    CORE_GAP, LANE_RANGE);
-            if(lane == null){
-                return false;
+            for(SimpleBrain.Box lane : SimpleBrain.lanesNearCore(team, Items.sand, coreBox,
+                    CORE_GAP, LANE_RANGE, 6)){
+                if(SimpleBrain.placeStructureNear(team, lane, coreBox, Blocks.siliconSmelter,
+                        CORE_GAP, 1, BELT_GAP)){
+                    return true;
+                }
             }
-            SimpleBrain.placeStructureNear(team, lane, coreBox, Blocks.siliconSmelter,
-                    CORE_GAP, 1, BELT_GAP);
-            return !team.data().plans.isEmpty();
+            return false;
         }
         if(!SimpleBrain.hasInput(team, coreBox, Items.silicon)){
             SimpleBrain.connectStructures(team, Blocks.siliconSmelter, coreBox);
@@ -94,11 +95,14 @@ public final class ProcessingComponent implements EconomyComponent {
                 return true;
             }
         }
-        for(Item item : new Item[]{Items.sand, Items.coal}){
-            SimpleBrain.feedStructure(team, Blocks.siliconSmelter, item);
-            if(!team.data().plans.isEmpty()){
-                return true;
-            }
+        // 沙线是熔炉专属：分不到就开新线；煤是共用料，只从附近矿线分。
+        SimpleBrain.feedStructure(team, Blocks.siliconSmelter, Items.sand);
+        if(!team.data().plans.isEmpty()){
+            return true;
+        }
+        SimpleBrain.feedStructureNearby(team, Blocks.siliconSmelter, Items.coal);
+        if(!team.data().plans.isEmpty()){
+            return true;
         }
         return false;
     }

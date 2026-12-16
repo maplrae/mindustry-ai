@@ -147,8 +147,8 @@ public final class SimpleBrain {
      * （Maze 实测 4 台铜钻塞满、带上积 137 个铜）。所以并入点单独限一个小数字。
      */
     private static final int BELT_JOIN_DRILLS = 4;
-    /** 从已有主干分线时，最远在多远的主干格上建路由器。 */
-    private static final int BELT_BRANCH_RADIUS = 16;
+    /** 从已有主干分线时，最远在多远的主干格上建路由器（熔炉常在核心对面，16 格不够）。 */
+    private static final int BELT_BRANCH_RADIUS = 24;
     /** 分线支线最多几格。 */
     private static final int BELT_BRANCH_MAX = 12;
     /**
@@ -2775,8 +2775,20 @@ public final class SimpleBrain {
      */
     static @Nullable Box laneNearCore(Team team, Item item, Box coreBox,
                                       int minDistance, int maxDistance) {
-        Box best = null;
-        int bestDistance = Integer.MAX_VALUE;
+        Seq<Box> lanes = lanesNearCore(team, item, coreBox, minDistance, maxDistance, 1);
+        return lanes.isEmpty() ? null : lanes.first();
+    }
+
+    /**
+     * 按离核心的距离排好序的矿线格子（最多 maxCount 个）。
+     *
+     * 只返回最近的 1 格时，如果那一格旁边刚好被别的带子占满，工厂就永远放不下去；
+     * 组件可以顺着列表往后试。
+     */
+    static Seq<Box> lanesNearCore(Team team, Item item, Box coreBox,
+                                  int minDistance, int maxDistance, int maxCount) {
+        Seq<Box> lanes = new Seq<>(maxCount);
+        Seq<Integer> distances = new Seq<>(maxCount);
 
         for(Building building : team.data().buildings){
             if(building.team != team || building.block != Blocks.conveyor){
@@ -2787,14 +2799,27 @@ public final class SimpleBrain {
             }
 
             int distance = distanceTo(building.tile.x, building.tile.y, coreBox);
-            if(distance < minDistance || distance > maxDistance || distance >= bestDistance){
+            if(distance < minDistance || distance > maxDistance){
                 continue;
             }
-            bestDistance = distance;
-            best = box(building.tile.x, building.tile.y, Blocks.conveyor);
+
+            // 按距离插入，保持列表有序。
+            int at = 0;
+            while(at < distances.size && distances.get(at) <= distance){
+                at++;
+            }
+            if(at >= maxCount){
+                continue;
+            }
+            distances.insert(at, distance);
+            lanes.insert(at, box(building.tile.x, building.tile.y, Blocks.conveyor));
+            if(lanes.size > maxCount){
+                lanes.remove(lanes.size - 1);
+                distances.remove(distances.size - 1);
+            }
         }
 
-        return best;
+        return lanes;
     }
 
     /** 离参考建筑最近的、运这种矿的已建成传送带格子（不超过 maxDistance 格）。 */
@@ -3054,6 +3079,20 @@ public final class SimpleBrain {
         }
         mineInputLine(team, block, item);
         return !hasMissingInput(team, block, item);
+    }
+
+    /**
+     * 只在建筑附近找同物品矿线分线，分不到就返回 false。
+     *
+     * 共用料（煤）用这个：主干已经有一条煤线时，再为每台机器单开一条煤线
+     * 会重复吃铜，不如等附近能分线。
+     */
+    static boolean feedStructureNearby(Team team, Block block, Item item) {
+        Box target = structureMissingInput(team, block, item);
+        if(target == null){
+            return true;
+        }
+        return branchFromBelt(team, item, target);
     }
 
     /**
