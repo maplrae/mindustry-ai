@@ -36,8 +36,18 @@ public final class OrderExecutor {
     /** 指令位置量化精度，位置没变不重复下发。 */
     private static final float COMMAND_GRID = 16f;
 
-    private static final HashMap<Integer, Long> sent = new HashMap<>();
+    /**
+     * 已下发的指令缓存：单位 id →（位置 key + 当时那条指令对象）。
+     *
+     * 必须把指令对象一起记下来：只记位置 key 时，取消后再对同一位置下达一条新指令
+     * 会因为 key 相同被挡住（位置按 16px 量化，很容易撞上），单位收不到新指令。
+     * 指令对象不同就重新下发；同一对象持续有效时不重复下发。
+     */
+    private static final HashMap<Integer, SentCommand> sent = new HashMap<>();
     private static final Vec2 temporary = new Vec2();
+
+    private record SentCommand(long key, Order order) {
+    }
 
     private OrderExecutor() {
     }
@@ -67,6 +77,12 @@ public final class OrderExecutor {
             }
             Order order = OrderBus.current(team.id, i, now);
             if (order == null || order.type == Order.Type.STANCE) {
+                if (order == null) {
+                    // 指令已取消或过期：清掉这队的下发缓存，之后同位置的新指令才能生效。
+                    for (Integer id : squad.units()) {
+                        sent.remove(id);
+                    }
+                }
                 continue;
             }
             applySquad(team, squad, order, enemyCore);
@@ -180,8 +196,8 @@ public final class OrderExecutor {
         }
 
         long key = commandKey(order.type.ordinal(), x, y);
-        Long previous = sent.get(unit.id);
-        if (previous != null && previous.longValue() == key) {
+        SentCommand previous = sent.get(unit.id);
+        if (previous != null && previous.key() == key && previous.order() == order) {
             return;
         }
 
@@ -191,7 +207,7 @@ public final class OrderExecutor {
         } else if (targetUnit != null) {
             command.commandTarget(targetUnit, false);
         }
-        sent.put(unit.id, key);
+        sent.put(unit.id, new SentCommand(key, order));
     }
 
     /**

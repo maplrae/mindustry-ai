@@ -51,6 +51,16 @@ public final class AllyOrders {
             }
         }
 
+        // 排队中的计划也算数量：只数已建成建筑时，每次调用都会再排一台，
+        // 钻机还没建好就把核心铜和计划队列都预支出去了。
+        for (mindustry.game.Teams.BlockPlan plan : team.data().plans) {
+            if (plan.block == Blocks.mechanicalDrill || plan.block == Blocks.pneumaticDrill) {
+                drills++;
+            } else if (plan.block == Blocks.mender) {
+                menders++;
+            }
+        }
+
         if (menders < MAX_MENDERS && damaged >= DAMAGED_THRESHOLD) {
             queueMender(team, core);
         }
