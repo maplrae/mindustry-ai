@@ -59,6 +59,13 @@ public final class LayoutPlanner {
         public int rotation;
         /** 额外通行代价：走过有价值的其它矿时加价，让线路尽量绕开。 */
         public int penalty;
+        /**
+         * 这一格的传送带能不能在交点换成交叉器。
+         *
+         * 只有“直行”的传送带可以：交叉器把物品从来源方向的对面送出，
+         * 拐弯或侧面进料的传送带换成交叉器会把原有物流送错方向、整条线堵死。
+         */
+        public boolean crossable = true;
 
         Cell copy() {
             Cell cell = new Cell();
@@ -66,6 +73,7 @@ public final class LayoutPlanner {
             cell.item = item;
             cell.rotation = rotation;
             cell.penalty = penalty;
+            cell.crossable = crossable;
             return cell;
         }
     }
@@ -111,6 +119,14 @@ public final class LayoutPlanner {
                 cell.kind = BELT;
                 cell.item = item;
                 cell.rotation = rotation;
+            }
+        }
+
+        /** 标记这一格传送带能不能在交点换成交叉器（见 {@link Cell#crossable}）。 */
+        public void crossable(int x, int y, boolean value) {
+            Cell cell = at(x, y);
+            if (cell != null) {
+                cell.crossable = value;
             }
         }
 
@@ -295,6 +311,11 @@ public final class LayoutPlanner {
                     if (!allowJunction) {
                         continue;
                     }
+                    // 只有直行的传送带才能在交点换成交叉器：拐弯或侧面进料的带子换成交叉器
+                    // 会把原有物流送错方向、整条线堵死（实测堵到核心 0 铜）。
+                    if (!next.crossable) {
+                        continue;
+                    }
                     // 不要贴着已有交叉器再交叉：一连串交叉器会把一条主干切碎，
                     // 支线再也找不到“干净的传送带格”来分线（实测煤线被切成一串交叉器）。
                     if (nearJunction(board, nx, ny)) {
@@ -388,7 +409,7 @@ public final class LayoutPlanner {
             return;
         }
         // 不允许交叉时，任何传送带都不能作为起点；交叉器则永远不碰。
-        if (cell.kind == BELT && !allowJunction) {
+        if (cell.kind == BELT && (!allowJunction || !cell.crossable)) {
             return;
         }
         if (cell.kind == JUNCTION) {

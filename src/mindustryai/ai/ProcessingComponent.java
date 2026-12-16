@@ -24,6 +24,8 @@ public final class ProcessingComponent implements EconomyComponent {
     private static final int LANE_RANGE = 30;
     /** 工厂贴着矿线放，最多离带子几格；放宽到 3 格，沙线旁常被别的带子挤满。 */
     private static final int BELT_GAP = 3;
+    /** 熔炉要的两种料（沙、煤）两条矿线之间最多隔几格，才算“交汇处”。 */
+    private static final int PAIR_GAP = 12;
     /** 压机预算：75 铜 + 30 铅，再加一条出料线；比熔炉先开工。 */
     private static final int PRESS_BUDGET_COPPER = 90;
     /** 熔炉预算：30 铜 + 25 铅，再加出料线和沙线。 */
@@ -75,10 +77,17 @@ public final class ProcessingComponent implements EconomyComponent {
             return true;
         }
 
-        // 硅熔炉：贴着离核心最近的沙线放，煤再就近分线/接新线。
+        // 硅熔炉：优先放在沙线/煤线交汇处（两路料都能短距离分线），
+        // 找不到交汇点时退回“贴沙线”，煤线允许新开。
         if(SimpleBrain.structureBox(team, Blocks.siliconSmelter) == null){
             if(!SimpleBrain.canAfford(team, SMELTER_BUDGET_COPPER)){
                 return false;
+            }
+            SimpleBrain.Box paired = SimpleBrain.pairedLane(team, Items.sand, Items.coal,
+                    coreBox, CORE_GAP, LANE_RANGE, PAIR_GAP);
+            if(paired != null && SimpleBrain.placeStructureNear(team, paired, coreBox,
+                    Blocks.siliconSmelter, CORE_GAP, 1, BELT_GAP)){
+                return true;
             }
             for(SimpleBrain.Box lane : SimpleBrain.lanesNearCore(team, Items.sand, coreBox,
                     CORE_GAP, LANE_RANGE, 6)){

@@ -1960,6 +1960,9 @@ public final class SimpleBrain {
                 Item carried = BeltLedger.itemAt(team, building.tile.x, building.tile.y);
                 if(carried != null){
                     board.belt(building.tile.x, building.tile.y, carried.name, building.rotation);
+                    board.crossable(building.tile.x, building.tile.y,
+                            straightCrossable(team, building.tile.x, building.tile.y,
+                                    building.rotation));
                 }
             }else if(building.block == Blocks.junction){
                 board.junction(building.tile.x, building.tile.y);
@@ -1973,6 +1976,8 @@ public final class SimpleBrain {
                     board.block(plan.x, plan.y);
                 }else{
                     board.belt(plan.x, plan.y, planned.name, plan.rotation);
+                    board.crossable(plan.x, plan.y,
+                            straightCrossable(team, plan.x, plan.y, plan.rotation));
                 }
             }else if(plan.block == Blocks.junction){
                 board.junction(plan.x, plan.y);
@@ -2820,6 +2825,22 @@ public final class SimpleBrain {
         }
 
         return lanes;
+    }
+
+    /**
+     * 找一对互相靠近的两种矿线（比如沙线和煤线），返回第一种矿线的格子。
+     *
+     * 熔炉要沙 + 煤两路料：只贴着沙线放，煤线可能在核心另一侧、支线接不过去；
+     * 放在两条线交汇的地方，两路都能短距离分线。
+     */
+    static @Nullable Box pairedLane(Team team, Item first, Item second, Box coreBox,
+                                    int minDistance, int maxDistance, int maxGap) {
+        for(Box lane : lanesNearCore(team, first, coreBox, minDistance, maxDistance, 8)){
+            if(laneNear(team, second, lane, maxGap) != null){
+                return lane;
+            }
+        }
+        return null;
     }
 
     /** 离参考建筑最近的、运这种矿的已建成传送带格子（不超过 maxDistance 格）。 */
@@ -4205,7 +4226,11 @@ public final class SimpleBrain {
                 }
                 // 传送带改交叉器：同物品是汇流，异物品是直行穿越；两种情况都由布局规划器
                 // 保证“穿过时直行”，落地这里只负责把计划换成交叉器。
+                // 只允许在直行带子上换：拐角/侧面进料的带子换成交叉器会把物流送错方向。
                 if(step.junction && existing.block == Blocks.conveyor){
+                    if(!straightCrossable(team, step.x, step.y, existing.rotation)){
+                        return false;
+                    }
                     continue;
                 }
                 if(existing.block == Blocks.conveyor
@@ -4222,7 +4247,8 @@ public final class SimpleBrain {
             // 已建成的传送带：只有“在交点改交叉器”才能动它，其它情况不能改方向。
             Building built = Vars.world.build(step.x, step.y);
             if(built != null && built.team == team && built.block == Blocks.conveyor){
-                if(!step.junction || !canQueue(team, Blocks.junction, step.x, step.y, 0)){
+                if(!step.junction || !canQueue(team, Blocks.junction, step.x, step.y, 0)
+                        || !straightCrossable(team, step.x, step.y, built.rotation)){
                     return false;
                 }
                 continue;
@@ -4277,6 +4303,48 @@ public final class SimpleBrain {
         }
 
         return false;
+    }
+
+    /**
+     * 这一格传送带是不是“直行”——能在交点安全换成交叉器。
+     *
+     * 交叉器只把物品从来源方向的对面送出；如果这一格是拐弯的，或者左右/正面还有别的
+     * 带子、钻机往里倒料，换成交叉器就会把原有物流送错方向、整条线堵死
+     * （实测 Fork 上把沙线拐角换成交叉器后，核心铜 0、四个铜钻全 10/10 塞满）。
+     *
+     * 所以只有“后面是同向传送带、其余三面没有别的来源”的格子才算直行。
+     */
+    private static boolean straightCrossable(Team team, int x, int y, int rotation) {
+        int back = (rotation + 2) % 4;
+        int bx = x + d4x(back), by = y + d4y(back);
+        Integer up = builtBeltRotation(team, bx, by);
+        if(up == null || up != rotation){
+            return false;
+        }
+
+        for(int d = 0; d < 4; d++){
+            if(d == back){
+                continue;
+            }
+            int nx = x + d4x(d), ny = y + d4y(d);
+
+            Integer neighbor = builtBeltRotation(team, nx, ny);
+            if(neighbor != null){
+                // 邻格带子朝这格倒料：换成交叉器会被送错方向。
+                if(nx + d4x(neighbor) == x && ny + d4y(neighbor) == y){
+                    return false;
+                }
+                continue;
+            }
+
+            Building building = Vars.world.build(nx, ny);
+            if(building != null && building.team == team
+                    && building.block.group == BlockGroup.drills){
+                // 钻机会往任意相邻格倒料，换成交叉器后方向不受控。
+                return false;
+            }
+        }
+        return true;
     }
 
     /** 已建成的本队传送带朝向；没有就返回 null。 */
