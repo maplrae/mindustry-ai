@@ -2553,11 +2553,73 @@ public final class SimpleBrain {
 
         // 贴着路由器也算有输入，前提是路由器自己已经接上这种料线。
         for(Box hub : hubBoxes(team)){
-            if(touches(box, hub) && directConveyorInputCount(team, hub, item) > 0){
+            if(touches(box, hub) && hubFed(team, hub, item)){
                 return 1;
             }
         }
         return 0;
+    }
+
+    /**
+     * 路由器有没有接上料。
+     *
+     * 路由器四面都能收料，所以不看朝向：相邻传送带或交叉器（交叉器再往前一格）
+     * 只要台账里是这种物品就算接上了。之前只认“朝内的传送带”，
+     * 被交叉器喂的路由器认不出来，于是一轮又一轮往后面继续分支，
+     * 把煤线连续换成一串路由器（实测 140,46 / 141,46 / 142,46 三个路由器）。
+     */
+    private static boolean hubFed(Team team, Box hub, @Nullable Item item) {
+        if(directConveyorInputCount(team, hub, item) > 0){
+            return true;
+        }
+
+        for(int x = hub.x0 - 1; x <= hub.x1 + 1; x++){
+            for(int y = hub.y0 - 1; y <= hub.y1 + 1; y++){
+                if(x >= hub.x0 && x <= hub.x1 && y >= hub.y0 && y <= hub.y1){
+                    continue;
+                }
+                if(!adjacentTo(x, y, hub)){
+                    continue;
+                }
+                if(conveyorCarriesAt(team, x, y, item)){
+                    return true;
+                }
+                // 交叉器不记物品：看它对面再来一格。
+                Building built = Vars.world.build(x, y);
+                boolean junction = (built != null && built.team == team && built.block == Blocks.junction)
+                        || (plannedAt(team, x, y) != null && plannedAt(team, x, y).block == Blocks.junction);
+                if(junction){
+                    int ox = x + (x - centerX(hub)), oy = y + (y - centerY(hub));
+                    if(conveyorCarriesAt(team, ox, oy, item)){
+                        return true;
+                    }
+                }
+            }
+        }
+        return false;
+    }
+
+    /** 这一格是不是紧贴盒子边框。 */
+    private static boolean adjacentTo(int x, int y, Box box) {
+        int dx = Math.max(0, Math.max(box.x0 - x, x - box.x1));
+        int dy = Math.max(0, Math.max(box.y0 - y, y - box.y1));
+        return Math.max(dx, dy) == 1 && (dx == 0 || dy == 0);
+    }
+
+    /** 这一格（已建成或计划中的传送带）台账里是不是运这种物品。 */
+    private static boolean conveyorCarriesAt(Team team, int x, int y, @Nullable Item item) {
+        if(item == null){
+            return false;
+        }
+        Building built = Vars.world.build(x, y);
+        if(built != null && built.team == team && built.block == Blocks.conveyor){
+            return BeltLedger.itemAt(team, x, y) == item;
+        }
+        BlockPlan plan = plannedAt(team, x, y);
+        if(plan != null && plan.block == Blocks.conveyor){
+            return BeltLedger.itemAt(team, x, y) == item;
+        }
+        return false;
     }
 
     /** 只统计直接朝目标输入的传送带，不递归路由器。 */
@@ -3017,6 +3079,11 @@ public final class SimpleBrain {
 
         int cx = centerX(target);
         int cy = centerY(target);
+        // 分不出来时给出原因（每 30 秒最多记一次），否则只能看到“石墨一直是 0”。
+        int lanesSeen = 0;
+        String failNote = null;
+        boolean tooLong = false;
+        boolean rejected = false;
 
         for(int radius = 1; radius <= BELT_BRANCH_RADIUS; radius++){
             for(int dx = -radius; dx <= radius; dx++){
@@ -3034,6 +3101,7 @@ public final class SimpleBrain {
                     if(built == null || built.team != team || built.block != Blocks.conveyor){
                         continue;
                     }
+                    lanesSeen++;
 
                     Box hub = box(bx, by, Blocks.router);
 
@@ -3055,8 +3123,16 @@ public final class SimpleBrain {
                     if(plan == null){
                         return false;
                     }
-                    if(!plan.ok || plan.length > BELT_BRANCH_MAX
-                            || !canApplyConveyorPlan(team, item, plan)){
+                    if(!plan.ok){
+                        failNote = plan.note;
+                        continue;
+                    }
+                    if(plan.length > BELT_BRANCH_MAX){
+                        tooLong = true;
+                        continue;
+                    }
+                    if(!canApplyConveyorPlan(team, item, plan)){
+                        rejected = true;
                         continue;
                     }
 
@@ -3077,6 +3153,16 @@ public final class SimpleBrain {
                     return true;
                 }
             }
+        }
+
+        if(linkWarnTimer.get(0, 30f)){
+            String reason = lanesSeen == 0 ? "半径 " + BELT_BRANCH_RADIUS + " 内没有已建成的" + item.name + "带子"
+                    : failNote != null ? "布线失败：" + failNote
+                    : tooLong ? "支线超过 " + BELT_BRANCH_MAX + " 格"
+                    : rejected ? "计划校验不通过"
+                    : "路由器/支线下单失败";
+            Log.warn("[mindustry-ai] @ @ 从主干分线失败：@（扫描到 @ 格带子）",
+                    team.name, item.name, reason, lanesSeen);
         }
         return false;
     }
