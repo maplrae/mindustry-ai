@@ -28,8 +28,10 @@ public final class ProcessingComponent implements EconomyComponent {
     private static final int PAIR_GAP = 12;
     /** 压机预算：75 铜 + 30 铅，再加一条出料线；比熔炉先开工。 */
     private static final int PRESS_BUDGET_COPPER = 90;
+    private static final int PRESS_BUDGET_LEAD = 30;
     /** 熔炉预算：30 铜 + 25 铅，再加出料线和沙线。 */
     private static final int SMELTER_BUDGET_COPPER = 50;
+    private static final int SMELTER_BUDGET_LEAD = 25;
 
     @Override
     public String name() {
@@ -51,7 +53,9 @@ public final class ProcessingComponent implements EconomyComponent {
 
         // 石墨压机：贴着离核心最近的煤矿线放（预算比熔炉低，先开工）。
         if(SimpleBrain.structureBox(team, Blocks.graphitePress) == null){
-            if(SimpleBrain.canAfford(team, PRESS_BUDGET_COPPER)){
+            // 造价里铅也要查：只够铜时排上计划会因缺铅永远开不了工，占住队列把别的组件一起挡住。
+            if(SimpleBrain.canAfford(team, PRESS_BUDGET_COPPER)
+                    && SimpleBrain.coreStock(team, Items.lead) >= PRESS_BUDGET_LEAD){
                 // 顺着最近的几格煤矿线挨个试：某一格旁边被占满不代表整条线都放不下。
                 // avoidTransport=true：工厂四周不贴别的带子/路由器，避免产物被 dump 进矿线。
                 for(SimpleBrain.Box lane : SimpleBrain.lanesNearCore(team, Items.coal, coreBox,
@@ -81,7 +85,8 @@ public final class ProcessingComponent implements EconomyComponent {
         // 硅熔炉：优先放在“贴着发电机 + 贴着沙线”的位置；发电机旁被占满/离沙线太远时，
         // 贴着沙线放并用电力节点接电。煤是共用料，允许之后从附近煤矿线分线。
         if(SimpleBrain.structureBox(team, Blocks.siliconSmelter) == null){
-            if(!SimpleBrain.canAfford(team, SMELTER_BUDGET_COPPER)){
+            if(!SimpleBrain.canAfford(team, SMELTER_BUDGET_COPPER)
+                    || SimpleBrain.coreStock(team, Items.lead) < SMELTER_BUDGET_LEAD){
                 return false;
             }
             if(SimpleBrain.placePoweredStructure(team, Blocks.siliconSmelter, coreBox,
