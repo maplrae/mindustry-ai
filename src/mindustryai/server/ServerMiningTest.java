@@ -2,6 +2,7 @@ package mindustryai.server;
 
 import arc.Core;
 import arc.Events;
+import arc.math.Mathf;
 import arc.util.Log;
 import arc.util.Time;
 import mindustry.Vars;
@@ -12,6 +13,8 @@ import mindustry.game.Team;
 import mindustry.game.Teams.BlockPlan;
 import mindustry.gen.Building;
 import mindustry.gen.Unit;
+import mindustry.type.Item;
+import mindustry.world.Tile;
 import mindustry.world.blocks.production.Drill.DrillBuild;
 import mindustryai.act.Actuator;
 import mindustryai.ai.SimpleBrain;
@@ -51,6 +54,15 @@ public final class ServerMiningTest {
     public static void install() {
         if (!ENABLED) {
             return;
+        }
+        // 随机图（Fork/Maze/Fortress 的矿脉是加载时随机撒的）默认每局都不一样，
+        // 没法判断一次改动是变好还是运气好。指定种子时在启动最早期就固定 Mathf.rand，
+        // 地图过滤器的 randomize() 也用它，同一张图就能复现同一份矿脉。
+        String seedValue = System.getProperty("mindustryai.test.seed", "");
+        if (!seedValue.isBlank()) {
+            long seed = Long.parseLong(seedValue.trim());
+            Mathf.rand.setSeed(seed);
+            Log.info("[aimining] 固定随机种子 @", seed);
         }
         Events.run(Trigger.update, ServerMiningTest::update);
         Log.info("[aimining] 服务器采矿测试已安装（-Dmindustryai.serverTest=true）");
@@ -100,6 +112,7 @@ public final class ServerMiningTest {
         lastSand = 0;
 
         Log.info("[aimining] start team=@ map=@", team.name, Vars.state.map.plainName());
+        logOres();
         sample("start");
     }
 
@@ -129,6 +142,42 @@ public final class ServerMiningTest {
             Log.info("[aimining] done realSeconds=@", Math.round((now - startedAt) / 1e9));
             System.exit(0);
         }
+    }
+
+    /** 打印核心附近与全图的矿格数量，用来核对固定种子是否复现、以及远矿分布。 */
+    private static void logOres() {
+        if (team == null || team.core() == null) {
+            return;
+        }
+        int cx = team.core().tile.x;
+        int cy = team.core().tile.y;
+        Item[] ores = {Items.copper, Items.lead, Items.coal, Items.sand};
+        int[] near = new int[ores.length];
+        int[] total = new int[ores.length];
+        for (int x = 0; x < Vars.world.width(); x++) {
+            for (int y = 0; y < Vars.world.height(); y++) {
+                Tile tile = Vars.world.tile(x, y);
+                if (tile == null) {
+                    continue;
+                }
+                Item drop = tile.drop();
+                if (drop == null) {
+                    continue;
+                }
+                for (int i = 0; i < ores.length; i++) {
+                    if (ores[i] != drop) {
+                        continue;
+                    }
+                    total[i]++;
+                    if (Math.max(Math.abs(x - cx), Math.abs(y - cy)) <= 130) {
+                        near[i]++;
+                    }
+                    break;
+                }
+            }
+        }
+        Log.info("[aimining] ores near130 cu=@ pb=@ coal=@ sand=@ | total cu=@ pb=@ coal=@ sand=@",
+                near[0], near[1], near[2], near[3], total[0], total[1], total[2], total[3]);
     }
 
     private static void sample(String tag) {

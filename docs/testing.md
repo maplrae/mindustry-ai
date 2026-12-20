@@ -63,6 +63,11 @@
     ```
     实测：Fork 150 秒 10 台钻机（铜 4/铅 2/煤 2/沙 2）、铜 107/铅 71/煤 84/沙 79；Maze 180 秒压机建成（出料线 4 格）、石墨 2、熔炉已排。日志里应能看到 `belt-join`（钻机共用主干）、`从主干分线：路由器 … 支线 N 格`（在传送带格上建路由器分线）和 `belt-junction`（传送带经过传送带时在交点换成交叉器）。
 39. **0.6.11 组件开关**：三个下游组件各自独立（`PROCESSING_ENABLED` / `POWER_ENABLED` / `KILN_ENABLED`，默认都开）。单独关掉某个后，其余组件应照常工作；关掉发电时窑炉不应开工（没电）。所有下游组件都要等 `MiningComponent.satisfied` 和核心铜预算，所以早期几十秒看不到加工建筑是正常的；如果核心铜一路贴 0 或 `plans` 长期挂着几十格带子，说明有组件插队或线成环。
+40. **0.6.11 固定矿脉种子**：Fork/Maze/Fortress 的矿是加载时随机撒的，单局波动大。加 `-Seed N` 固定 `Mathf.rand`，同一张图可以复现同一份矿脉：
+    ```powershell
+    .\server-test.ps1 -Map Maze -MapFile ".tools/Mindustry-git/core/assets/maps/default/maze.msav" -Seconds 150 -Seed 42
+    ```
+    启动日志会多出 `固定随机种子 42` 和 `[aimining] ores near130 cu=.. pb=.. coal=.. sand=.. | total ...`。同一张图、同一个种子跑两次，`ores` 行应完全相同；对比改动效果时固定种子跑，判断整体趋势时再换几个种子取平均。Maze 种子 42 可当回归用例（180 秒）：应看到 12 台钻机（铜 4/铅 2/煤 4/沙 2）、四种矿都有产出（沙约 100）、`heldCu` 个位数、压机/发电机/熔炉已建且硅 > 0（约 8）；若铜或沙为 0，先查传送带桥是否盖了已有带子（`bridgePlaceable`）以及成环检测对交叉器步骤的方向（`beltLoops`）；若熔炉有电有沙但硅 0，查煤分线是否走不通（`ProcessingComponent` 的 `COAL_FALLBACK_ROUNDS` 兜底）。
 
 ---
 

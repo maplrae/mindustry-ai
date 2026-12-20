@@ -1243,12 +1243,16 @@ public final class SimpleBrain {
 
         List<MiningField.Site> candidates = collectDrillSites(team, item, target, drill, minOre,
                 mode, count, radius);
-        List<MiningField.Site> selected = MiningField.select(candidates, count, drill.size);
+        // 多选几个候选：排第一的位置布线可能被墙/已有带子挡住（Maze 走廊很窄），
+        // 只试一个的话会把其它能接上的矿点全部错过，每轮都撞同一堵墙。
+        int want = Math.max(count, 4);
+        List<MiningField.Site> selected = MiningField.select(candidates, want, drill.size);
 
         int placed = 0;
         int attempts = 0;
         for(MiningField.Site site : selected){
-            if(attempts++ >= MAX_CHAIN_ATTEMPTS || team.data().plans.size >= PLAN_LIMIT){
+            if(placed >= count || attempts++ >= MAX_CHAIN_ATTEMPTS
+                    || team.data().plans.size >= PLAN_LIMIT){
                 break;
             }
 
@@ -1378,7 +1382,8 @@ public final class SimpleBrain {
             }
 
             // 候选够挑就收工：放宽到 60 格时整圈整圈扫下来很贵，够 count 台钻机用就行。
-            if(candidates.size() >= count * 8){
+            // 至少留 24 个候选，给最多 4 个的距离修正和布线失败留替换余地。
+            if(candidates.size() >= Math.max(count * 8, 24)){
                 break;
             }
         }
@@ -1847,6 +1852,13 @@ public final class SimpleBrain {
     }
 
     private static boolean bridgePlaceable(Team team, int x, int y) {
+        // 桥不能盖在已有建筑上：Build.validPlaceIgnoreUnits 允许同组替换，
+        // 把传送带格换成桥会截断那条线。Maze 实测压机出料桥 (106,82)->(110,82)
+        // 覆盖了铜线进核心的最后一格：四台铜钻全 10/10、带上积压 76 铜、核心铜 0，
+        // AI 没钱再铺任何线，整局卡死。
+        if(Vars.world.build(x, y) != null){
+            return false;
+        }
         return Build.validPlaceIgnoreUnits(Blocks.itemBridge, team, x, y, 0, true, true)
                 && !Actuator.overlapsPlanned(team, Blocks.itemBridge, x, y);
     }
@@ -5128,8 +5140,28 @@ public final class SimpleBrain {
         }
 
         HashMap<Integer, Integer> planned = new HashMap<>();
-        for(LayoutPlanner.Step step : plan.steps){
-            planned.put(GridPathfinder.pack(step.x, step.y), step.rotation);
+        for(int i = 0; i < plan.steps.size(); i++){
+            LayoutPlanner.Step step = plan.steps.get(i);
+            int dir = step.rotation;
+            // 交叉器格在规划器里 rotation 固定为 0（交叉器没有固定朝向），
+            // 沿下游走时必须用路径实际行进方向（上一格指向这一格；终点交叉器就是进目标的方向）。
+            // 原来直接拿 0（向东）走：穿过东西向旧带子时会先向东、再沿旧带子向西走回交叉器，
+            // 被误判成成环，Maze 上所有要穿过铜线的沙线都被拦下，沙一直 0。
+            if(step.junction){
+                int travel = -1;
+                if(i > 0){
+                    LayoutPlanner.Step prev = plan.steps.get(i - 1);
+                    travel = pathDirection(prev.x, prev.y, step.x, step.y);
+                }
+                if(travel < 0 && i + 1 < plan.steps.size()){
+                    LayoutPlanner.Step next = plan.steps.get(i + 1);
+                    travel = pathDirection(step.x, step.y, next.x, next.y);
+                }
+                if(travel >= 0){
+                    dir = travel;
+                }
+            }
+            planned.put(GridPathfinder.pack(step.x, step.y), dir);
         }
 
         for(LayoutPlanner.Step start : plan.steps){
@@ -5211,6 +5243,16 @@ public final class SimpleBrain {
             return (int)plan.rotation;
         }
         return null;
+    }
+
+    /** 从 (x1,y1) 到相邻格 (x2,y2) 的方向；不相邻返回 -1。 */
+    private static int pathDirection(int x1, int y1, int x2, int y2) {
+        for(int d = 0; d < 4; d++){
+            if(d4x(d) == x2 - x1 && d4y(d) == y2 - y1){
+                return d;
+            }
+        }
+        return -1;
     }
 
     private static int d4x(int dir) {

@@ -4,6 +4,7 @@ param(
     [string]$Team = "sharded",
     [int]$Seconds = 120,
     [int]$BuildSpeed = 8,
+    [long]$Seed = -1,
     [switch]$Dump,
     [string]$ServerJar = "D:\Downloads\server-release.jar"
 )
@@ -44,19 +45,26 @@ Copy-Item $mapFile "$dir\config\maps\" -Force
 
 Write-Host "服务器：$serverJar"
 Write-Host "地图：$Map（$mapFile）"
-Write-Host "队伍：$Team，测试时长：${Seconds}s，建造倍速：$BuildSpeed"
+Write-Host "队伍：$Team，测试时长：${Seconds}s，建造倍速：$BuildSpeed，种子：$(if($Seed -ge 0){ $Seed }else{ '随机' })"
+
+# 随机图的矿脉每次加载都不一样；-Seed N 固定 Mathf.rand 让同一张图复现同一份矿脉。
+$jvmArgs = @(
+    "-Dfile.encoding=UTF-8",
+    "-Dmindustryai.serverTest=true",
+    "-Dmindustryai.test.team=$Team",
+    "-Dmindustryai.test.seconds=$Seconds",
+    "-Dmindustryai.test.buildSpeed=$BuildSpeed",
+    "-Dmindustryai.test.dump=$($Dump.IsPresent.ToString().ToLower())"
+)
+if($Seed -ge 0){
+    $jvmArgs += "-Dmindustryai.test.seed=$Seed"
+}
 
 # 服务器的数据目录固定是「当前工作目录/config」，所以必须在临时目录里启动，
 # 否则它会去读项目根目录下的 config，找不到地图和 mod。
 Push-Location $dir
 try{
-    & java "-Dfile.encoding=UTF-8" `
-        "-Dmindustryai.serverTest=true" `
-        "-Dmindustryai.test.team=$Team" `
-        "-Dmindustryai.test.seconds=$Seconds" `
-        "-Dmindustryai.test.buildSpeed=$BuildSpeed" `
-        "-Dmindustryai.test.dump=$($Dump.IsPresent.ToString().ToLower())" `
-        -jar $serverJar "host $Map survival" *> "$dir\server.log"
+    & java @jvmArgs -jar $serverJar "host $Map survival" *> "$dir\server.log"
     $exit = $LASTEXITCODE
 }finally{
     Pop-Location

@@ -32,6 +32,10 @@ public final class ProcessingComponent implements EconomyComponent {
     /** 熔炉预算：30 铜 + 25 铅，再加出料线和沙线。 */
     private static final int SMELTER_BUDGET_COPPER = 50;
     private static final int SMELTER_BUDGET_LEAD = 25;
+    /** 熔炉缺煤、附近矿线连续这么多轮分不出来时，才允许另开一条煤线。 */
+    private static final int COAL_FALLBACK_ROUNDS = 20;
+    /** 熔炉煤分线连续失败轮数；换地图/熔炉不存在/接上煤时清零。 */
+    private static int smelterCoalStall;
 
     @Override
     public String name() {
@@ -85,6 +89,7 @@ public final class ProcessingComponent implements EconomyComponent {
         // 硅熔炉：优先放在“贴着发电机 + 贴着沙线”的位置；发电机旁被占满/离沙线太远时，
         // 贴着沙线放并用电力节点接电。煤是共用料，允许之后从附近煤矿线分线。
         if(SimpleBrain.structureBox(team, Blocks.siliconSmelter) == null){
+            smelterCoalStall = 0;
             if(!SimpleBrain.canAfford(team, SMELTER_BUDGET_COPPER)
                     || SimpleBrain.coreStock(team, Items.lead) < SMELTER_BUDGET_LEAD){
                 return false;
@@ -101,12 +106,20 @@ public final class ProcessingComponent implements EconomyComponent {
                 return true;
             }
         }
-        // 沙线是熔炉专属：分不到就开新线；煤是共用料，只从附近矿线分。
+        // 沙线是熔炉专属：分不到就开新线；煤是共用料，优先从附近矿线分。
         SimpleBrain.feedStructure(team, Blocks.siliconSmelter, Items.sand);
         if(!team.data().plans.isEmpty()){
             return true;
         }
-        SimpleBrain.feedStructureNearby(team, Blocks.siliconSmelter, Items.coal);
+        // 附近煤矿线可能就在 12 格内却走不通（Maze 实测煤带贴着核心，被核心/别的矿线
+        // 围住，扫描到 2 格煤带但“没有可行路线”），只分线的话熔炉永远缺煤、硅 0。
+        // 连续失败若干轮后允许像沙线一样另开一条煤线。
+        if(SimpleBrain.feedStructureNearby(team, Blocks.siliconSmelter, Items.coal)){
+            smelterCoalStall = 0;
+        }else if(++smelterCoalStall >= COAL_FALLBACK_ROUNDS){
+            smelterCoalStall = 0;
+            SimpleBrain.feedStructure(team, Blocks.siliconSmelter, Items.coal);
+        }
         if(!team.data().plans.isEmpty()){
             return true;
         }
