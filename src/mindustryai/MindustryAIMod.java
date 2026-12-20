@@ -59,6 +59,11 @@ public class MindustryAIMod extends Mod {
                 Threads.daemon("mindustry-ai-nn", ArmyTactics::network);
             }
             Threads.daemon("mindustry-ai-layout-nn", LayoutTactics::trainIfNeeded);
+
+            // 0.6.12：多头网络 v2 默认关闭；打开后后台预训练，主循环只推理。
+            if (ModSettings.nnEnabled()) {
+                mindustryai.nn.NnPolicy.loadOrPretrainAsync(ModSettings.nnModelPath(), 1200, 120);
+            }
         });
     }
 }

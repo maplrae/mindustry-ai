@@ -23,6 +23,7 @@ public final class ModSettings {
     private static final String TARGET_ARMY = "mindustryai.target.army";
     private static final String TARGET_BUILDERS = "mindustryai.target.builders";
     private static final String DRILL_MODE = "mindustryai.drill.mode";
+    private static final String NN_ENABLED = "mindustryai.nn.enabled";
 
     public static final String DEFAULT_LLM_ENDPOINT = "https://api.openai.com/v1/chat/completions";
     public static final String DEFAULT_LLM_MODEL = "gpt-4o-mini";
@@ -224,5 +225,19 @@ public final class ModSettings {
 
     public static void setDrillMode(int value) {
         Core.settings.put(DRILL_MODE, Math.max(0, Math.min(1, value)));
+    }
+
+    /** 0.6.12 神经网络 v2（多头网络）：默认关闭，达标后才考虑上线。 */
+    public static boolean nnEnabled() {
+        return Core.settings.getBool(NN_ENABLED, false);
+    }
+
+    public static void setNnEnabled(boolean value) {
+        Core.settings.put(NN_ENABLED, value);
+    }
+
+    /** 离线自学习保存的 NN v2 权重文件（游戏数据目录下）。 */
+    public static java.nio.file.Path nnModelPath() {
+        return mindustry.Vars.dataDirectory.child("mindustry-ai/nn-v2.bin").file().toPath();
     }
 }

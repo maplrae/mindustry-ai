@@ -588,6 +588,7 @@ public final class MainHud {
                         + "/" + SimpleBrain.stageName(team)
                         + "  ·  布局：" + SimpleBrain.layoutName(team)
                         + "  ·  局势：" + SimpleBrain.situationName(team)
+                        + "  ·  " + mindustryai.nn.NnPolicy.statusText(ModSettings.nnEnabled())
                         + militaryNote());
     }
 

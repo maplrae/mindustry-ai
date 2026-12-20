@@ -68,6 +68,7 @@
     .\server-test.ps1 -Map Maze -MapFile ".tools/Mindustry-git/core/assets/maps/default/maze.msav" -Seconds 150 -Seed 42
     ```
     启动日志会多出 `固定随机种子 42` 和 `[aimining] ores near130 cu=.. pb=.. coal=.. sand=.. | total ...`。同一张图、同一个种子跑两次，`ores` 行应完全相同；对比改动效果时固定种子跑，判断整体趋势时再换几个种子取平均。Maze 种子 42 可当回归用例（180 秒）：应看到 12 台钻机（铜 4/铅 2/煤 4/沙 2）、四种矿都有产出（沙约 100）、`heldCu` 个位数、压机/发电机/熔炉已建且硅 > 0（约 8）；若铜或沙为 0，先查传送带桥是否盖了已有带子（`bridgePlaceable`）以及成环检测对交叉器步骤的方向（`beltLoops`）；若熔炉有电有沙但硅 0，查煤分线是否走不通（`ProcessingComponent` 的 `COAL_FALLBACK_ROUNDS` 兜底）。
+41. **0.6.12 神经网络 v2（模块化，默认关闭）**：跑 `.\test-ai.ps1`，除原有 173 项外应看到 `NN v2 结果：通过 46，失败 0`（特征/掩码/记录/导出/多头网络/权重持久化/行为克隆/门控/DAgger/进化/运行时策略回读/推理延迟）；`.\sim-layout.ps1` 27 项不变；跑 `.\sim-nn.ps1`，应看到训练 + DAgger 后 100 局 `NN 胜 46 / 负 0 / 平 54`、胜率 73.0%、非法动作 0、延迟 ~0.005 ms、结论 PASS；跑 `.\sim-nn-learn.ps1`，应看到 BC → DAgger → 10×6 代自博弈、对手池含 `rule` 与 `snapshot-N`、权重保存到 `reports/nn-v2.bin` 且回读 OK、PASS。进游戏时默认 `NN：关闭（规则）`；聊天输入 `/ai nn on` 后 HUD 状态行出现 `NN：brain=nn/rule，回退率 x%`，会优先加载数据目录 `mindustry-ai/nn-v2.bin`（把 `reports/nn-v2.bin` 复制过去即可），没有文件才后台预训练；`/ai nn off` 关闭。检验回退：观察 `logs/events.jsonl` 的 `army-state` 事件里 `brain` 为 `nn` 或 `rule`、置信度合理，且门控不会让非法动作生效。
 
 ---
 

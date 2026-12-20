@@ -2,6 +2,46 @@
 
 本项目按里程碑逐版本归档，构建产物保留在 `dist/`，方便对比和回退。
 
+## 0.6.12 - 2026-12-20
+
+神经网络 v2（多头网络，模块化）：共享主干 + 建造/军队/目标/布局四个头；默认关闭，运行时只推理。
+
+### 新增
+
+- **`nn/NnWorldView`（38 维特征）**：经济（铜/铅/煤/沙/硅/石墨/玻璃、库存占比、铜趋势、经济阶段）、电力（满足度/发电/需求/电池）、建造队列（总计划/传送带/钻机/工厂/工程单位忙碌度）、军队构成（兵力/敌军/占比/地面/空中/均血/敌方核心）、威胁（威胁/核心血量/最近受损/压迫度）、地图矿点（铜/铅/煤/沙/钛）、时间（局内时间/难度/波次）。
+- **`nn/ActionSpace`（离散动作 + 动作掩码）**：`build`（9 动作）/`army`（4）/`target`（6）/`layout`（5）四个头，`Mask` 支持合法动作过滤、`sanitize`、位集编码/解码。
+- **`nn/MultiHeadNetwork`**：共享主干（输入 → 32 → 20 tanh）→ 四个 softmax 头，逐样本交叉熵训练（Adam，固定种子打乱），权重二进制读写（magic `MNW2`），`weights()/setWeights()/copy()` 供进化训练使用。
+- **`nn/DecisionRecorder`**：决策点按 1~2 Hz 压缩（默认 0.5s 间隔、单局最多 300 条），统计因频率/上限丢弃的条数。
+- **`nn/DatasetExporter`**：纯 Java 二进制样本格式（magic `MNN2` + 版本 + 维度 + 样本：时间/特征/四头标签），支持文件与内存编解码。
+- **`nn/RuleTeacher`**：四个头的规则教师标签 + 合成世界生成，供行为克隆、DAgger 和离线测试共用。
+- **`nn/BehaviorCloner`**：行为克隆训练与留出集评估（默认可训练到留出集 4 头 85%/87%/93%/88%）。
+- **`nn/DaggerTrainer`**：DAgger 闭环（`Rollout` 接口 + 合成 rollout，把策略访问到的状态交给规则教师打标签后重训，并通过 `maxDataset` 限制数据集上限）。
+- **`nn/EvolutionTrainer`**：小种群进化/自博弈（`Arena` 接口，对手池含规则和旧网络快照，精英保留 + 权重交叉 + 高斯变异）。
+- **`nn/PolicyGate` + `nn/NnPolicy`**：门控在置信度不足（默认 0.55）、选中非法动作、局势剧变（单特征跳变 > 0.45）时整组回退规则，统计 `nn/rule/illegal/lowConfidence/suddenChange` 次数；`NnPolicy` 共享模型默认未就绪时直接返回规则。
+- **游戏侧接入（默认关闭）**：
+  - `observe/NnWorldViewBuilder`：从队伍快照/建筑/单位/核心周边矿点构建 v2 特征；
+  - `ModSettings.nnEnabled()`（默认 false，`/ai nn on|off` 切换）；
+  - `MindustryAIMod` 启动时若开启则在后台预训练，主循环只推理；
+  - `ArmyCommander` 在网络就绪且开启时用 v2 军队头输出覆盖状态，日志/JSONL 记录 `brain=nn/rule` 与置信度；HUD 状态行显示 `NN：关闭/训练中/brain=nn/rule`。
+- **`test-ai.ps1`**：新增 `tools/ai-test/NnV2Test.java`，离线覆盖特征、动作掩码、记录/导出、网络前向/训练/持久化、门控回退、DAgger、进化对手池、运行时策略和推理延迟（实测 ~0.004 ms/次）。
+- **离线对战评估（`sim/SimRules` / `sim/ArenaSide` / `sim/NnBattleArena` + `sim-nn.ps1`）**：
+  - 真实成本/配方直接取自 `Blocks.java`（机械钻 12 铜 0.4/s、压机 75 铜+30 铅、熔炉 30 铜+25 铅、发电机 25 铜+15 铅、窑炉 60 铜+30 石墨+30 铅、地面工厂 50 铜+120 铅+80 硅 + 每台 Dagger 10 硅+10 铅）；
+  - 四头全部参与：build 决定建造，army 决定进攻/防守/撤退，target 给行军/防御/生产加成，layout 选择横线/楔形/纵队/龟缩编队（影响防御、进攻与行军速度）；
+  - 多地图种子（资源丰度、行军距离、钛矿/难度差异）；蓝方走 NN v2 + 门控，红方走旧规则基线；
+  - `sim-nn.ps1` 开局用 800 条合成样本做行为克隆，再用 4 张训练地图跑 2 轮 DAgger（数据集 1400 条），随后在 100 张评估地图上统计胜率、非法动作、回退率、平均决策延迟与内存变化。
+- **神经网络自学习闭环（`sim/NnArenaEvaluator` / `sim/SelfPlayLearner` + `sim-nn-learn.ps1`）**：
+  - 行为克隆 → 2 轮 DAgger → 小种群进化/自博弈：`NnArenaEvaluator` 把真实对战模拟接到 `EvolutionTrainer.Arena`，对手池含旧规则基线和旧网络快照（`rule` + `snapshot-N`），保留精英 + 权重交叉 + 高斯变异；
+  - 同一批评估地图上比较进化前后胜率，保留更好的一份并保存为二进制权重（默认 `reports/nn-v2.bin`，`MultiHeadNetwork` 的 `MNW2` 格式）；
+  - 运行时 `NnPolicy.loadShared/saveShared/loadOrPretrainAsync` 优先加载游戏数据目录下的 `mindustry-ai/nn-v2.bin`，没有文件才后台预训练；模型损坏或加载失败自动回退规则/重新训练。
+
+### 验证
+
+- `.\build.ps1` 通过；`.\test-ai.ps1`：`AiBrainTest` 173 项 + `NnV2Test` 46 项（共 219 项）全部通过；`.\sim-layout.ps1` 27 项通过；未启动客户端窗口。
+- `.\sim-nn.ps1`：100 局 NN 胜 46 / 负 0 / 平 54，胜率 73.0%（按胜 1 平 0.5 计），非平局胜率 100%；非法动作 0、崩溃 0、单次决策平均 0.0053 ms、内存变化 +2.1 MB；网络通过 86.8%，门控回退 13.2%（低置信 3841 / 非法 0 / 突变 112）。
+- `.\sim-nn-learn.ps1`：BC + DAgger 1400 条 → 10 个个体 × 6 代自博弈，对旧规则基线胜率学习前 78.3% → 自学习后 78.3%（保留不退化权重），对手池 `rule, snapshot-0..5`，权重写入 `reports/nn-v2.bin` 并运行时回读 OK，PASS。
+- NN v2 默认关闭；行为克隆留出集准确率 build 100%/army 97%/target 95%/layout 91%（平衡采样后；对局分布一致率 77%/94%/87%/77%），同种子训练完全确定，门控四类回退分支全部覆盖。
+- 未做：游戏内客户端冒烟测试（需用户允许启动窗口）。
+
 ## 0.6.11 - 2026-12-15
 
 这一版只做经济链（挖矿/发电/加工/窑炉）：多台钻机改成传送带直接对接，并拆成可独立开关的模块。

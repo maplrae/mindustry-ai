@@ -24,6 +24,11 @@ import mindustryai.brain.ArmyTactics;
 import mindustryai.brain.WorldModel;
 import mindustryai.brain.WorldView;
 import mindustryai.log.JsonlLog;
+import mindustryai.nn.ActionSpace;
+import mindustryai.nn.NnDecision;
+import mindustryai.nn.NnPolicy;
+import mindustryai.nn.NnWorldView;
+import mindustryai.observe.NnWorldViewBuilder;
 import mindustryai.observe.Observer;
 import mindustryai.observe.WorldViewBuilder;
 import mindustryai.order.Order;
@@ -216,6 +221,43 @@ public final class ArmyCommander {
             }
         }
 
+        // 0.6.12：多头网络 v2（默认关闭；置信度不足/非法动作/局势剧变由门控回退规则）。
+        boolean brainNetwork = decision.network();
+        float brainConfidence = decision.confidence();
+        if(ModSettings.nnEnabled() && NnPolicy.ready() && cue == null && !commanded){
+            NnWorldView nnView = NnWorldViewBuilder.build(team, Observer.snapshot(team),
+                    enemies[0], enemyCore != null);
+            int armyRule = switch(decision.decision()){
+                case ATTACK -> ActionSpace.ArmyAction.ATTACK.ordinal();
+                case DEFEND -> ActionSpace.ArmyAction.DEFEND.ordinal();
+                case GATHER -> ActionSpace.ArmyAction.GATHER.ordinal();
+            };
+            int[] ruleActions = {
+                    ActionSpace.BuildAction.HOLD.ordinal(),
+                    armyRule,
+                    ActionSpace.TargetAction.NONE.ordinal(),
+                    ActionSpace.LayoutAction.DIRECT.ordinal()
+            };
+            ActionSpace.Mask mask = ActionSpace.Mask.all();
+            if(enemyCore == null || cmd.army < attackMin){
+                mask.allow(ActionSpace.ARMY, ActionSpace.ArmyAction.ATTACK.ordinal(), false);
+            }
+            NnDecision nnDecision = NnPolicy.decide(nnView, mask, ruleActions);
+            brainNetwork = nnDecision.network();
+            brainConfidence = nnDecision.confidence();
+            if(nnDecision.network()){
+                int armyAction = nnDecision.action(ActionSpace.ARMY);
+                if(armyAction == ActionSpace.ArmyAction.ATTACK.ordinal()){
+                    next = State.ATTACK;
+                }else if(armyAction == ActionSpace.ArmyAction.DEFEND.ordinal()
+                        || armyAction == ActionSpace.ArmyAction.RETREAT.ordinal()){
+                    next = State.DEFEND;
+                }else{
+                    next = State.GATHER;
+                }
+            }
+        }
+
         // 行为开关只约束自动决策，玩家/LLM 的明确指令仍然生效。
         if(!commanded){
             if(!ModSettings.attackEnabled() && next == State.ATTACK){
@@ -237,12 +279,12 @@ public final class ArmyCommander {
             }
             JsonlLog.event("army-state", "team", team.name, "state", next.name(),
                     "units", cmd.army, "threat", cmd.threat,
-                    "brain", decision.network() ? "nn" : "rule",
-                    "confidence", Math.round(decision.confidence() * 100f));
+                    "brain", brainNetwork ? "nn" : "rule",
+                    "confidence", Math.round(brainConfidence * 100f));
             Log.info("[mindustry-ai] @ 军队状态：@（单位 @，威胁 @，@ 置信度 @%）",
                     team.name, next.title, cmd.army, cmd.threat,
-                    decision.network() ? "神经网络" : "规则",
-                    Math.round(decision.confidence() * 100f));
+                    brainNetwork ? "神经网络" : "规则",
+                    Math.round(brainConfidence * 100f));
             cmd.state = next;
         }
 

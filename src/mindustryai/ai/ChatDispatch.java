@@ -94,6 +94,13 @@ public final class ChatDispatch {
             case "attack" -> ModSettings.setAttackEnabled(on(setting.value()));
             case "expand" -> ModSettings.setExpandEnabled(on(setting.value()));
             case "mode" -> ModSettings.setDrillMode(efficiency(setting.value()) ? 1 : 0);
+            case "nn" -> {
+                boolean enabled = on(setting.value());
+                ModSettings.setNnEnabled(enabled);
+                if (enabled) {
+                    mindustryai.nn.NnPolicy.loadOrPretrainAsync(ModSettings.nnModelPath(), 1200, 120);
+                }
+            }
             default -> {
                 return;
             }

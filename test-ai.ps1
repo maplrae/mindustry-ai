@@ -40,7 +40,11 @@ $sources += @(Get-ChildItem -Path (Join-Path $root 'src\mindustryai\order') -Fil
 # LLM 意图解析（Json / LlmIntent）是纯 Java，同样离线覆盖。
 $sources += @(Get-ChildItem -Path (Join-Path $root 'src\mindustryai\llm') -Filter *.java |
     ForEach-Object { $_.FullName })
+# 0.6.12 神经网络 v2 模块（WorldView / ActionSpace / 多头网络 / 训练 / 门控）同样是纯 Java。
+$sources += @(Get-ChildItem -Path (Join-Path $root 'src\mindustryai\nn') -Filter *.java |
+    ForEach-Object { $_.FullName })
 $sources += Join-Path $root 'tools\ai-test\AiBrainTest.java'
+$sources += Join-Path $root 'tools\ai-test\NnV2Test.java'
 
 [Console]::WriteLine("Compile $($sources.Count) sources -> build/ai-test")
 & $javac -encoding UTF-8 -d $outputDir $sources
@@ -52,4 +56,11 @@ if($LASTEXITCODE -ne 0){
 & $java "-Dstdout.encoding=$([Console]::OutputEncoding.WebName)" `
     "-Dstderr.encoding=$([Console]::OutputEncoding.WebName)" `
     -cp $outputDir AiBrainTest
+if($LASTEXITCODE -ne 0){
+    exit $LASTEXITCODE
+}
+
+& $java "-Dstdout.encoding=$([Console]::OutputEncoding.WebName)" `
+    "-Dstderr.encoding=$([Console]::OutputEncoding.WebName)" `
+    -cp $outputDir NnV2Test
 exit $LASTEXITCODE

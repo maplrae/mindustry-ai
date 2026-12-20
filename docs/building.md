@@ -32,6 +32,8 @@
 
 # 离线战局模拟 + 双 AI 对抗（不启动游戏进程；先执行一次 .\build.ps1）
 .\sim-ai.ps1
+.\sim-nn.ps1
+.\sim-nn-learn.ps1
 
 # 离线产线布局模拟（只编译纯 Java 规划器，不启动游戏；输出 reports/layout-scenarios.png）
 .\sim-layout.ps1

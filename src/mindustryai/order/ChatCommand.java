@@ -124,6 +124,7 @@ public final class ChatCommand {
             case "attack", "进攻" -> "attack";
             case "expand", "扩张" -> "expand";
             case "mode", "模式" -> "mode";
+            case "nn", "神经网络" -> "nn";
             default -> null;
         };
         if (key == null) {
@@ -131,7 +132,7 @@ public final class ChatCommand {
         }
 
         String value = parts[1].toLowerCase();
-        if ((key.equals("build") || key.equals("attack") || key.equals("expand"))
+        if ((key.equals("build") || key.equals("attack") || key.equals("expand") || key.equals("nn"))
                 && !value.equals("on") && !value.equals("off")
                 && !value.equals("开") && !value.equals("关")) {
             return null;
