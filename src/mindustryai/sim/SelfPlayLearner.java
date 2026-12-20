@@ -45,7 +45,7 @@ public final class SelfPlayLearner {
         }
 
         public static Config defaults() {
-            return new Config(800, 80, 2, 4, 10, 6, 2, 30, NnPolicy.DEFAULT_SEED);
+            return new Config(800, 80, 3, 5, 12, 8, 2, 30, NnPolicy.DEFAULT_SEED);
         }
 
         public static Config fast() {
@@ -53,9 +53,9 @@ public final class SelfPlayLearner {
         }
     }
 
-    public record Report(float beforeWinRate, float afterWinRate, float bestSelfPlayFitness,
-                         int datasetSize, int evolutionGenerations, List<EvolutionTrainer.Opponent> pool,
-                         Path savedPath, long millis) {
+    public record Report(float beforeDaggerWinRate, float beforeWinRate, float afterWinRate,
+                         float bestSelfPlayFitness, int datasetSize, int evolutionGenerations,
+                         List<EvolutionTrainer.Opponent> pool, Path savedPath, long millis) {
     }
 
     private SelfPlayLearner() {
@@ -63,24 +63,56 @@ public final class SelfPlayLearner {
 
     /** 跑完整自学习闭环；{@code savePath} 可为 null（不落盘）。 */
     public static Report learn(Path savePath, Config config) throws IOException {
+        return run(null, savePath, config, false);
+    }
+
+    /**
+     * 从已有二进制权重继续训练：保留当前网络作为起点，再跑新地图上的 DAgger 与自博弈，
+     * 比较继续训练前后的胜率，只保存不退化/更好的权重。适合反复迭代“继续训练”。
+     */
+    public static Report continueFrom(Path checkpoint, Path savePath, Config config) throws IOException {
+        return run(checkpoint, savePath, config, true);
+    }
+
+    private static Report run(Path checkpoint, Path savePath, Config config, boolean resume) throws IOException {
         Config cfg = config == null ? Config.defaults() : config;
         long startMillis = System.currentTimeMillis();
         PolicyGate.Config gateConfig = new PolicyGate.Config();
 
-        MultiHeadNetwork network = new MultiHeadNetwork(NnWorldView.FEATURES,
-                NnPolicy.HIDDEN1, NnPolicy.HIDDEN2, ActionSpace.HEAD_SIZES, cfg.seed());
+        boolean loaded = resume && checkpoint != null && Files.isRegularFile(checkpoint);
+        MultiHeadNetwork network;
+        if (loaded) {
+            network = MultiHeadNetwork.load(checkpoint);
+        } else {
+            network = new MultiHeadNetwork(NnWorldView.FEATURES,
+                    NnPolicy.HIDDEN1, NnPolicy.HIDDEN2, ActionSpace.HEAD_SIZES, cfg.seed());
+        }
         List<DecisionSample> dataset = new ArrayList<>(RuleTeacher.dataset(cfg.syntheticSamples(), cfg.seed()));
-        BehaviorCloner.fit(network, dataset, cfg.bcEpochs(), 0.008f, cfg.seed());
+        float beforeDagger;
+        if (!loaded) {
+            BehaviorCloner.fit(network, dataset, cfg.bcEpochs(), 0.008f, cfg.seed());
+            beforeDagger = evaluateVsBaseline(network, cfg.evalMatches(), cfg.seed() + 50000L, gateConfig);
+        } else {
+            beforeDagger = evaluateVsBaseline(network, cfg.evalMatches(), cfg.seed() + 50000L, gateConfig);
+        }
+        // 保留训练起点（检查点或 BC 网络），后续任何一步变差都退回它，保证“继续训练”不退化。
+        MultiHeadNetwork base = network.copy();
+        float baseScore = beforeDagger;
 
+        // 继续训练时换一批训练地图（12001+），避免只是重复记忆上一轮采样到的状态；
+        // 并用更小学习率微调，防止把已收敛的检查点冲掉（实测 lr 0.006 会让 98% 掉到 78%）。
+        long seedOffset = loaded ? 12001L : 9001L;
+        int fineTuneEpochs = loaded ? 15 : 25;
+        float fineTuneLr = loaded ? 0.0025f : 0.006f;
         for (int round = 0; round < cfg.daggerRounds(); round++) {
             for (int map = 0; map < cfg.daggerMaps(); map++) {
-                long trainSeed = 9001L + round * 100L + map * 17L;
+                long trainSeed = seedOffset + round * 100L + map * 17L;
                 for (NnWorldView view : NnBattleArena.collectStates(trainSeed, network, gateConfig)) {
                     dataset.add(DecisionSample.of(view, RuleTeacher.ruleActions(view),
                             dataset.size() * 0.5f));
                 }
             }
-            BehaviorCloner.fit(network, dataset, 25, 0.006f, cfg.seed() + round + 1);
+            BehaviorCloner.fit(network, dataset, fineTuneEpochs, fineTuneLr, cfg.seed() + round + 1);
         }
 
         float before = evaluateVsBaseline(network, cfg.evalMatches(), cfg.seed() + 50000L, gateConfig);
@@ -93,18 +125,23 @@ public final class SelfPlayLearner {
         evolution.mutationSigma = 0.05f;
         evolution.crossoverRate = 0.25f;
         evolution.maxPool = 8;
-        evolution.seed = cfg.seed();
+        evolution.ruleWeight = 2f;
+        evolution.seed = cfg.seed() + (loaded ? 1777L : 0L);
         NnArenaEvaluator arena = new NnArenaEvaluator(cfg.mapsPerEval(), gateConfig);
         EvolutionTrainer.Result result = EvolutionTrainer.train(network.copy(), arena,
                 List.of(EvolutionTrainer.Opponent.rule()), evolution);
 
         MultiHeadNetwork evolved = result.best();
         float afterEvolved = evaluateVsBaseline(evolved, cfg.evalMatches(), cfg.seed() + 50000L, gateConfig);
-        MultiHeadNetwork best = evolved;
-        float after = afterEvolved;
-        if (before > afterEvolved) {
-            best = network;
-            after = before;
+        MultiHeadNetwork best = network;
+        float after = before;
+        if (afterEvolved > after) {
+            best = evolved;
+            after = afterEvolved;
+        }
+        if (baseScore > after + 1e-4f) {
+            best = base;
+            after = baseScore;
         }
 
         if (savePath != null) {
@@ -115,7 +152,7 @@ public final class SelfPlayLearner {
             best.save(savePath);
         }
         long millis = System.currentTimeMillis() - startMillis;
-        return new Report(before, after, result.bestFitness(), dataset.size(),
+        return new Report(beforeDagger, before, after, result.bestFitness(), dataset.size(),
                 cfg.evolutionGenerations(), result.pool(), savePath, millis);
     }
 

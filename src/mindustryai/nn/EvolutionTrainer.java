@@ -38,6 +38,8 @@ public final class EvolutionTrainer {
         public float mutationSigma = 0.05f;
         public float crossoverRate = 0.25f;
         public int maxPool = 8;
+        /** 规则基线在对手池评分里的权重：自博弈不能只盯着旧快照而忘了规则基线。 */
+        public float ruleWeight = 2f;
         public long seed = 20261220L;
 
         public Config() {
@@ -95,7 +97,7 @@ public final class EvolutionTrainer {
             Integer[] indices = new Integer[population.size()];
             for (int i = 0; i < population.size(); i++) {
                 fitness[i] = evaluate(population.get(i), arena, pool,
-                        cfg.seed + generation * 1009L + i * 97L);
+                        cfg.seed + generation * 1009L + i * 97L, cfg.ruleWeight);
                 indices[i] = i;
             }
             java.util.Arrays.sort(indices, Comparator.comparingDouble((Integer i) -> fitness[i]).reversed());
@@ -145,25 +147,29 @@ public final class EvolutionTrainer {
         }
 
         // 用最终对手池重新评估一次最好个体。
-        float finalFitness = evaluate(best, arena, pool, cfg.seed + 99991L);
+        float finalFitness = evaluate(best, arena, pool, cfg.seed + 99991L, cfg.ruleWeight);
         bestFitness = Math.max(bestFitness, finalFitness);
         return new Result(best.copy(), bestFitness, List.copyOf(pool), generations);
     }
 
-    private static float evaluate(MultiHeadNetwork candidate, Arena arena, List<Opponent> pool, long seed) {
+    private static float evaluate(MultiHeadNetwork candidate, Arena arena, List<Opponent> pool,
+                                  long seed, float ruleWeight) {
         if (pool.isEmpty()) {
             return arena.score(candidate, Opponent.rule(), seed);
         }
         float sum = 0f;
-        int count = 0;
+        float weightSum = 0f;
+        int index = 0;
         for (Opponent opponent : pool) {
             if (opponent == null) {
                 continue;
             }
-            sum += arena.score(candidate, opponent, seed + count * 31L);
-            count++;
+            float weight = opponent.isRule() ? Math.max(1f, ruleWeight) : 1f;
+            sum += weight * arena.score(candidate, opponent, seed + index * 31L);
+            weightSum += weight;
+            index++;
         }
-        return count == 0 ? 0f : sum / count;
+        return weightSum <= 0f ? 0f : sum / weightSum;
     }
 
     /** 均匀交叉两个同结构网络的权重。 */

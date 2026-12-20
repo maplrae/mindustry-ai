@@ -34,8 +34,8 @@ public final class NnSimulation {
 
         // DAgger：用当前策略在训练地图（与评估的 1..100 不同）上跑 rollout，
         // 把访问到的状态交给规则教师打标签后重训，纠正规则合成分布与对局分布的偏差。
-        for (int round = 0; round < 2; round++) {
-            for (int map = 0; map < 4; map++) {
+        for (int round = 0; round < 3; round++) {
+            for (int map = 0; map < 5; map++) {
                 long trainSeed = 9001L + round * 100L + map * 17L;
                 for (NnWorldView view : NnBattleArena.collectStates(trainSeed, network, config)) {
                     dataset.add(mindustryai.nn.DecisionSample.of(view,

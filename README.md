@@ -4,7 +4,7 @@ Mindustry v8（build 160.8，桌面端）Java mod。把 AI 真正接到游戏里
 
 - **当前版本**：`0.6.12`（2026-12-20），历史构建保留在 `dist/`。
 - **最新改动**：`brain/BeltFlow` 算清传送带/钻机吞吐与回本、钻机数量改成“基准 + 库存修正”、修掉铜堆在传送带上运不回核心的死锁。见 [CHANGELOG.md](CHANGELOG.md)。
-- **离线验证**：`test-ai.ps1` 219 项（173 + NN v2 46）、`sim-layout.ps1` 27 项、`sim-nn.ps1` 100 局胜率 73.0%、`sim-nn-learn.ps1` 自学习并保存权重、`sim-ai.ps1` 3 项，全部不需要启动游戏。
+- **离线验证**：`test-ai.ps1` 219 项（173 + NN v2 46）、`sim-layout.ps1` 27 项、`sim-nn.ps1` 100 局胜率 94.0%、`sim-nn-learn.ps1`（含 `-Resume` 继续训练）权重对 100 张评估地图胜率 98.0%、`sim-ai.ps1` 3 项，全部不需要启动游戏。
 
 ## 五种角色
 
@@ -54,6 +54,7 @@ Mindustry v8（build 160.8，桌面端）Java mod。把 AI 真正接到游戏里
 .\sim-ai.ps1         # 离线战局模拟（双 AI 对抗）
 .\sim-nn.ps1         # NN v2 vs 旧规则基线：100 局离线对战评估（不启动游戏）
 .\sim-nn-learn.ps1   # NN v2 自学习：BC → DAgger → 自博弈，保存权重 reports/nn-v2.bin
+.\sim-nn-learn.ps1 -Resume   # 从 reports/nn-v2.bin 继续训练（不退化才覆盖）
 ```
 
 更多命令（真实数值模拟、地图体检、录制分析）见 [docs/building.md](docs/building.md)。

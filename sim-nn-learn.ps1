@@ -8,6 +8,8 @@
 
 param(
     [string]$Out = "reports\nn-v2.bin",
+    [string]$In = "",
+    [switch]$Resume,
     [switch]$Fast
 )
 
@@ -48,7 +50,12 @@ if($LASTEXITCODE -ne 0){
 }
 
 $arguments = @($Out)
-if($Fast){
+if($Resume){
+    if(-not $In){
+        $In = $Out
+    }
+    $arguments += @("resume", $In)
+}elseif($Fast){
     $arguments += "fast"
 }
 
