@@ -208,6 +208,89 @@ public final class MultiHeadNetwork {
         trainOne(input, labels, learningRate, new Buffers(), null);
     }
 
+    /**
+     * 只微调某一个头（共享主干和其它头保持不动，Adam 逐样本交叉熵）。
+     *
+     * 人类录制微调 build 头时用：其它头与主干仍保持原有对局策略，
+     * 避免少量人类特征样本把整个网络带偏（实测全网络微调会让对战胜率 96.7% → 86.7%）。
+     */
+    public void trainHead(List<DecisionSample> samples, int head, int epochs,
+                          float learningRate, long shuffleSeed) {
+        if (head < 0 || head >= heads) {
+            throw new IllegalArgumentException("头下标越界：" + head);
+        }
+        if (samples == null || samples.isEmpty() || epochs <= 0 || learningRate <= 0f) {
+            return;
+        }
+        validateSamples(samples);
+        int outSize = headSizes[head];
+        int weightCount = outSize * hidden2;
+        float[] w = new float[weightCount];
+        float[] b = new float[outSize];
+        for (int o = 0; o < outSize; o++) {
+            System.arraycopy(headWeights[head][o], 0, w, o * hidden2, hidden2);
+            b[o] = headBias[head][o];
+        }
+        float[] mW = new float[weightCount];
+        float[] vW = new float[weightCount];
+        float[] mB = new float[outSize];
+        float[] vB = new float[outSize];
+        float beta1 = 0.9f;
+        float beta2 = 0.999f;
+        float eps = 1e-8f;
+
+        int[] order = new int[samples.size()];
+        for (int i = 0; i < order.length; i++) {
+            order[i] = i;
+        }
+        Random random = new Random(shuffleSeed);
+        Buffers buffers = new Buffers();
+        float[][] probs = buffers.probs;
+        int step = 0;
+        for (int epoch = 0; epoch < epochs; epoch++) {
+            for (int i = order.length - 1; i > 0; i--) {
+                int j = random.nextInt(i + 1);
+                int tmp = order[i];
+                order[i] = order[j];
+                order[j] = tmp;
+            }
+            for (int index : order) {
+                DecisionSample sample = samples.get(index);
+                float[] input = sample.features();
+                checkInput(input);
+                checkLabels(sample.labels());
+                forwardTrunk(input, buffers.h1, buffers.h2);
+                forwardHead(head, buffers.h2, probs[head]);
+                int label = sample.labels()[head];
+                float[] delta = probs[head];
+                for (int o = 0; o < outSize; o++) {
+                    delta[o] -= o == label ? 1f : 0f;
+                }
+
+                step++;
+                float bias1 = 1f - (float) Math.pow(beta1, step);
+                float bias2 = 1f - (float) Math.pow(beta2, step);
+                for (int o = 0; o < outSize; o++) {
+                    float gBias = delta[o];
+                    mB[o] = beta1 * mB[o] + (1f - beta1) * gBias;
+                    vB[o] = beta2 * vB[o] + (1f - beta2) * gBias * gBias;
+                    b[o] -= learningRate * (mB[o] / bias1) / ((float) Math.sqrt(vB[o] / bias2) + eps);
+                    for (int j = 0; j < hidden2; j++) {
+                        int pos = o * hidden2 + j;
+                        float grad = gBias * buffers.h2[j];
+                        mW[pos] = beta1 * mW[pos] + (1f - beta1) * grad;
+                        vW[pos] = beta2 * vW[pos] + (1f - beta2) * grad * grad;
+                        w[pos] -= learningRate * (mW[pos] / bias1) / ((float) Math.sqrt(vW[pos] / bias2) + eps);
+                    }
+                }
+            }
+        }
+        for (int o = 0; o < outSize; o++) {
+            System.arraycopy(w, o * hidden2, headWeights[head][o], 0, hidden2);
+            headBias[head][o] = b[o];
+        }
+    }
+
     /** 计算某个头在样本集上的准确率。 */
     public float accuracy(List<DecisionSample> samples, int head) {
         if (samples == null || samples.isEmpty() || head < 0 || head >= heads) {

@@ -38,7 +38,7 @@ if(Test-Path $outputDir){
 New-Item -ItemType Directory -Force -Path $outputDir | Out-Null
 
 $sources = @()
-foreach($dir in @('src\mindustryai\brain', 'src\mindustryai\nn', 'src\mindustryai\sim', 'tools\nn-sim')){
+foreach($dir in @('src\mindustryai\brain', 'src\mindustryai\order', 'src\mindustryai\llm', 'src\mindustryai\nn', 'src\mindustryai\sim', 'tools\nn-sim')){
     $sources += @(Get-ChildItem -Path (Join-Path $root $dir) -Filter *.java | ForEach-Object { $_.FullName })
 }
 

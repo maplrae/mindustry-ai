@@ -37,7 +37,7 @@ public final class NnPolicy {
 
     /**
      * 运行时按需后台加载或预训练（例如聊天 `/ai nn on` 刚打开开关）：
-     * 优先读取离线自学习保存的权重文件（`mindustry-ai/nn-v2.bin`），
+     * 优先读取离线保存的权重文件（`mindustry-ai/nn-v2-human.bin`，没有则 `nn-v2.bin`），
      * 没有文件再后台预训练；只启动一次守护线程，主循环继续用规则兜底。
      */
     public static synchronized void loadOrPretrainAsync(Path modelPath, int trainCount, int epochs) {

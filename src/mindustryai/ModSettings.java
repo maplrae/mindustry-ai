@@ -236,8 +236,16 @@ public final class ModSettings {
         Core.settings.put(NN_ENABLED, value);
     }
 
-    /** 离线自学习保存的 NN v2 权重文件（游戏数据目录下）。 */
+    /**
+     * 离线自学习保存的 NN v2 权重文件（游戏数据目录下）。
+     * 优先加载人类录制微调的 nn-v2-human.bin，没有再用 nn-v2.bin。
+     */
     public static java.nio.file.Path nnModelPath() {
-        return mindustry.Vars.dataDirectory.child("mindustry-ai/nn-v2.bin").file().toPath();
+        var dir = mindustry.Vars.dataDirectory.child("mindustry-ai");
+        var human = dir.child("nn-v2-human.bin");
+        if (human.exists()) {
+            return human.file().toPath();
+        }
+        return dir.child("nn-v2.bin").file().toPath();
     }
 }

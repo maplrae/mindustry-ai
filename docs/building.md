@@ -35,6 +35,9 @@
 .\sim-nn.ps1
 .\sim-nn-learn.ps1
 .\sim-nn-learn.ps1 -Resume
+.\sim-nn-human.ps1
+# 人类录制微调（默认读取 D:\xiaorui\mindustry\mindustry-recorder 与同目录 saves，输出 reports/nn-v2-human.bin）
+.\sim-nn-human.ps1 -Records 'D:\xiaorui\mindustry\mindustry-recorder' -Saves 'D:\xiaorui\mindustry\saves'
 
 # 离线产线布局模拟（只编译纯 Java 规划器，不启动游戏；输出 reports/layout-scenarios.png）
 .\sim-layout.ps1

@@ -9,12 +9,15 @@ import mindustryai.nn.DatasetExporter;
 import mindustryai.nn.DecisionRecorder;
 import mindustryai.nn.DecisionSample;
 import mindustryai.nn.EvolutionTrainer;
+import mindustryai.nn.HumanBuildDataset;
+import mindustryai.nn.HumanRecording;
 import mindustryai.nn.MultiHeadNetwork;
 import mindustryai.nn.NnDecision;
 import mindustryai.nn.NnPolicy;
 import mindustryai.nn.NnWorldView;
 import mindustryai.nn.PolicyGate;
 import mindustryai.nn.RuleTeacher;
+import mindustryai.nn.TerrainOres;
 
 import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
@@ -51,6 +54,7 @@ public final class NnV2Test {
         testDagger();
         testEvolution();
         testRuntimePolicyAndLatency();
+        testHumanBuildLearning();
 
         long millis = (System.nanoTime() - start) / 1_000_000;
         System.out.println();
@@ -539,6 +543,191 @@ public final class NnV2Test {
         double avgMs = (System.nanoTime() - start) / 1_000_000.0 / 1000.0;
         check("单次推理 < 0.5ms（实测 " + String.format(java.util.Locale.ROOT, "%.3f", avgMs) + "ms）",
                 avgMs < 0.5);
+    }
+
+    private static void testHumanBuildLearning() throws Exception {
+        section("人类录制建造学习");
+        Path recording = Files.createTempFile("mindustry-human-rec-", ".jsonl");
+        Path mapFile = Files.createTempFile("mindustry-human-map-", ".msav");
+        try {
+            Files.writeString(recording, String.join("\n",
+                    "{\"t\":1,\"tick\":0,\"wave\":1,\"type\":\"session_start\",\"map\":\"TestMap\","
+                            + "\"width\":6,\"height\":2,\"mode\":\"survival\",\"team\":\"sharded\",\"pvp\":false}",
+                    "{\"t\":2,\"tick\":0,\"wave\":1,\"type\":\"snapshot\",\"items\":{\"copper\":100},"
+                            + "\"units\":1,\"enemies\":0,\"cores\":1,\"playerX\":10.0,\"playerY\":10.0}",
+                    "{\"t\":3,\"tick\":10,\"wave\":1,\"type\":\"block_place\",\"block\":\"mechanical-drill\","
+                            + "\"team\":\"sharded\",\"x\":0,\"y\":0,\"builder\":\"beta\"}",
+                    "{\"t\":4,\"tick\":12,\"wave\":1,\"type\":\"block_place\",\"block\":\"conveyor\","
+                            + "\"team\":\"sharded\",\"x\":1,\"y\":0,\"builder\":\"beta\"}",
+                    "{\"t\":5,\"tick\":14,\"wave\":1,\"type\":\"block_place\",\"block\":\"mechanical-drill\","
+                            + "\"team\":\"crux\",\"x\":2,\"y\":0,\"builder\":\"beta\"}",
+                    "{\"t\":6,\"tick\":20,\"wave\":1,\"type\":\"snapshot\","
+                            + "\"items\":{\"copper\":80,\"lead\":20,\"coal\":100,\"sand\":50,\"graphite\":10,\"silicon\":5},"
+                            + "\"units\":2,\"enemies\":0,\"cores\":1,\"playerX\":10.0,\"playerY\":10.0}",
+                    "{\"t\":7,\"tick\":30,\"wave\":1,\"type\":\"block_place\",\"block\":\"graphite-press\","
+                            + "\"team\":\"sharded\",\"x\":4,\"y\":0,\"builder\":\"beta\"}",
+                    "{\"t\":8,\"tick\":40,\"wave\":1,\"type\":\"block_place\",\"block\":\"silicon-smelter\","
+                            + "\"team\":\"sharded\",\"x\":4,\"y\":0,\"builder\":\"beta\"}",
+                    "{\"t\":9,\"tick\":50,\"wave\":1,\"type\":\"block_place\",\"block\":\"kiln\","
+                            + "\"team\":\"sharded\",\"x\":4,\"y\":0,\"builder\":\"beta\"}",
+                    "{\"t\":10,\"tick\":60,\"wave\":1,\"type\":\"block_place\",\"block\":\"combustion-generator\","
+                            + "\"team\":\"sharded\",\"x\":4,\"y\":0,\"builder\":\"beta\"}",
+                    "{\"t\":11,\"tick\":70,\"wave\":1,\"type\":\"block_place\",\"block\":\"solar-panel\","
+                            + "\"team\":\"sharded\",\"x\":4,\"y\":0,\"builder\":\"beta\"}",
+                    "{\"t\":12,\"tick\":80,\"wave\":1,\"type\":\"block_place\",\"block\":\"pneumatic-drill\","
+                            + "\"team\":\"sharded\",\"x\":4,\"y\":0,\"builder\":\"beta\"}",
+                    "{\"t\":13,\"tick\":90,\"wave\":1,\"type\":\"block_place\",\"block\":\"pneumatic-drill\","
+                            + "\"team\":\"sharded\",\"x\":2,\"y\":0,\"builder\":\"beta\"}",
+                    "not-json"));
+            writeMiniMsav(mapFile);
+
+            TerrainOres terrain = TerrainOres.read(mapFile);
+            check("存档地形解析尺寸与矿种",
+                    terrain.width() == 6 && terrain.height() == 2
+                            && "copper".equals(terrain.itemAt(0, 0))
+                            && "copper".equals(terrain.dominantItem(0, 0, 2))
+                            && "sand".equals(terrain.itemAt(2, 0))
+                            && "sand".equals(terrain.dominantItem(2, 0, 2))
+                            && "titanium".equals(terrain.dominantItem(4, 0, 2))
+                            && terrain.countNear("copper", 0, 0, 1) >= 4);
+
+            HumanRecording rec = HumanRecording.parse(recording);
+            check("录制解析/按队伍过滤/快照二分",
+                    "TestMap".equals(rec.mapName()) && rec.width() == 6 && rec.height() == 2
+                            && "sharded".equals(rec.team()) && rec.badLines() == 1
+                            && rec.snapshots().size() == 2 && rec.places().size() == 10
+                            && rec.ownPlaces().size() == 9
+                            && rec.snapshotAt(10).item("copper") == 100
+                            && rec.snapshotAt(35).item("sand") == 50
+                            && rec.snapshotAt(-1) == null);
+
+            HumanBuildDataset.Extraction extraction = HumanBuildDataset.extract(List.of(rec), List.of(terrain));
+            List<HumanBuildDataset.HumanSample> samples = extraction.samples();
+            HumanBuildDataset.Stats stats = extraction.stats();
+            check("人类样本映射/过滤/统计正确",
+                    samples.size() == 7 && stats.buildPlaces() == 7 && stats.mapped() == 7
+                            && stats.unmappedDrill() == 1 && stats.skipped() == 1
+                            && stats.ownPlaces() == 9 && stats.badLines() == 1
+                            && stats.actionCounts()[BuildAction.MINE_COPPER.ordinal()] == 1
+                            && stats.actionCounts()[BuildAction.MINE_SAND.ordinal()] == 1
+                            && stats.actionCounts()[BuildAction.PROCESS_GRAPHITE.ordinal()] == 1
+                            && stats.actionCounts()[BuildAction.PROCESS_SILICON.ordinal()] == 1
+                            && stats.actionCounts()[BuildAction.KILN_GLASS.ordinal()] == 1
+                            && stats.actionCounts()[BuildAction.POWER_COAL.ordinal()] == 2);
+
+            HumanBuildDataset.HumanSample first = samples.get(0);
+            DecisionSample decision = first.toDecisionSample();
+            int[] rule = RuleTeacher.ruleActions(NnWorldView.of(first.features()));
+            check("人类钻机矿种来自地形且其它头沿用规则教师",
+                    first.buildAction() == BuildAction.MINE_COPPER.ordinal()
+                            && "copper".equals(first.ore())
+                            && Math.abs(first.features()[NnWorldView.COPPER] - 0.02f) < 1e-4f
+                            && decision.features().length == NnWorldView.FEATURES
+                            && decision.labels()[ActionSpace.BUILD] == first.buildAction()
+                            && decision.labels()[ActionSpace.ARMY] == rule[ActionSpace.ARMY]
+                            && decision.labels()[ActionSpace.TARGET] == rule[ActionSpace.TARGET]
+                            && decision.labels()[ActionSpace.LAYOUT] == rule[ActionSpace.LAYOUT]);
+
+            HumanBuildDataset.HumanSample last = samples.get(samples.size() - 1);
+            check("人类特征重建：资源/电力/时间与次样本一致",
+                    last.buildAction() == BuildAction.MINE_SAND.ordinal() && last.tick() == 90
+                            && Math.abs(last.features()[NnWorldView.SAND] - 0.025f) < 1e-4f
+                            && Math.abs(last.features()[NnWorldView.POWER_PRODUCED] - 0.112f) < 1e-4f
+                            && last.features()[NnWorldView.POWER_SATISFACTION] == 1f
+                            && Math.abs(last.features()[NnWorldView.MATCH_TIME] - 90f / 60f / 1200f) < 1e-5f);
+
+            List<DecisionSample> mix = HumanBuildDataset.mixForFineTune(samples, 2, 18, 7L);
+            check("人类+规则混合微调集规模与标签",
+                    mix.size() == 7 * 2 + 18 && mix.get(0).labels()[ActionSpace.BUILD] == first.buildAction());
+
+            // 无地形时也能提取（钻机按已见过的低库存矿兜底），只是钻机矿种精度较低。
+            HumanBuildDataset.Extraction fallback = HumanBuildDataset.extract(List.of(rec), List.of());
+            check("缺少地形时兜底仍能提取样本", fallback.samples().size() == 8);
+
+            // trainHead 只改指定头：主干和其它头权重逐位不变。
+            MultiHeadNetwork headNet = newNetwork(13L);
+            MultiHeadNetwork before = headNet.copy();
+            List<DecisionSample> trainData = RuleTeacher.dataset(120, 5L);
+            headNet.trainHead(trainData, ActionSpace.BUILD, 40, 0.01f, 7L);
+            float[] a = before.weights();
+            float[] b = headNet.weights();
+            int trunkCount = before.hidden1() * before.inputs() + before.hidden1()
+                    + before.hidden2() * before.hidden1() + before.hidden2();
+            int totalHeadWeights = 0;
+            for (int size : before.headSizes()) {
+                totalHeadWeights += size * before.hidden2();
+            }
+            int biasStart = trunkCount + totalHeadWeights;
+            int outSize = before.headSize(ActionSpace.BUILD);
+            int buildWeightEnd = trunkCount + outSize * before.hidden2();
+            int buildBiasEnd = biasStart + outSize;
+            boolean trunkSame = true;
+            boolean otherHeadsSame = true;
+            boolean buildChanged = false;
+            for (int i = 0; i < a.length; i++) {
+                boolean same = Float.floatToIntBits(a[i]) == Float.floatToIntBits(b[i]);
+                boolean buildParam = (i >= trunkCount && i < buildWeightEnd)
+                        || (i >= biasStart && i < buildBiasEnd);
+                if (!same) {
+                    if (buildParam) {
+                        buildChanged = true;
+                    } else if (i < trunkCount) {
+                        trunkSame = false;
+                    } else {
+                        otherHeadsSame = false;
+                    }
+                }
+            }
+            check("trainHead 只更新指定头、主干与其它头不变",
+                    trunkSame && otherHeadsSame && buildChanged
+                            && throwsOn(() -> headNet.trainHead(trainData, 9, 1, 0.01f, 1L)));
+        } finally {
+            Files.deleteIfExists(recording);
+            Files.deleteIfExists(mapFile);
+        }
+    }
+
+    /** 生成一个最小的 zlib MSAV：6x2 地图，左侧 2x2 铜矿、中间 2x2 沙地、右侧 2x2 钛矿。 */
+    private static void writeMiniMsav(Path file) throws Exception {
+        java.io.ByteArrayOutputStream contentBuffer = new java.io.ByteArrayOutputStream();
+        try (java.io.DataOutputStream content = new java.io.DataOutputStream(contentBuffer)) {
+            String[] names = {"air", "stone", "ore-copper", "sand-floor", "ore-titanium"};
+            content.writeByte(1);
+            content.writeByte(1);
+            content.writeShort(names.length);
+            for (String name : names) {
+                content.writeUTF(name);
+            }
+        }
+        byte[] content = contentBuffer.toByteArray();
+
+        java.io.ByteArrayOutputStream payloadBuffer = new java.io.ByteArrayOutputStream();
+        try (java.io.DataOutputStream out = new java.io.DataOutputStream(payloadBuffer)) {
+            out.writeBytes("MSAV");
+            out.writeInt(13);
+            out.writeInt(0); // meta
+            out.writeInt(0); // patches
+            out.writeInt(content.length);
+            out.write(content);
+            out.writeInt(4 + 6 * 2 * 5);
+            out.writeShort(6);
+            out.writeShort(2);
+            for (int y = 0; y < 2; y++) {
+                for (int x = 0; x < 6; x++) {
+                    int floor = (x >= 2 && x < 4) ? 3 : 1;
+                    int ore = x < 2 ? 2 : (x >= 4 ? 4 : 0);
+                    out.writeShort(floor);
+                    out.writeShort(ore);
+                    out.writeByte(0);
+                }
+            }
+        }
+        java.io.ByteArrayOutputStream compressed = new java.io.ByteArrayOutputStream();
+        try (java.util.zip.DeflaterOutputStream deflater =
+                     new java.util.zip.DeflaterOutputStream(compressed)) {
+            deflater.write(payloadBuffer.toByteArray());
+        }
+        Files.write(file, compressed.toByteArray());
     }
 
     private static float averageAccuracy(MultiHeadNetwork net, List<DecisionSample> samples) {

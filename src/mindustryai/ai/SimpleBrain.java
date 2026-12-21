@@ -96,6 +96,8 @@ public final class SimpleBrain {
     private static @Nullable Team reachableTeam;
     /** 纯挖矿模式：某种矿连续多轮找不到新钻机位置时放弃，避免卡死。 */
     private static int[] miningStalls = new int[256];
+    /** 每种矿这一轮停顿只记一次“附近无可达矿”日志，避免刷屏。 */
+    private static boolean[] miningStallLogged = new boolean[256];
     /** 核心周围有没有某种矿的缓存：矿不会变，核心不动就不用每轮重扫 30 格。 */
     private static HashMap<Integer, Boolean> oreNearCore = new HashMap<>();
     private static int oreCoreX = Integer.MIN_VALUE, oreCoreY = Integer.MIN_VALUE;
@@ -302,6 +304,7 @@ public final class SimpleBrain {
         int attemptRound;
         int routeBudget;
         int[] miningStalls = new int[256];
+        boolean[] miningStallLogged = new boolean[256];
         HashMap<Integer, Boolean> oreNearCore = new HashMap<>();
         int oreCoreX = Integer.MIN_VALUE, oreCoreY = Integer.MIN_VALUE;
         HashMap<Long, Integer> chainFailures = new HashMap<>();
@@ -333,6 +336,7 @@ public final class SimpleBrain {
             SimpleBrain.routeBudget = routeBudget;
             SimpleBrain.chainFailures = chainFailures;
             SimpleBrain.miningStalls = miningStalls;
+            SimpleBrain.miningStallLogged = miningStallLogged;
             SimpleBrain.oreNearCore = oreNearCore;
             SimpleBrain.oreCoreX = oreCoreX;
             SimpleBrain.oreCoreY = oreCoreY;
@@ -360,6 +364,7 @@ public final class SimpleBrain {
             this.routeBudget = SimpleBrain.routeBudget;
             this.chainFailures = SimpleBrain.chainFailures;
             this.miningStalls = SimpleBrain.miningStalls;
+            this.miningStallLogged = SimpleBrain.miningStallLogged;
             this.oreNearCore = SimpleBrain.oreNearCore;
             this.oreCoreX = SimpleBrain.oreCoreX;
             this.oreCoreY = SimpleBrain.oreCoreY;
@@ -925,13 +930,9 @@ public final class SimpleBrain {
             return 0;
         }
 
-        // 地图上根本没有这种矿时，别把 300 次重试耗光，直接标记本阶段跳过。
+        // 地图上根本没有这种矿（或附近没有可达矿）时，别把 300 次重试耗光，直接标记本阶段跳过；
+        // 具体原因已在 hasOreNearCore 里按矿种记过一次日志。
         if(!hasOreNearCore(team, item)){
-            if(!noOreLogged){
-                noOreLogged = true;
-                Log.warn("[mindustry-ai] @ 地图上没有 @ 矿，跳过相关阶段", team.name, item.name);
-                JsonlLog.event("stage-no-ore", "team", team.name, "item", item.name, "stage", stage);
-            }
             noOreThisRound = true;
             return 0;
         }
@@ -983,6 +984,13 @@ public final class SimpleBrain {
             }
         }
 
+        if(!found){
+            // 结果写进缓存，所以同一核心位置只会记一次，不会每轮刷屏。
+            Log.warn("[mindustry-ai] @ 附近无可达矿：核心 @ 格内没有可达的 @ 矿（可能隔着深水/悬崖或地图没有该矿），跳过相关阶段",
+                    team.name, EXTREME_SEARCH_RADIUS, item.name);
+            JsonlLog.event("no-reachable-ore", "team", team.name, "item", item.name,
+                    "radius", EXTREME_SEARCH_RADIUS, "coreX", cx, "coreY", cy);
+        }
         oreNearCore.put((int)item.id, found);
         return found;
     }
@@ -1155,9 +1163,20 @@ public final class SimpleBrain {
         int before = countDrills(team, item, null);
         boolean ok = ensureDrillCount(team, item, target, box);
         if(!ok && countDrills(team, item, null) <= before){
-            return ++miningStalls[item.id] > 6;
+            int stall = ++miningStalls[item.id];
+            if(stall > 6 && !miningStallLogged[item.id]
+                    && team.data().plans.isEmpty()
+                    && affordableDrill(team, Blocks.mechanicalDrill)){
+                // 队列空、材料也够却连续排不上钻机：才是矿点不可达/矿格不足/线路不通，而不是被在建计划或缺材料卡住。
+                miningStallLogged[item.id] = true;
+                Log.warn("[mindustry-ai] @ 附近无可达矿：@ 连续 @ 轮放不下钻机（可能隔着深水/悬崖、矿格不足或线路不通），暂时跳过",
+                        team.name, item.name, stall);
+                JsonlLog.event("mining-stall", "team", team.name, "item", item.name, "rounds", stall);
+            }
+            return stall > 6;
         }
         miningStalls[item.id] = 0;
+        miningStallLogged[item.id] = false;
         return ok;
     }
 

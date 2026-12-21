@@ -35,13 +35,30 @@
   - **继续训练**：`SelfPlayLearner.continueFrom` + `sim-nn-learn.ps1 -Resume` 从已有二进制权重开始，换一批训练地图（12001+）继续 DAgger，并用更小学习率微调（0.0025 / 15 轮），再跑自博弈；保留训练起点副本，任一步变差就退回检查点，保证不退化；
   - 运行时 `NnPolicy.loadShared/saveShared/loadOrPretrainAsync` 优先加载游戏数据目录下的 `mindustry-ai/nn-v2.bin`，没有文件才后台预训练；模型损坏或加载失败自动回退规则/重新训练。
 
+### 人类录制学习（0.6.12 补充）
+
+- **`nn/HumanRecording`**：解析 mindustry-recorder 的 JSONL（`session_start` / `snapshot` / `block_place`），按 `session_start.team` 过滤己方放置；同一局两份录制分别对应两个玩家/队伍，不是重复样本；坏行跳过并计数，快照按 tick 二分查找。
+- **`nn/TerrainOres`**：纯 Java 只读解析 `.msav` 存档/地图（version >= 12 的 content 名字表 + floor/ore 压缩段），把钻机占地 `2x2 / 3x3 / 4x4` 格映射到主力矿种（铜/铅/煤/沙/钛/钍），沙来自可采沙地地板；不加载游戏 jar。
+- **`nn/HumanBuildDataset`**：把己方放置映射成 build 头动作——机械/气动/激光/爆破钻机按地形矿种映射到 `MINE_*`（钛/钍当前动作空间没有对应项，跳过）、`graphite-press → PROCESS_GRAPHITE`、`silicon-smelter → PROCESS_SILICON`、`kiln → KILN_GLASS`、燃烧/蒸汽/太阳能/热能/差速/RTG 发电机 `→ POWER_COAL`；传送带/管道/电网/炮塔等物流与防御放置跳过。按游戏侧同一口径重建 38 维特征（资源分母一致；电力按已放置发电机/耗电建筑估算；建造队列按最近 60 tick 己方放置估算；矿点按基地附近 90 格地形矿格数估算，无地形时按资源是否出现过近似），非 build 头标签沿用 `RuleTeacher`。
+- **`nn/MultiHeadNetwork.trainHead`**：只微调某一个头（Adam，共享主干与其它头逐位不变）；本流程最终用全网络混合微调，`trainHead` 留给“只改单头”的实验和后续在线增量。
+- **`sim/HumanBuildLearner` + `tools/nn-sim/NnHumanTrain.java` + `sim-nn-human.ps1`**：以现有 NN v2 权重为起点，混合“人类样本（重复 ×2）+ 1600 条规则教师合成样本 + 5 张地图对战 DAgger 状态”小学习率微调（25 轮、lr 0.002）；按录制文件做**留一演示**（leave-one-demo-out）评估；在固定 100 张评估地图（种子 1..100）上对比微调前后对旧规则基线的胜率，只有“对战不退化 + 人类动作准确率提升”才采用微调权重（否则保持基线），输出 `reports/nn-v2-human.bin`。修复 `Map.of` 遍历顺序导致的浮点累加不确定（同配置在不同 JVM 时 98.5% 时 94.5%，改 `TreeMap` 后多次运行完全一致）。
+- **运行时加载**：`ModSettings.nnModelPath()` 优先使用数据目录 `mindustry-ai/nn-v2-human.bin`，不存在再回退 `nn-v2.bin`；游戏内仍是默认关闭、只推理。
+- **验证结果**（`D:\xiaorui\mindustry\mindustry-recorder` 7 份录制 + `D:\xiaorui\mindustry\saves` 3 份存档）：解析快照 23120 条、己方放置 1852 次；可用人类建造样本 **332 条**（MINE_COPPER 86 / MINE_LEAD 47 / MINE_COAL 92 / MINE_SAND 30 / PROCESS_GRAPHITE 12 / PROCESS_SILICON 14 / POWER_COAL 48 / KILN_GLASS 3 / HOLD 0），未映射钛/钍钻机 22 次，跳过物流/电网/防御等放置 1498 次；基线模型人类 build 头准确率 21.1% → 微调后训练集 **59.9%**、留一演示 **31.0%**；固定 100 图 vs 旧规则基线 **98.0%（96 胜 / 0 负 / 4 平）→ 98.5%（97 胜 / 0 负 / 3 平）**，判定 PASS，权重回读 OK。限制：无存档地形时钻机矿种只能按库存兜底；38 维特征不含已有建筑数量/矿点空间位置，压机/熔炉/窑炉与挖原矿的区分仍偏弱（人类样本仅个位数到十几次）；未做游戏内客户端冒烟测试。
+
 ### 验证
 
-- `.\build.ps1` 通过；`.\test-ai.ps1`：`AiBrainTest` 173 项 + `NnV2Test` 46 项（共 219 项）全部通过；`.\sim-layout.ps1` 27 项通过；未启动客户端窗口。
+- `.\build.ps1` 通过；`.\test-ai.ps1`：`AiBrainTest` 173 项 + `NnV2Test` 54 项（共 227 项）全部通过；`.\sim-layout.ps1` 27 项通过；未启动客户端窗口。
+- `.\sim-nn-human.ps1`：人类 build 头 21.1% → 59.9%（留一演示 31.0%），100 图对旧规则 98.0%（96/0/4）→ 98.5%（97/0/3），PASS；`.\sim-nn.ps1` 回归 94.0%（88/0/12）PASS。
 - `.\sim-nn.ps1`：100 局 NN 胜 88 / 负 0 / 平 12，胜率 94.0%（按胜 1 平 0.5 计），非平局胜率 100%；非法动作 0、崩溃 0、单次决策平均 0.0072 ms、内存变化 +1.3 MB；网络通过 86.5%，门控回退 13.5%（低置信 3805 / 非法 0 / 突变 192）。
 - `.\sim-nn-learn.ps1`：BC 85.0% → DAgger 后 96.7% → 12 个个体 × 8 代自博弈后 96.7%（保留不退化权重），对手池 `rule, snapshot-1..7`，权重写入 `reports/nn-v2.bin` 并运行时回读 OK，PASS。
 - `.\sim-nn-learn.ps1 -Resume`：从 `reports/nn-v2.bin` 继续训练，报告评估集 96.7% → DAgger 后 98.3% → 自博弈后 98.3%；100 张固定评估地图（种子 1..100）从 94.0%（88 胜 0 负 12 平）提升到 **98.0%（96 胜 0 负 4 平）**，权重回读 OK；再运行一次无提升时保留检查点权重（DAgger 73.3% 被拒绝），不退化。
 - NN v2 默认关闭；行为克隆留出集准确率 build 100%/army 97%/target 95%/layout 91%（平衡采样后；对局分布一致率 77%/94%/87%/77%），同种子训练完全确定，门控四类回退分支全部覆盖。
+- **无可达矿日志**：
+  - `SimpleBrain.hasOreNearCore` 在核心 130 格内找不到可达矿时输出 `WARN [mindustry-ai] <team> 附近无可达矿：核心 130 格内没有可达的 <item> 矿（可能隔着深水/悬崖或地图没有该矿）`，并写 JSONL `no-reachable-ore`（按核心位置+矿种缓存，只记一次）；
+  - `ensureMining` 在队列为空、材料够却连续 >6 轮放不上钻机时输出 `附近无可达矿：<item> 连续 N 轮放不下钻机…` 与 `mining-stall` 事件（每种矿每轮停顿只记一次，成功排上后重置）。Islands 种子 42 实测出现 lead/coal/sand 提示。
+- **多地图补测（专用服务器，种子 42，无客户端窗口）**：
+  - `MoltenLake` 内部地图名带空格，`server-test.ps1 -Map Molten_Lake` 可跑（服务器把下划线当空格匹配）；120 秒：近 130 矿格 cu1419/pb963/coal661/sand1738，8 台钻（铜 4/铅 2/煤 2/沙 0），核心 cu28/pb41/coal26/sand0，煤线 25 格 + 2 台发电机（1 台已点火）；沙线未排上，已由“附近无可达矿”日志提示。
+  - 其余补测地图：Triad 120 秒 **硅 16、石墨 83**（9 台气动钻）；Glacier 120 秒 **硅 3**；Passage 180 秒 **硅 1**；Wasteland 120 秒石墨 8、熔炉已通电；Veins 120 秒石墨 10、熔炉刚排上；Canyon 全图无沙矿；Islands 种子 42 无可达煤。
 - 未做：游戏内客户端冒烟测试（需用户允许启动窗口）。
 
 ## 0.6.11 - 2026-12-15
