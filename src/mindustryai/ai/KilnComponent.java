@@ -42,7 +42,8 @@ public final class KilnComponent implements EconomyComponent {
         if(!team.data().plans.isEmpty()
                 || !MiningComponent.satisfied(team)
                 || !SimpleBrain.canAfford(team, BUDGET_COPPER)
-                || SimpleBrain.coreStock(team, Items.graphite) < BUDGET_GRAPHITE
+                // 保留一倍安全库存：压机石墨刚攒到 30 就被窑炉一次花光，石墨会长期归零。
+                || SimpleBrain.coreStock(team, Items.graphite) < BUDGET_GRAPHITE * 2
                 || SimpleBrain.coreStock(team, Items.lead) < BUDGET_LEAD){
             return false;
         }

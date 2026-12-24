@@ -47,6 +47,7 @@ import mindustryai.log.JsonlLog;
 import mindustryai.observe.Observer;
 import mindustryai.observe.TeamSnapshot;
 
+import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.HashSet;
@@ -198,7 +199,7 @@ public final class SimpleBrain {
     private static final int COAL_LINE_DRILLS = 2;
     /** 硅熔炉要 2 沙/次，沙线一次铺 3 台钻头。 */
     private static final int SAND_LINE_DRILLS = 3;
-    /** 纯挖矿模式的钻机目标：铜/铅 4 台，煤/沙 3 台。 */
+    /** 纯挖矿模式的钻机目标：铜/铅 4 台，煤/沙 3 台（煤基准见 baseDrills）。 */
     private static final int MINING_COPPER_TARGET = 4;
     private static final int MINING_LEAD_TARGET = 4;
     private static final int MINING_COAL_TARGET = 3;
@@ -1115,7 +1116,9 @@ public final class SimpleBrain {
         int base = baseDrills(item);
 
         // 库存已经很充足：不再扩张，留基准少一台维持即可。
-        if(stock >= desired * 2){
+        // 煤不在这里减：库存高常常只是煤堵在主干上没进工厂（工厂断煤时煤反而攒在核心），
+        // 2 台机械钻 0.8/s 喂不饱两台发电机+熔炉+压机，压煤库存必须保住基准 3 台。
+        if(stock >= desired * 2 && item != Items.coal){
             return Math.max(1, base - 1);
         }
 
@@ -1132,6 +1135,11 @@ public final class SimpleBrain {
         }
         if(item == Items.lead){
             return MINING_GATE_LEAD;
+        }
+        if(item == Items.coal){
+            // 煤同时喂燃烧发电机（每台 0.5/s）、熔炉（1.5/s）和压机（1.33/s）：
+            // 按需求定为 6 台（铜钻基准保持 4 台不动；窑炉 60 石墨门槛防止吃光石墨）。
+            return 6;
         }
         return 2;
     }
@@ -1698,6 +1706,117 @@ public final class SimpleBrain {
 
         return connectBoxes(team, outputItem(sourceBlock), source, target, Blocks.conveyor,
                 "连接 " + sourceBlock.name + " -> " + target.x0 + "," + target.y0);
+    }
+
+    /** 把指定的一台压机（同一 block 可能有第 2 台）的产物用传送带连到 target（核心）。 */
+    static boolean connectStructureBox(Team team, Block sourceBlock, Box source, @Nullable Box target) {
+        if(source == null || target == null){
+            return false;
+        }
+        // 出料是否已通到核心要用“顺流往下游走”判断：hasInput(source, 产物) 查的是
+        // “朝向压机吹的带”，而压机出料带全部朝外走，那条判断永远为 false，会让 AI
+        // 每隔冷却时间就重铺一条 20~30 格的新石墨线，白白吃掉一百多铜（Passage 实测）。
+        if(outputReachesBox(team, sourceBlock, source, target)){
+            return true;
+        }
+        return connectBoxes(team, outputItem(sourceBlock), source, target, Blocks.conveyor,
+                "连接 " + sourceBlock.name + "@" + source.x0 + "," + source.y0 + " -> "
+                        + target.x0 + "," + target.y0);
+    }
+
+    /**
+     * 从 source（工厂）四邻已建成/计划中的非原料传送带出发顺流追踪（经过路由器扩散，
+     * 经过交叉器沿进入方向直行），40 步内能抵达 target（核心）周边即认为出料已接通。
+     */
+    private static boolean outputReachesBox(Team team, Block sourceBlock, Box source, Box target) {
+        Item product = outputItem(sourceBlock);
+        ArrayDeque<int[]> queue = new ArrayDeque<>();
+        HashSet<Long> seen = new HashSet<>();
+        for(int x = source.x0 - 1; x <= source.x1 + 1; x++){
+            for(int y = source.y0 - 1; y <= source.y1 + 1; y++){
+                if(!adjacentTo(x, y, source)){
+                    continue;
+                }
+                Block b = transportBlockAt(team, x, y);
+                if(b == Blocks.conveyor){
+                    // 排除正朝压机吹的输入带（煤线）
+                    Integer rot = builtBeltRotation(team, x, y);
+                    if(rot != null && x + d4x(rot) >= source.x0 && x + d4x(rot) <= source.x1
+                            && y + d4y(rot) >= source.y0 && y + d4y(rot) <= source.y1){
+                        continue;
+                    }
+                    if(rot != null){
+                        queue.add(new int[]{x, y, rot});
+                        seen.add(((long)x << 32) ^ (y & 0xffffffffL));
+                    }
+                }else if(b == Blocks.router){
+                    queue.add(new int[]{x, y, -1});
+                    seen.add(((long)x << 32) ^ (y & 0xffffffffL));
+                }
+            }
+        }
+        int steps = 0;
+        while(!queue.isEmpty() && steps++ < 300){
+            int[] cur = queue.poll();
+            int x = cur[0], y = cur[1], rot = cur[2];
+            if(touches(x, y, 1, target.x0, target.y0)
+                    || (x >= target.x0 - 1 && x <= target.x1 + 1 && y >= target.y0 - 1 && y <= target.y1 + 1)){
+                return true;
+            }
+            int[] dirs = rot >= 0 ? new int[]{rot} : new int[]{0, 1, 2, 3};
+            for(int d : dirs){
+                if(rot < 0){
+                    // 路由器不往回传给紧邻的格子，避免四邻来回弹
+                }
+                int nx = x + d4x(d), ny = y + d4y(d);
+                if(nx >= target.x0 && nx <= target.x1 && ny >= target.y0 && ny <= target.y1){
+                    return true;
+                }
+                Block nb = transportBlockAt(team, nx, ny);
+                long key = ((long)nx << 32) ^ (ny & 0xffffffffL);
+                if(seen.contains(key)){
+                    continue;
+                }
+                if(nb == Blocks.conveyor){
+                    Integer nr = builtBeltRotation(team, nx, ny);
+                    if(nr == null){
+                        continue;
+                    }
+                    seen.add(key);
+                    queue.add(new int[]{nx, ny, nr});
+                }else if(nb == Blocks.router){
+                    seen.add(key);
+                    queue.add(new int[]{nx, ny, -1});
+                }else if(nb == Blocks.junction){
+                    // 交叉器直行穿过
+                    int ex = nx + d4x(d), ey = ny + d4y(d);
+                    long ekey = ((long)ex << 32) ^ (ey & 0xffffffffL);
+                    if(!seen.contains(ekey)){
+                        Block eb = transportBlockAt(team, ex, ey);
+                        if(eb == Blocks.conveyor || eb == Blocks.junction){
+                            Integer er = builtBeltRotation(team, ex, ey);
+                            if(er != null){
+                                seen.add(ekey);
+                                queue.add(new int[]{ex, ey, er});
+                            }
+                        }else if(eb == Blocks.router){
+                            seen.add(ekey);
+                            queue.add(new int[]{ex, ey, -1});
+                        }
+                    }
+                }
+            }
+        }
+        return false;
+    }
+
+    private static @Nullable Block transportBlockAt(Team team, int x, int y) {
+        Building b = Vars.world.build(x, y);
+        if(b != null){
+            return b.team == team && b.block.group == BlockGroup.transportation ? b.block : null;
+        }
+        BlockPlan p = plannedAt(team, x, y);
+        return p != null && p.block != null && p.block.group == BlockGroup.transportation ? p.block : null;
     }
 
     /** 用指定运输建筑（传送带/导管）连接两个建筑。 */
@@ -3070,6 +3189,103 @@ public final class SimpleBrain {
     }
 
     /**
+     * 试算一条从附近同物品矿线分到候选工厂的支线能不能走通（只规划，不下单）。
+     *
+     * 原版只要求“厂旁边有矿线”就放厂，结果 Passage 种子 42 的石墨压机
+     * 放到 (138,60) 后被熔炉、钻机、路由器和交叉器围成一个死口袋：
+     * 附近 24 格里有 9 格煤带，但每条路都被非交叉带/建筑挡死，
+     * 300 秒里每轮都报“没有可行路线”，压机永远缺煤、石墨一直是 0。
+     * 放厂前先在当前布局上试算分支路线，走不通就换下一个候选位置。
+     */
+    static boolean canBranchFromBelt(Team team, Item item, Box target) {
+        int cx = centerX(target);
+        int cy = centerY(target);
+
+        // 与 branchFromBelt 用同一套候选条件，保证试算通过后真正分线时基本能成。
+        List<int[]> lanes = new ArrayList<>();
+        for(int radius = 1; radius <= BELT_BRANCH_RADIUS; radius++){
+            for(int dx = -radius; dx <= radius; dx++){
+                for(int dy = -radius; dy <= radius; dy++){
+                    if(Math.max(Math.abs(dx), Math.abs(dy)) != radius){
+                        continue;
+                    }
+
+                    int bx = cx + dx, by = cy + dy;
+                    if(BeltLedger.itemAt(team, bx, by) != item){
+                        continue;
+                    }
+                    Building built = Vars.world.build(bx, by);
+                    if(built == null || built.team != team || built.block != Blocks.conveyor){
+                        continue;
+                    }
+                    lanes.add(new int[]{bx, by});
+                }
+            }
+        }
+        lanes.sort((a, b) -> {
+            boolean splitA = laneSplitUpstream(team, a[0], a[1]);
+            boolean splitB = laneSplitUpstream(team, b[0], b[1]);
+            if(splitA != splitB){
+                return splitA ? 1 : -1;
+            }
+            int da = Math.abs(a[0] - cx) + Math.abs(a[1] - cy);
+            int db = Math.abs(b[0] - cx) + Math.abs(b[1] - cy);
+            return Integer.compare(da, db);
+        });
+
+        // 试算不能吃掉正式布线的额度，也不能把候选压机当成已排计划。
+        int savedBudget = routeBudget;
+        int trials = 0;
+        try{
+            for(int[] lane : lanes){
+                if(trials >= 8){
+                    break;
+                }
+                int bx = lane[0], by = lane[1];
+                if(nearRouter(team, bx, by)){
+                    continue;
+                }
+                if(!beltTerminusFeedingFactory(team, bx, by)
+                        || !branchHubFeedsOnlyTarget(team, item, bx, by, target)){
+                    continue;
+                }
+                Integer front = builtBeltRotation(team, bx, by);
+                if(front == null){
+                    continue;
+                }
+                int fx = bx + d4x(front), fy = by + d4y(front);
+                Building down = Vars.world.build(fx, fy);
+                if(down != null && down.team == team
+                        && (down.block == Blocks.router || down.block == Blocks.junction)){
+                    continue;
+                }
+
+                Box hub = box(bx, by, Blocks.router);
+                // 直接贴着：路由器直供，不需要支线。会给路由器旁添乱的情形除外——
+                // 任何会输出物品的工厂紧贴这格路由器都不行（见 routerSafeNextTo）。
+                if(touches(target, hub) && (routerIsExclusiveTo(team, item, bx, by, target)
+                        || isGeneratorBox(team, target)) && routerSafeNextTo(team, bx, by)){
+                    return true;
+                }
+
+                trials++;
+                routeBudget = savedBudget;
+                LayoutPlanner.Result plan = planConveyor(team, item, target, hub);
+                if(plan == null){
+                    continue;
+                }
+                if(plan.ok && plan.length <= BELT_BRANCH_MAX
+                        && canApplyConveyorPlan(team, item, plan)){
+                    return true;
+                }
+            }
+        }finally{
+            routeBudget = savedBudget;
+        }
+        return false;
+    }
+
+    /**
      * 把耗电建筑放到一台发电机旁边（必须边相邻，靠建筑直接连通电网）。
      *
      * 优先选已经在发电的发电机：发电机的 building.efficiency &gt; 0 说明有燃料。
@@ -3455,6 +3671,20 @@ public final class SimpleBrain {
     static boolean placeStructureNear(Team team, Box reference, Box avoid, Block block,
                                       int avoidGap, int minRadius, int maxRadius,
                                       boolean avoidTransport) {
+        return placeStructureNear(team, reference, avoid, block, avoidGap, minRadius, maxRadius,
+                avoidTransport, null);
+    }
+
+    /**
+     * 同 {@link #placeStructureNear}；{@code feedItem} 不为空时，候选位置还必须能从附近
+     * 已有的该物品矿线分出一条真正走得通的支线（放置前试算布线）。
+     *
+     * 只看“附近有没有这种矿线”不够：Passage 种子 42 的压机被放进由熔炉、钻机、路由器和
+     * 交叉器围成的死口袋，24 格内有 9 格煤带却没有一条路能走通，压机空转 600 秒、石墨一直是 0。
+     */
+    static boolean placeStructureNear(Team team, Box reference, Box avoid, Block block,
+                                      int avoidGap, int minRadius, int maxRadius,
+                                      boolean avoidTransport, @Nullable Item feedItem) {
         int rx = centerX(reference);
         int ry = centerY(reference);
 
@@ -3487,6 +3717,10 @@ public final class SimpleBrain {
                         continue;
                     }
                     if(!hasFreeNeighbor(team, candidate)){
+                        continue;
+                    }
+                    // 只在真的能从附近矿线分线时才放，避免进死口袋后永远缺料。
+                    if(feedItem != null && !canBranchFromBelt(team, feedItem, candidate)){
                         continue;
                     }
                     if(Actuator.queue(team, block, x, y, 0)){
@@ -3554,6 +3788,201 @@ public final class SimpleBrain {
         }
         BlockPlan plan = plannedAt(team, x, y);
         return plan != null && plan.block != null && plan.block.group == BlockGroup.transportation;
+    }
+
+    /**
+     * 这格传送带是不是“正给某台工厂直线喂料、不能被换成分线路由器”的带子。
+     *
+     * 路由器是一对多分配：把一条已经沿支线朝工厂送料的传送带换成路由器，它会把
+     * 到手的料分给四周所有能收的东西（最常见就是贴脸路过的发电机，或干线另一头），
+     * 原本接好的工厂瞬间断粮（Passage 种子 42：熔炉煤支线末端 (148,69) 被第二台
+     * 发电机的 tryDirectBranch 换成路由器，一半煤去了发电机，熔炉 600 秒只出 4 硅；
+     * 给发电机供煤时同理，别来分工厂料线）。
+     *
+     * 只拦“正前方一格就是吃这种物品的机器（即它是某条支线的最后一格）”：中间段带子
+     * 仍然允许分线，主干上贴工厂时由 branchHubFeedsOnlyTarget 判断旁边的机器会不会抢料。
+     */
+    private static boolean beltTerminusFeedingFactory(Team team, int x, int y) {
+        Building built = Vars.world.build(x, y);
+        if(built == null || built.team != team || built.block != Blocks.conveyor){
+            return true;
+        }
+        Integer rot = builtBeltRotation(team, x, y);
+        if(rot == null){
+            return true;
+        }
+        int nx = x + d4x(rot), ny = y + d4y(rot);
+        Building next = Vars.world.build(nx, ny);
+        if(next != null && next.team == team && next.block.group != BlockGroup.transportation
+                && next.block.acceptsItems){
+            return false;
+        }
+        if(next == null){
+            for(BlockPlan plan : team.data().plans){
+                if(plan.block != null && plan.block.acceptsItems
+                        && plan.block.group != BlockGroup.transportation
+                        && containsPoint(box(plan.x, plan.y, plan.block), nx, ny)){
+                    return false;
+                }
+            }
+        }
+        return true;
+    }
+
+    /** 目标 box 对应的建筑类型（用于判断旁边的机器是不是同类、不算抢料第三方）。 */
+    private static @Nullable Block targetBlockOf(Team team, Box target) {
+        for(Building b : team.data().buildings){
+            if(b.team == team && b.block != null && containsPoint(target, b.tile.x, b.tile.y)){
+                return b.block;
+            }
+        }
+        for(BlockPlan plan : team.data().plans){
+            if(plan.block != null && containsPoint(target, plan.x, plan.y)){
+                return plan.block;
+            }
+        }
+        return null;
+    }
+
+    /** 这格非运输建筑是不是会吃掉 (bx,by) 路由器分出的 item、却不是本次分线目标。 */
+    private static boolean stealsBranchItem(Team team, Item item, Box target, @Nullable Block targetBlock,
+                                            Block otherBlock) {
+        if(otherBlock == null || otherBlock.group == BlockGroup.transportation
+                || !otherBlock.acceptsItems
+                || item.id >= otherBlock.itemFilter.length || !otherBlock.itemFilter[item.id]){
+            return false;
+        }
+        // 同种建筑（例如给第 2 台发电机分煤、第 1 台在旁边）共享不算抢。
+        return otherBlock != targetBlock;
+    }
+
+    /**
+     * 在 (bx,by) 建分线路由器会不会顺手把料喂给无关的建筑（比如路过的发电机）。
+     * 路由器四面出料，若它四邻贴着“消耗这种物品却不是本次目标”的机器，
+     * 分过来的料会被那台机器吃掉一部分，目标工厂依然吃不饱。
+     */
+    private static boolean branchHubFeedsOnlyTarget(Team team, Item item, int bx, int by, Box target) {
+        Block targetBlock = targetBlockOf(team, target);
+        for(int d = 0; d < 4; d++){
+            int nx = bx + d4x(d), ny = by + d4y(d);
+            if(containsPoint(target, nx, ny)){
+                continue;
+            }
+            // 路由器还能把货塞进“正交四邻、朝外开的传送带”——如果那条带子
+            // 沿途（或直接拐弯后）通往另一台吃 item 的机器（如隔壁的发电机），
+            // 它就会分走一半料（Passage 600s：给压机 (138,62) 在 (139,60) 建路由器，
+            // 它把煤塞进北邻 (139,59)r3 和 (138,60)r3，煤直送两台发电机，压机只分到零头）。
+            if(routerExitLeadsToThief(team, item, bx, by, target, nx, ny)){
+                return false;
+            }
+            Building built = Vars.world.build(nx, ny);
+            if(built != null && built.team == team
+                    && stealsBranchItem(team, item, target, targetBlock, built.block)){
+                // 2x2 建筑的部分格子落在 target 内（属于目标自身占地）时不算第三方。
+                Box otherBox = box(built.tile.x, built.tile.y, built.block);
+                boolean overlap = false;
+                for(int cx = otherBox.x0; cx <= otherBox.x1 && !overlap; cx++){
+                    for(int cy = otherBox.y0; cy <= otherBox.y1; cy++){
+                        if(containsPoint(target, cx, cy)){
+                            overlap = true;
+                            break;
+                        }
+                    }
+                }
+                if(!overlap){
+                    return false;
+                }
+            }
+            BlockPlan plan = plannedAt(team, nx, ny);
+            if(plan != null && !containsPoint(target, plan.x, plan.y)
+                    && stealsBranchItem(team, item, target, targetBlock, plan.block)){
+                return false;
+            }
+        }
+        return true;
+    }
+
+    /**
+     * 路由器四邻 (nx,ny) 的传送带/交叉器出口，往下游走几格内会不会撞到“非目标的吃料机器”。
+     *
+     * 传送带 acceptItem 允许侧面进料（direction 奇偶为 1 且 minitem>0.7），所以路由器
+     * 放在带子侧面也能把料塞进去；顺着带子走 ≤ 6 格，撞到 targets 之外会吃 item 的机器
+     * 就算抢料。带子若反过来指向路由器本体（来路，方向相对路由器的 exit 朝回走），跳过。
+     */
+    private static boolean routerExitLeadsToThief(Team team, Item item, int bx, int by,
+                                                 Box target, int nx, int ny) {
+        Building b = Vars.world.build(nx, ny);
+        BlockPlan plan = plannedAt(team, nx, ny);
+        Integer rot = null;
+        if(b != null && b.team == team && b.block == Blocks.conveyor){
+            rot = b.rotation;
+        }else if(plan != null && plan.block == Blocks.conveyor){
+            rot = (int) plan.rotation;
+        }else if(b != null && b.team == team && b.block == Blocks.junction){
+            rot = -2; // 交叉器四向都能穿，直接看它的四邻
+        }else if(plan != null && plan.block == Blocks.junction){
+            rot = -2;
+        }
+        if(rot == null){
+            return false;
+        }
+        if(rot >= 0){
+            // 带子朝回指向路由器本体：它是进料方向，不是路由器出口。
+            if(nx + d4x(rot) == bx && ny + d4y(rot) == by){
+                return false;
+            }
+            // 传送带只能收“顺向/侧面”的料；若 (bx,by)->(nx,ny) 的方向在带子看来是背面则进不去。
+            int exitDir = (nx - bx == 1) ? 0 : (ny - by == 1) ? 1 : (nx - bx == -1) ? 2 : 3;
+            if(exitDir >= 0 && (exitDir + 2) % 4 == rot){
+                return false;
+            }
+            int cx = nx, cy = ny;
+            for(int step = 0; step < 6; step++){
+                int tx = cx + d4x(rot), ty = cy + d4y(rot);
+                if(containsPoint(target, tx, ty)){
+                    return false; // 通到目标自己，是好事
+                }
+                Building next = Vars.world.build(tx, ty);
+                if(next != null && next.team == team){
+                    if(next.block == Blocks.conveyor){
+                        rot = next.rotation;
+                        cx = tx;
+                        cy = ty;
+                        continue;
+                    }
+                    if(next.block.group != BlockGroup.transportation
+                            && next.block.acceptsItems
+                            && item.id < next.block.itemFilter.length
+                            && next.block.itemFilter[item.id]){
+                        return true;
+                    }
+                    return false;
+                }
+                for(BlockPlan p : team.data().plans){
+                    if(p.block != null && containsPoint(box(p.x, p.y, p.block), tx, ty)){
+                        if(p.block.group != BlockGroup.transportation && p.block.acceptsItems
+                                && item.id < p.block.itemFilter.length && p.block.itemFilter[item.id]){
+                            return true;
+                        }
+                        return false;
+                    }
+                }
+                // 侧面紧贴吃料机器也会侧漏：只查带子正前方的下一格以及左右一格内直接吃的。
+                // 交叉器直行出口：如果正前方紧挨非目标吃料机器也算。
+                if(tx != cx && ty != cy){
+                    return false;
+                }
+                Building frontB = Vars.world.build(tx, ty);
+                if(frontB != null && frontB.team == team && frontB.block.group != BlockGroup.transportation
+                        && frontB.block.acceptsItems && item.id < frontB.block.itemFilter.length
+                        && frontB.block.itemFilter[item.id] && !containsPoint(target, frontB.tile.x, frontB.tile.y)){
+                    return true;
+                }
+                return false;
+            }
+            return false;
+        }
+        return false;
     }
 
     /** 这一格能不能放传送带（空地和矿上都行，有建筑/悬崖/深水不行）。 */
@@ -3638,6 +4067,10 @@ public final class SimpleBrain {
             if(nearRouter(team, bx, by)){
                 continue;
             }
+            if(!beltTerminusFeedingFactory(team, bx, by)
+                    || !branchHubFeedsOnlyTarget(team, item, bx, by, target)){
+                continue;
+            }
 
             // 这格带子正下游已经紧贴一台同类建筑、并准备直接从里取料时，
             // 再在它前面放路由器会把上一条分线顶掉，跳过：
@@ -3664,7 +4097,7 @@ public final class SimpleBrain {
             // 路由器会把料分给两侧，最后整条核心库存见底（Fork 实测：煤 127→0）。
             // 这种情况要走专用支线，让这台带子只朝目标分流，不再碰主干下游。
             if(touches(target, hub) && (routerIsExclusiveTo(team, item, bx, by, target)
-                    || isGeneratorBox(team, target))){
+                    || isGeneratorBox(team, target)) && routerSafeNextTo(team, bx, by)){
                 if(!Actuator.queue(team, Blocks.router, bx, by, 0)){
                     continue;
                 }
@@ -3726,7 +4159,13 @@ public final class SimpleBrain {
         return false;
     }
 
-    /** 这格四周（正交）是不是已经贴着路由器（已建成或计划中的）。 */
+    /**
+     * 这格附近是不是已经有路由器（切比雪夫距离 ≤ 2，即正交贴脸或隔 1 格也算）。
+     *
+     * 隔 1 格的两台路由器只要中间那条传送带朝其中一台开口（例如 (139,59)r3 朝上对着
+     * 发电机、同时又接 (140,59) 来的料），就会把两台路由器串成“弹料环/互抢出口”；
+     * 拉大到 ≤2 格后，两台分线路由器之间至少隔 2 格普通带子，不会互相抢料。
+     */
     private static boolean nearRouter(Team team, int x, int y) {
         for(int d = 0; d < 4; d++){
             int nx = x + d4x(d), ny = y + d4y(d);
@@ -3819,11 +4258,19 @@ public final class SimpleBrain {
                 if(nearRouter(team, x, y)){
                     continue;
                 }
+                // 发电机直贴分线也不能换掉别的工厂支线末格，或贴着别的吃这种料的工厂抢料。
+                if(!beltTerminusFeedingFactory(team, x, y)
+                        || !branchHubFeedsOnlyTarget(team, item, x, y, target)){
+                    continue;
+                }
                 Box hub = box(x, y, Blocks.router);
                 if(!touches(target, hub)){
                     continue;
                 }
                 if(!routerIsExclusiveTo(team, item, x, y, target) && !generator){
+                    continue;
+                }
+                if(!routerSafeNextTo(team, x, y)){
                     continue;
                 }
                 if(!Actuator.queue(team, Blocks.router, x, y, 0)){
@@ -3838,6 +4285,36 @@ public final class SimpleBrain {
             }
         }
         return false;
+    }
+
+    /**
+     * 路由器放在 (bx,by) 安不安全：它四周不能贴着任何会输出物品的工厂。
+     *
+     * 会输出物品的工厂（压机/熔炉/窑炉…）dump 产物时会把产物塞进四周任意
+     * 能收料的邻居，路由器容量只有 1 且不认物品，一旦被产物占住就再也收不到原料。
+     * Passage 种子 42 600 秒实测：给发电机 (137,63) 供煤的路由器 (138,63) 紧贴压机 (138,64)，
+     * 被压机 dump 的 graphite=1 占死，煤进不来、压机效率 0，核心石墨一直是 1
+     * （压机上游煤带上还积着 3 个煤）。只查目标建筑本身不够：路由器是给发电机供煤的，
+     * 祸首却是旁边另一台压机。
+     */
+    private static boolean routerSafeNextTo(Team team, int bx, int by) {
+        for(int d = 0; d < 4; d++){
+            int nx = bx + d4x(d), ny = by + d4y(d);
+            Building built = Vars.world.build(nx, ny);
+            if(built != null && built.team == team && built.block.outputsItems()){
+                return false;
+            }
+        }
+        for(BlockPlan plan : team.data().plans){
+            if(plan.block == null || !plan.block.outputsItems()){
+                continue;
+            }
+            Box box = box(plan.x, plan.y, plan.block);
+            if(touches(box(bx, by, Blocks.router), box)){
+                return false;
+            }
+        }
+        return true;
     }
 
     /** 目标盒子是不是一台燃烧发电机（不会 dump 产物，可以直接贴着主干放路由器供煤）。 */
@@ -5102,6 +5579,7 @@ public final class SimpleBrain {
      * 目标接不上时一次更新能重复几百遍，日志里全是同一格的钻机计划。
      */
     private static boolean canApplyConveyorPlan(Team team, Item item, LayoutPlanner.Result plan) {
+        int rebuiltJunctions = 0;
         for(LayoutPlanner.Step step : plan.steps){
             BlockPlan existing = plannedAt(team, step.x, step.y);
             if(existing != null){
@@ -5115,6 +5593,7 @@ public final class SimpleBrain {
                     if(!straightCrossable(team, step.x, step.y, existing.rotation)){
                         return false;
                     }
+                    rebuiltJunctions++;
                     continue;
                 }
                 if(existing.block == Blocks.conveyor
@@ -5135,9 +5614,23 @@ public final class SimpleBrain {
                         || !straightCrossable(team, step.x, step.y, built.rotation)){
                     return false;
                 }
+                rebuiltJunctions++;
                 continue;
             }
             if(!canQueue(team, Blocks.conveyor, step.x, step.y, step.rotation)){
+                return false;
+            }
+        }
+        // 用交叉器替换已建成的传送带会把原带子拆掉变工地：材料不够就永远建不完，
+        // 主干被挖断（Passage 种子 42：核心铜 0 时把铜主线 146,63 换成交叉器，卡在
+        // build1，铜 0 → 硅 0 → 石墨 0，600 秒整局停摆）。建一个交叉器要 3 铜，
+        // 替换处数多到付不起时就放弃这条支线，等铜回核心后再来。
+        if(rebuiltJunctions > 0 && !Vars.state.rules.infiniteResources
+                && !team.rules().infiniteResources){
+            CoreBuild core = team.core();
+            int have = core == null ? 0 : core.items.get(Items.copper);
+            int unit = Math.max(1, Math.round(Vars.state.rules.buildCostMultiplier * 3f));
+            if(have < unit * rebuiltJunctions){
                 return false;
             }
         }

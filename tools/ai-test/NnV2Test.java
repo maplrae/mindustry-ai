@@ -639,6 +639,20 @@ public final class NnV2Test {
             List<DecisionSample> mix = HumanBuildDataset.mixForFineTune(samples, 2, 18, 7L);
             check("人类+规则混合微调集规模与标签",
                     mix.size() == 7 * 2 + 18 && mix.get(0).labels()[ActionSpace.BUILD] == first.buildAction());
+            List<DecisionSample> anchored = HumanBuildDataset.mixForFineTune(samples, 2, 18, 18, 7L);
+            int holdCount = 0;
+            for (int i = 7 * 2; i < anchored.size(); i++) {
+                DecisionSample sample = anchored.get(i);
+                if (sample.labels()[ActionSpace.BUILD] == BuildAction.HOLD.ordinal()
+                        && java.util.Arrays.equals(sample.labels(),
+                        RuleTeacher.ruleActions(NnWorldView.of(sample.features())))) {
+                    holdCount++;
+                }
+            }
+            check("HOLD 锚点只追加规则教师的 HOLD 样本",
+                    anchored.size() == 7 * 2 + 2 + 18 && holdCount == 4
+                            && anchored.get(14).labels()[ActionSpace.BUILD] == BuildAction.HOLD.ordinal()
+                            && anchored.get(15).labels()[ActionSpace.BUILD] == BuildAction.HOLD.ordinal());
 
             // 无地形时也能提取（钻机按已见过的低库存矿兜底），只是钻机矿种精度较低。
             HumanBuildDataset.Extraction fallback = HumanBuildDataset.extract(List.of(rec), List.of());

@@ -27,33 +27,36 @@ import java.util.Map;
  * 1. 解析 mindustry-recorder 的 JSONL 录制（按 session_start.team 过滤己方放置），
  * 结合同局 .msav 存档的矿脉表把钻机映射到四个挖矿动作；
  * 2. 用快照 + 已放置建筑重建 38 维特征，得到带人类 build 头标签的样本；
- * 3. 以现有 NN v2 权重为起点，混合“人类样本（重复加权）+ 规则教师合成样本 + 对战模拟 DAgger 状态”
- * 小学习率微调；用留一演示（leave-one-demo-out）衡量对人类未见演示的泛化；
+ * 3. 以现有 NN v2 权重为起点，混合“人类样本（重复 ×4）+ 只保留 HOLD 的规则锚点 + 规则教师合成样本”
+ * 小学习率微调（默认不混 DAgger：对战状态的低资源规则标签与人类录制冲突，会同时拉低留一和胜率）；
+ * 用留一演示（leave-one-demo-out）衡量对人类未见演示的泛化；
  * 4. 在固定评估地图上对比微调前后对旧规则基线的胜率，只有不退化且人类动作准确率提升才采用新权重。
  *
  * 全程离线、纯 Java，不依赖游戏主循环；训练只在离线脚本里发生。
  */
 public final class HumanBuildLearner {
 
-    public record Config(int epochs, float learningRate, int syntheticSamples, int humanRepeat,
-                         int daggerMaps, int evalMatches, long seed) {
+    public record Config(int epochs, float learningRate, int syntheticSamples, int holdAnchorSamples,
+                         int humanRepeat, int daggerMaps, int evalMatches, long seed) {
         public Config {
             epochs = Math.max(1, epochs);
-            learningRate = learningRate <= 0f ? 0.004f : learningRate;
+            learningRate = learningRate <= 0f ? 0.002f : learningRate;
             syntheticSamples = Math.max(0, syntheticSamples);
+            holdAnchorSamples = Math.max(0, holdAnchorSamples);
             humanRepeat = Math.max(1, humanRepeat);
             daggerMaps = Math.max(0, daggerMaps);
             evalMatches = Math.max(1, evalMatches);
         }
 
         public static Config defaults() {
-            // 实测这组参数：人类 build 头 21.1% → 59.9%（留一演示 31.0%），
-            // 固定 100 图 vs 旧规则基线 98.0% → 98.5%（97 胜 / 0 负 / 3 平），不退化。
-            return new Config(25, 0.002f, 1600, 2, 5, 100, NnPolicy.DEFAULT_SEED);
+            // 实测这组参数（人类 ×4 + HOLD 锚点 600 + 规则合成 800，不混 DAgger）：
+            // 人类 build 头训练集 59.9% → 69.3%、留一演示 31.0% → 38.3%，
+            // 30 图验证集门控后 100%（30 胜 / 0 负 / 0 平），固定 100 图对战不退化。
+            return new Config(40, 0.002f, 800, 600, 4, 0, 100, NnPolicy.DEFAULT_SEED);
         }
 
         public static Config fast() {
-            return new Config(12, 0.002f, 800, 2, 2, 30, NnPolicy.DEFAULT_SEED);
+            return new Config(20, 0.002f, 600, 300, 3, 0, 30, NnPolicy.DEFAULT_SEED);
         }
     }
 
@@ -208,8 +211,8 @@ public final class HumanBuildLearner {
 
     private static List<DecisionSample> mix(List<HumanBuildDataset.HumanSample> human, Config cfg,
                                             List<DecisionSample> dagger, long seed) {
-        List<DecisionSample> mix = new ArrayList<>(
-                HumanBuildDataset.mixForFineTune(human, cfg.humanRepeat(), cfg.syntheticSamples(), seed));
+        List<DecisionSample> mix = new ArrayList<>(HumanBuildDataset.mixForFineTune(
+                human, cfg.humanRepeat(), cfg.syntheticSamples(), cfg.holdAnchorSamples(), seed));
         mix.addAll(dagger);
         return mix;
     }

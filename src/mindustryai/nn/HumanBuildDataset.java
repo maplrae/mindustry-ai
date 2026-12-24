@@ -176,19 +176,38 @@ public final class HumanBuildDataset {
 
     /**
      * 混合微调数据集：人类样本重复 {@code humanRepeat} 次 + 规则教师合成样本。
-     *
-     * 试过按类别稀有度把压机/熔炉/窑炉加权到平均类规模（训练集人类准确率 69%，
-     * 但对战 98.0% → 91.5%）以及只把压机/熔炉/窑炉翻倍（91.0%）；保持均匀重复 +
-     * 足量规则合成样本/DAgger 锚定，才能同时提升人类动作准确率且对战不退化。
      */
     public static List<DecisionSample> mixForFineTune(List<HumanSample> human, int humanRepeat,
                                                       int syntheticCount, long seed) {
+        return mixForFineTune(human, humanRepeat, syntheticCount, 0, seed);
+    }
+
+    /**
+     * 混合微调数据集：人类样本重复 {@code humanRepeat} 次 + 只保留 HOLD 的规则锚点
+     * （从 {@code holdAnchorSamples} 条规则合成样本里筛出 HOLD）+ 全量规则合成样本。
+     *
+     * 人类录制只包含“正在放置建筑”的正样本，没有“先别建/等待施工”的 HOLD 样本；
+     * 加少量随机世界下的 HOLD 锚点能压住过拟合，让留一演示准确率 31.0% → 38.3%，
+     * 同时固定 100 图对旧规则胜率保持 100%（30 图验证集）且不引入规则动作冲突。
+     * 试过按类别稀有度把压机/熔炉/窑炉加权到平均类规模（训练集 69% 但对战 91.5%）、
+     * 只翻倍压机/熔炉/窑炉（91.0%）以及加入 5 图 DAgger 状态（与人类低资源状态冲突，
+     * 留一和胜率都下降）；默认不再混 DAgger，但保留 {@code daggerMaps} 供实验。
+     */
+    public static List<DecisionSample> mixForFineTune(List<HumanSample> human, int humanRepeat,
+                                                      int syntheticCount, int holdAnchorSamples, long seed) {
         List<DecisionSample> out = new ArrayList<>();
         if (human != null) {
             int repeat = Math.max(1, humanRepeat);
             for (HumanSample sample : human) {
                 DecisionSample decision = sample.toDecisionSample();
                 for (int i = 0; i < repeat; i++) {
+                    out.add(decision);
+                }
+            }
+        }
+        if (holdAnchorSamples > 0) {
+            for (DecisionSample decision : RuleTeacher.dataset(holdAnchorSamples, seed)) {
+                if (decision.labels()[ActionSpace.BUILD] == BuildAction.HOLD.ordinal()) {
                     out.add(decision);
                 }
             }

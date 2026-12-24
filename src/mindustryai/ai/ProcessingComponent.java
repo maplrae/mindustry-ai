@@ -32,10 +32,16 @@ public final class ProcessingComponent implements EconomyComponent {
     /** 熔炉预算：30 铜 + 25 铅，再加出料线和沙线。 */
     private static final int SMELTER_BUDGET_COPPER = 50;
     private static final int SMELTER_BUDGET_LEAD = 25;
-    /** 熔炉缺煤、附近矿线连续这么多轮分不出来时，才允许另开一条煤线。 */
+    /** 缺煤、附近矿线连续这么多轮分不出来时，才允许另开一条煤线。 */
     private static final int COAL_FALLBACK_ROUNDS = 20;
+    /** 压机目标台数（2 台可明显提高石墨产量；第 2 台等第 1 台和熔炉就位后再建，避免抢煤饿死熔炉）。 */
+    private static final int PRESS_TARGET = 2;
     /** 熔炉煤分线连续失败轮数；换地图/熔炉不存在/接上煤时清零。 */
     private static int smelterCoalStall;
+    /** 压机煤分线连续失败轮数；压机不存在或接上煤时清零。 */
+    private static int pressCoalStall;
+    /** 每台压机上次排石墨出料线的时间（秒）：防止同一台压机每十几秒重铺一条 20~30 格长带把铜吃光。 */
+    private static final java.util.Map<String, Float> pressLinkTimes = new java.util.HashMap<>();
 
     @Override
     public String name() {
@@ -56,34 +62,61 @@ public final class ProcessingComponent implements EconomyComponent {
         SimpleBrain.Box coreBox = SimpleBrain.box(core.tile.x, core.tile.y, core.block);
 
         // 石墨压机：贴着离核心最近的煤矿线放（预算比熔炉低，先开工）。
-        if(SimpleBrain.structureBox(team, Blocks.graphitePress) == null){
-            // 造价里铅也要查：只够铜时排上计划会因缺铅永远开不了工，占住队列把别的组件一起挡住。
+        int pressCount = SimpleBrain.countStructures(team, Blocks.graphitePress);
+        if(pressCount > 0){
+            // 每台压机分别确认“石墨出料线 + 煤输入线”（connectStructureBox 内部会先顺流检查出料是否已通核心）。
+            for(SimpleBrain.Box pressBox : SimpleBrain.structureBoxes(team, Blocks.graphitePress)){
+                String key = pressBox.x0() + "," + pressBox.y0();
+                float nowSec = arc.util.Time.time / 60f;
+                Float last = pressLinkTimes.get(key);
+                if(last != null && nowSec - last < 240f){
+                    continue;
+                }
+                if(SimpleBrain.connectStructureBox(team, Blocks.graphitePress, pressBox, coreBox)){
+                    pressLinkTimes.put(key, nowSec);
+                }
+                if(!team.data().plans.isEmpty()){
+                    return true;
+                }
+            }
+            if(SimpleBrain.feedStructureNearby(team, Blocks.graphitePress, Items.coal)){
+                pressCoalStall = 0;
+            }else if(++pressCoalStall >= COAL_FALLBACK_ROUNDS){
+                pressCoalStall = 0;
+                SimpleBrain.feedStructure(team, Blocks.graphitePress, Items.coal);
+            }
+            if(!team.data().plans.isEmpty()){
+                return true;
+            }
+        }
+
+        // 第 2 台压机：等第 1 台压机出料和煤都接好、熔炉也已建好后，铜铅宽裕时再建，
+        // 避免两台压机同时抢一条煤线、把压机/熔炉一起饿成半饥饿。
+        // 第 2 台压机：等第 1 台压机出料和煤都接好、熔炉也已建好后，核心石墨 ≥ 20 时再建
+        // （实测比“铜≥110 就提前建”石墨多：提前建会跟熔炉/沙线抢铜和煤支线，600s 石墨 40 vs 47）。
+        boolean buildSecondPress = pressCount > 0 && pressCount < PRESS_TARGET
+                && SimpleBrain.structureBox(team, Blocks.siliconSmelter) != null
+                && SimpleBrain.coreStock(team, Items.graphite) >= 20;
+        if(pressCount == 0 || buildSecondPress){
+            if(!buildSecondPress){
+                pressCoalStall = 0;
+            }
             if(SimpleBrain.canAfford(team, PRESS_BUDGET_COPPER)
                     && SimpleBrain.coreStock(team, Items.lead) >= PRESS_BUDGET_LEAD){
-                // 顺着最近的几格煤矿线挨个试：某一格旁边被占满不代表整条线都放不下。
-                // avoidTransport=true：工厂四周不贴别的带子/路由器，避免产物被 dump 进矿线。
                 for(SimpleBrain.Box lane : SimpleBrain.lanesNearCore(team, Items.coal, coreBox,
                         0, LANE_RANGE, 12)){
+                    // 第 2 台压机别和第 1 台挤在同一段煤线上：候选参考点离已有压机太近就跳过，
+                    // 否则两台压机上下叠放互相抢同一口煤，双双卡在 coal=1。
+                    if(buildSecondPress && !laneFarFromExistingPress(team, lane)){
+                        continue;
+                    }
                     if(SimpleBrain.placeStructureNear(team, lane, coreBox, Blocks.graphitePress,
-                            CORE_GAP, 1, BELT_GAP, true)){
+                            CORE_GAP, 1, BELT_GAP, true, Items.coal)){
                         return true;
                     }
                 }
             }
             // 压机一时放不下也继续往下尝试熔炉，别让整个加工组件卡死。
-        }else{
-            if(!SimpleBrain.hasInput(team, coreBox, Items.graphite)){
-                SimpleBrain.connectStructures(team, Blocks.graphitePress, coreBox);
-                if(!team.data().plans.isEmpty()){
-                    return true;
-                }
-                // 出料线一时接不上也先把料接上：压机先攒石墨，出料线下一轮再试。
-            }
-            // 压机的煤只从附近煤矿线分线：主干已经有煤线，再单开一条纯属重复吃铜。
-            SimpleBrain.feedStructureNearby(team, Blocks.graphitePress, Items.coal);
-            if(!team.data().plans.isEmpty()){
-                return true;
-            }
         }
 
         // 硅熔炉：优先放在“贴着发电机 + 贴着沙线”的位置；发电机旁被占满/离沙线太远时，
@@ -124,5 +157,17 @@ public final class ProcessingComponent implements EconomyComponent {
             return true;
         }
         return false;
+    }
+
+    /** 这条煤线参考格离所有已建好的压机都至少隔 6 格（保证第 2 台压机去另一段煤线安家）。 */
+    private static boolean laneFarFromExistingPress(Team team, SimpleBrain.Box lane) {
+        for(SimpleBrain.Box p : SimpleBrain.structureBoxes(team, mindustry.content.Blocks.graphitePress)){
+            int dx = Math.max(p.x0() - lane.x0(), lane.x0() - p.x1());
+            int dy = Math.max(p.y0() - lane.y0(), lane.y0() - p.y1());
+            if(Math.max(dx, dy) < 6){
+                return false;
+            }
+        }
+        return true;
     }
 }

@@ -12,11 +12,12 @@ param(
     [string]$Saves = "D:\xiaorui\mindustry\saves",
     [string]$In = "reports\nn-v2.bin",
     [string]$Out = "reports\nn-v2-human.bin",
-    [int]$Epochs = 25,
+    [int]$Epochs = 40,
     [float]$Lr = 0.002,
-    [int]$Repeat = 2,
-    [int]$Synthetic = 1600,
-    [int]$Dagger = 5,
+    [int]$Repeat = 4,
+    [int]$Synthetic = 800,
+    [int]$HoldAnchor = 600,
+    [int]$Dagger = 0,
     [int]$Eval = 100,
     [switch]$Fast
 )
@@ -30,11 +31,12 @@ if(-not (Test-Path $Records)){
     throw "录制目录不存在：$Records"
 }
 if($Fast){
-    $Epochs = 12
+    $Epochs = 20
     $Lr = 0.002
-    $Repeat = 2
-    $Synthetic = 800
-    $Dagger = 2
+    $Repeat = 3
+    $Synthetic = 600
+    $HoldAnchor = 300
+    $Dagger = 0
     $Eval = 30
 }
 
@@ -75,5 +77,5 @@ $lrText = $Lr.ToString([System.Globalization.CultureInfo]::InvariantCulture)
 
 & $java "-Dstdout.encoding=$([Console]::OutputEncoding.WebName)" `
     "-Dstderr.encoding=$([Console]::OutputEncoding.WebName)" `
-    -cp $outputDir NnHumanTrain $Records $savesArg $inArg $Out $Epochs $lrText $Repeat $Synthetic $Dagger $Eval
+    -cp $outputDir NnHumanTrain $Records $savesArg $inArg $Out $Epochs $lrText $Repeat $Synthetic $HoldAnchor $Dagger $Eval
 exit $LASTEXITCODE

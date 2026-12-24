@@ -12,7 +12,7 @@ import java.nio.file.Path;
  * 读取 mindustry-recorder 的 JSONL 录制 + 同局 .msav 地形矿脉，
  * 从现有 NN v2 权重小学习率微调 build 头，报告留一演示准确率与对战回归。
  *
- * 参数：<录制目录> <存档目录|-> <输入权重|-> <输出权重> [epochs lr repeat synthetic dagger evalMatches seed]
+ * 参数：<录制目录> <存档目录|-> <输入权重|-> <输出权重> [epochs lr repeat synthetic holdAnchor dagger evalMatches seed]
  */
 public final class NnHumanTrain {
 
@@ -21,7 +21,7 @@ public final class NnHumanTrain {
 
     public static void main(String[] args) throws Exception {
         if (args.length < 4) {
-            System.out.println("用法：NnHumanTrain <录制目录> <存档目录|-> <输入权重|-> <输出权重> [epochs lr repeat synthetic dagger evalMatches seed]");
+            System.out.println("用法：NnHumanTrain <录制目录> <存档目录|-> <输入权重|-> <输出权重> [epochs lr repeat synthetic holdAnchor dagger evalMatches seed]");
             System.exit(2);
         }
         Path recordings = Path.of(args[0]);
@@ -34,20 +34,21 @@ public final class NnHumanTrain {
         float lr = args.length > 5 ? Float.parseFloat(args[5]) : defaults.learningRate();
         int repeat = args.length > 6 ? Integer.parseInt(args[6]) : defaults.humanRepeat();
         int synthetic = args.length > 7 ? Integer.parseInt(args[7]) : defaults.syntheticSamples();
-        int dagger = args.length > 8 ? Integer.parseInt(args[8]) : defaults.daggerMaps();
-        int evalMatches = args.length > 9 ? Integer.parseInt(args[9]) : defaults.evalMatches();
-        long seed = args.length > 10 ? Long.parseLong(args[10]) : defaults.seed();
+        int holdAnchor = args.length > 8 ? Integer.parseInt(args[8]) : defaults.holdAnchorSamples();
+        int dagger = args.length > 9 ? Integer.parseInt(args[9]) : defaults.daggerMaps();
+        int evalMatches = args.length > 10 ? Integer.parseInt(args[10]) : defaults.evalMatches();
+        long seed = args.length > 11 ? Long.parseLong(args[11]) : defaults.seed();
         HumanBuildLearner.Config config = new HumanBuildLearner.Config(
-                epochs, lr, synthetic, repeat, dagger, evalMatches, seed);
+                epochs, lr, synthetic, holdAnchor, repeat, dagger, evalMatches, seed);
 
         System.out.println("== NN v2 人类建造逻辑学习（mindustry-recorder 录制 → 行为微调）==");
         System.out.println("录制目录：" + recordings.toAbsolutePath());
         System.out.println("存档地形：" + (saves == null ? "未提供（钻机矿种按库存兜底）" : saves.toAbsolutePath()));
         System.out.println("输入权重：" + (input == null ? "无（从规则教师行为克隆新建）"
                 : input.toAbsolutePath() + (Files.isRegularFile(input) ? "" : "（不存在，改为新建）")));
-        System.out.printf("配置：%d 轮 × lr %.4f，人类样本重复 ×%d，合成 %d，DAgger %d 图，评估 %d 局%n",
-                config.epochs(), config.learningRate(), config.humanRepeat(), config.syntheticSamples(),
-                config.daggerMaps(), config.evalMatches());
+        System.out.printf("配置：%d 轮 × lr %.4f，人类样本重复 ×%d，HOLD 锚点 %d，规则合成 %d，DAgger %d 图，评估 %d 局%n",
+                config.epochs(), config.learningRate(), config.humanRepeat(), config.holdAnchorSamples(),
+                config.syntheticSamples(), config.daggerMaps(), config.evalMatches());
 
         HumanBuildLearner.Report report = HumanBuildLearner.run(recordings, saves, input, output, config);
         HumanBuildDataset.Stats stats = report.stats();
