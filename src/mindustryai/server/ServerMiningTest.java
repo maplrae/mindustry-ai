@@ -52,6 +52,9 @@ public final class ServerMiningTest {
     /** 接管不变量自检：三项原版 AI 规则在整局采样中必须始终为 false。 */
     private static int vanillaRuleViolations;
     private static boolean roleDisabled;
+    /** -RoleDisableAt 断言用：角色开启前记录的两队规则（快照恢复的期望值）。 */
+    private static boolean preRolePlayerRts, preRolePlayerBuild, preRolePlayerSpawn;
+    private static boolean preRoleEnemyRts, preRoleEnemyBuild, preRoleEnemySpawn;
 
     private ServerMiningTest() {
     }
@@ -119,6 +122,19 @@ public final class ServerMiningTest {
         // 每帧调用 RoleManager.update()（专用服务器不触发 ClientLoadEvent，所以测试自己驱动），
         // 整局采样断言 rtsAi/buildAi/aiCoreSpawn 始终保持 false。
         String roleMode = System.getProperty("mindustryai.test.role", "").trim().toLowerCase();
+        if (isRoleMode()) {
+            // 验收布景：先让敌人队伍真的有核心，再记录接管前三项规则供 -RoleDisableAt 断言恢复。
+            ensureEnemyCoreForRoleTest(roleMode);
+            preRolePlayerRts = team.rules().rtsAi;
+            preRolePlayerBuild = team.rules().buildAi;
+            preRolePlayerSpawn = team.rules().aiCoreSpawn;
+            Team enemyBefore = mindustryai.role.RoleManager.enemyTeam();
+            if (enemyBefore != null) {
+                preRoleEnemyRts = enemyBefore.rules().rtsAi;
+                preRoleEnemyBuild = enemyBefore.rules().buildAi;
+                preRoleEnemySpawn = enemyBefore.rules().aiCoreSpawn;
+            }
+        }
         if ("enemy".equals(roleMode)) {
             mindustryai.role.RoleManager.toggle(mindustryai.role.Role.ENEMY);
             Log.info("[aimining] role mode=enemy");
@@ -126,13 +142,6 @@ public final class ServerMiningTest {
             mindustryai.role.RoleManager.toggle(mindustryai.role.Role.DUEL);
             Log.info("[aimining] role mode=duel");
         }
-        if (isRoleMode()) {
-            // 验收布景：让敌人队伍真的被接管（有核心）并在采样里核对三项规则全程为 false。
-            ensureEnemyCoreForRoleTest(roleMode);
-        }
-
-        // 测试布景（角色验收）：-Dmindustryai.test.roleDisableAt=<秒> 时在指定秒数关闭角色，
-        // 验证 disable 后按快照恢复接管前规则（server-test.ps1 -RoleRestore）。
 
         // 注意：headless 下 Time.time 推进的是逻辑帧，不是真实秒；
         // 测试时长和采样必须用墙钟，否则 2 秒真实时间就会跑完 120 “游戏秒”。
@@ -209,15 +218,33 @@ public final class ServerMiningTest {
                 mindustryai.role.RoleManager.toggle("duel".equals(
                         System.getProperty("mindustryai.test.role", "").trim().toLowerCase())
                         ? mindustryai.role.Role.DUEL : mindustryai.role.Role.ENEMY);
+                Team[] after = {team, enemyForLog};
+                boolean[] expectedTeam = {true, false};
+                boolean restored = true;
                 String detail = "";
-                for (Team t : new Team[]{team, enemyForLog}) {
+                for (int i = 0; i < after.length; i++) {
+                    Team t = after[i];
                     if (t == null) {
                         continue;
                     }
                     var r = t.rules();
-                    detail += t.name + "(" + r.rtsAi + "," + r.buildAi + "," + r.aiCoreSpawn + ") ";
+                    boolean match;
+                    if (expectedTeam[i]) {
+                        match = r.rtsAi == preRolePlayerRts && r.buildAi == preRolePlayerBuild
+                                && r.aiCoreSpawn == preRolePlayerSpawn;
+                    } else {
+                        match = r.rtsAi == preRoleEnemyRts && r.buildAi == preRoleEnemyBuild
+                                && r.aiCoreSpawn == preRoleEnemySpawn;
+                    }
+                    restored &= match;
+                    detail += t.name + "(" + r.rtsAi + "," + r.buildAi + "," + r.aiCoreSpawn + ")"
+                            + (match ? "=ok " : "=MISMATCH ");
                 }
-                Log.info("[aimining] role-disabled restored rules: @", detail.trim());
+                Log.info("[aimining] role-disabled restored rules: ok=@ @", restored, detail.trim());
+                if (!restored) {
+                    Log.err("[aimining] VANILLA-AI-RESTORE-VIOLATION 关闭角色后规则未恢复接管前状态：@",
+                            detail.trim());
+                }
             }
         }
 

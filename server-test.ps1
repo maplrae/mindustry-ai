@@ -88,3 +88,7 @@ if(Select-String -Path "$dir\server.log" -Pattern "VANILLA-AI-VIOLATION" -Quiet)
     Write-Host "原版 AI 关闭自检失败：接管队伍期间 rtsAi/buildAi/aiCoreSpawn 出现过 true（见 VANILLA-AI-VIOLATION）"
     exit 1
 }
+if(Select-String -Path "$dir\server.log" -Pattern "VANILLA-AI-RESTORE-VIOLATION" -Quiet){
+    Write-Host "原版 AI 恢复自检失败：-RoleDisableAt 关闭角色后规则未恢复到接管前快照（见 VANILLA-AI-RESTORE-VIOLATION）"
+    exit 1
+}

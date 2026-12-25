@@ -51,6 +51,10 @@ function Invoke-FairGuard {
                 if($line -match '\bensureBuilders\s*\(' ){
                     $bad += "${rel}:$($i + 1): $($line.Trim())"
                 }
+                # 工单 02 不变量：启动队伍的原版 AI 三项在正式路径中不得被打开（恢复只走 VanillaAiRules 快照）。
+                if($line -match '(rtsAi|buildAi|aiCoreSpawn)\s*=\s*true\b'){
+                    $bad += "${rel}:$($i + 1): $($line.Trim())"
+                }
             }
         }
     }
@@ -59,7 +63,7 @@ function Invoke-FairGuard {
         $bad | ForEach-Object { [Console]::WriteLine("  $_") }
         exit 1
     }
-    [Console]::WriteLine("FAIR GUARD PASS：正式路径无 UnitType.spawn / ensureBuilders 调用")
+    [Console]::WriteLine("FAIR GUARD PASS：正式路径无 UnitType.spawn / ensureBuilders / 打开原版 AI 调用")
 }
 
 # 每次用独立输出目录，避免清理旧目录失败（沙箱/文件占用）导致测试跑不起来。

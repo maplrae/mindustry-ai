@@ -80,17 +80,18 @@
 - **测试布景**：`ServerMiningTest.start()` 按核心自带 `unitType` 预置一台核心原生工程单位（`seedCoreBuilder`：`type.create(team); unit.set(core); unit.add();`），等价于“核心初始单位”，用于验证施工池能接管原生 `Beta`（controller 由 `CommandAI` 换成 `BuilderAI`）。它由系统属性 `-Dmindustryai.test.coreUnit` 门控，默认开启；`server-test.ps1 -NoCoreUnit` 可关闭（此时没有 builder，经济不会开工）。
 - **不要设 `spawnedByCore(true)`**：原版 `UnitComp.update()` 会立即 `unitDespawn` 所有 `spawnedByCore && !isPlayer()` 的单位，预置单位会在下一帧消失。
 - **公平自检**：`ServerMiningTest.sample()` 打印 `fair-builders initialPoly=… poly=… peakPoly=… ok=… pool=… units=…`。`ok=true` 表示开局之后没有凭空出现新的 `Poly`；`pool=` 是 `Actuator.countBuilders(team)`（施工池成员数，不是已接管数）。`final` 时若 `ok=false` 会打印 `FAIR-BUILDER-VIOLATION`。
-- **静态守卫**：`test-ai.ps1` 开头运行 `FAIR GUARD`，扫描 `src/mindustryai/{act,ai,role,observe,order,llm,nn,freebuild,sim,server}`，正式路径出现 `.spawn(`（`Actuator.spawnDebugBuilder` 内部那一行除外）或 `ensureBuilders(` 即失败。
+- **静态守卫**：`test-ai.ps1` 开头运行 `FAIR GUARD`，扫描 `src/mindustryai/{act,ai,role,observe,order,llm,nn,freebuild,sim,server}`，正式路径出现 `.spawn(`（`Actuator.spawnDebugBuilder` 内部那一行除外）、`ensureBuilders(` 或 `rtsAi/buildAi/aiCoreSpawn = true` 即失败。
 - **通过命令**（不启动客户端）：
   ```powershell
   .\build.ps1
   .\server-test.ps1 -Map Passage -MapFile ".tools/Mindustry-git/core/assets/maps/default/passage.msav" -Seed 42 -Seconds 40
   ```
   期望 `seedCoreBuilder unit=beta controller=CommandAI commandable=true`，30 秒采样 `pool=1`、`beta ctrl=BuilderAI`、`ok=true`。
-- **工单 02 无头验证**（接管队伍的原版 AI 三项全程 false）：`server-test.ps1` 新增 `-Role enemy|duel`（每帧驱动 `RoleManager.update()`，采样打印 `vanilla-ai-off ok=true violations=0 teams=sharded(false,false,false) crux(false,false,false)`，`VANILLA-AI-VIOLATION` 时退出码 1）与 `-RoleDisableAt <秒>`（到点关闭角色并打印 `role-disabled restored rules:` 核对快照恢复）。Passage 自带 sharded + crux 两个核心，可直接验证 AI 敌人与双方托管。
+- **工单 02 无头验证**（接管队伍的原版 AI 三项全程 false）：`server-test.ps1` 新增 `-Role enemy|duel`（每帧驱动 `RoleManager.update()`，采样打印 `vanilla-ai-off ok=true violations=0 teams=sharded(false,false,false) crux(false,false,false)`，`VANILLA-AI-VIOLATION` 时退出码 1）与 `-RoleDisableAt <秒>`（到点关闭角色并打印 `role-disabled restored rules:`；恢复值与接管前快照不一致时打 `VANILLA-AI-RESTORE-VIOLATION` 并使脚本退出码 1）。Passage 自带 sharded + crux 两个核心，可直接验证 AI 敌人与双方托管；Testing Grounds 只有 sharded 核心，角色验收别用它。
   ```powershell
   .\server-test.ps1 -Map Passage -MapFile ".tools/Mindustry-git/core/assets/maps/default/passage.msav" -Seed 42 -Seconds 20 -Role duel
   .\server-test.ps1 -Map Passage -MapFile ".tools/Mindustry-git/core/assets/maps/default/passage.msav" -Seed 42 -Seconds 12 -Role duel -RoleDisableAt 5
   ```
+- **已知边界**：`TeamRule.prebuildAi`（实验开关，地图默认 false）不走 rtsAi/buildAi/aiCoreSpawn，工单 02 未强制关闭；若后续出现 AI 队无计划却用原版 schematic 自建，先查 `prebuildAi`。
 
 ---

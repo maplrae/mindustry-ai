@@ -8,6 +8,7 @@ Mindustry v8（build 160.8，桌面端）Java mod，源码在 `src/mindustryai/`
 - `docs/roadmap.md`：版本规划与各版本验收目标；`docs/architecture.md`：技术架构。
 - `docs/building.md`：构建/安装/多版本命令；`docs/testing.md`：测试清单。
 - `docs/player-parity.md`：AI 能力边界、`/ai` 配置指令与参考项目取舍。
+- `docs/roles.md`：五种角色的目标与边界（工单 02 后双方托管是否关闭原版 AI 看这里）；`docs/hud.md`：主面板/调试面板（`Crux RTS AI` 按钮已改为只读状态）。
 - `CHANGELOG.md`：每个版本实际改了什么。
 
 ## 构建
@@ -66,8 +67,10 @@ Mindustry v8（build 160.8，桌面端）Java mod，源码在 `src/mindustryai/`
 ## 当前状态
 
 - 最新归档：`0.6.12`（2026-12-20），M5 前的最后一次 0.6.x 补丁；历史细节见 `docs/progress-history.md`，逐版本变更见 `CHANGELOG.md`。
-- **MVP 1.0 规划在 `.scratch/mvp-1.0/`**：`map.md`（决策地图）、`spec.md`（定稿规格）、`issues/`（10 张决策票）、`.scratch/mvp-1.0-build/issues/`（32 张实施票）。ticket `01-fair-builders` 已完成（`3fe221a` + `7c26e9d`）：正式路径不再免费 spawn Poly，`Actuator.adoptBuilders` 只接管现有可施工单位（核心原生 Alpha/Beta/Gamma、工厂真实产出的工程单位），`BuilderPoolRules` 判定资格；debug 面板专用 spawn 保留在 `Actuator.spawnDebugBuilder`。
-- 公平红线：正式玩法不使用免费资源、不瞬间完成建筑；AI 建造必须走 `TeamData.plans` + `BuilderAI` 工程单位；`test-ai.ps1` 的 `FAIR GUARD` 会静态拦截正式路径 `.spawn(` 与 `ensureBuilders(` 调用。
+- **MVP 1.0 规划在 `.scratch/mvp-1.0/`**：`map.md`（决策地图）、`spec.md`（定稿规格）、`issues/`（10 张决策票）、`.scratch/mvp-1.0-build/issues/`（32 张实施票）。
+  - ticket 01 完成（`3fe221a` + `7c26e9d`）：正式路径不再免费 spawn Poly，`Actuator.adoptBuilders` 只接管现有可施工单位（核心原生 Alpha/Beta/Gamma、工厂真实产出的工程单位），`BuilderPoolRules` 判定资格；debug 面板专用 spawn 保留在 `Actuator.spawnDebugBuilder`。
+  - ticket 02 完成（`b507f51` + `f5485bb`）：本 mod 接管的队伍（AI 敌人、双方托管两队、无头验收）强制 `rtsAi=false, buildAi=false, aiCoreSpawn=false`；`RoleManager.enforceVanillaAiOff` + 纯 Java `VanillaAiRules`（`Snapshot` / 按 teamId 的 `Book`）；`enable` 先存快照后关闭，`disable`/`cycleEnemyTeam`/`reset`/`reattachAfterLoad` 按快照恢复（无快照保持关闭）；调试面板 `M0Tests.toggleCruxRts` 改为只读。
+- 公平红线：正式玩法不使用免费资源、不瞬间完成建筑；AI 建造必须走 `TeamData.plans` + `BuilderAI` 工程单位；`test-ai.ps1` 的 `FAIR GUARD` 静态拦截正式路径 `.spawn(`、`ensureBuilders(` 及 `rtsAi/buildAi/aiCoreSpawn = true`。
 - 阶段现状：`MINING_ONLY=true`、`MILITARY_ENABLED=false` 仍是编译期常量（0.6.11 临时状态）；ticket 06 会把它们改成运行时开关与预设。
-- 无头测试：`.\server-test.ps1 -Map Passage -MapFile ".tools/Mindustry-git/core/assets/maps/default/passage.msav" -Seed 42 -Seconds 120` 会打印 `fair-builders initialPoly=0 ... ok=true`（`ServerMiningTest` 以测试布景预置一台核心原生 Beta，`-Dmindustryai.test.coreUnit=false` 可关掉）。
+- 无头测试：`.\server-test.ps1 -Map Passage -MapFile ".tools/Mindustry-git/core/assets/maps/default/passage.msav" -Seed 42 -Seconds 40` 会打印 `fair-builders ... ok=true` 与 `vanilla-ai-off ok=true violations=0 teams=sharded(false,false,false) crux(false,false,false)`；`-Role enemy|duel` 驱动正常 `RoleManager`，`-RoleDisableAt <秒>` 关闭角色验证快照恢复（详见 `docs/testing.md`）。Passage 自带 sharded + crux 两个核心（Testing Grounds 只有 sharded，角色验收别用它）。
 
