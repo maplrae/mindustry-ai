@@ -1,4 +1,4 @@
-﻿# 工单 03：无头经济跑局底座（可复用模块）。
+# 工单 03：无头经济跑局底座（可复用模块）。
 #
 # 提供：
 #   New-HarnessRunDir      创建独立临时目录（config/mods + config/maps）
@@ -67,6 +67,7 @@ function Start-EconRunAsync {
         [double]$Ticks = 108000,
         [int]$Speed = 1,
         [int]$BuildSpeed = 8,
+        [int]$SampleTicks = 0,
         [long]$Seed = -1,
         [string]$Role = '',
         [double]$RoleDisableAt = 0,
@@ -106,6 +107,7 @@ function Start-EconRunAsync {
         '-Dfile.encoding=UTF-8',
         '-Dstdout.encoding=UTF-8',
         '-Dstderr.encoding=UTF-8',
+        '-Xmx1g',
         '-Dmindustryai.serverTest=true',
         "-Dmindustryai.test.team=$Team",
         "-Dmindustryai.test.ticks=$([int64]$Ticks)",
@@ -114,6 +116,7 @@ function Start-EconRunAsync {
         "-Dmindustryai.test.coreUnit=$(( -not $NoCoreUnit).ToString().ToLower())"
     )
     if ($Speed -gt 1) { $jvmArgs += "-Dmindustryai.test.speed=$Speed" }
+    if ($SampleTicks -gt 0) { $jvmArgs += "-Dmindustryai.test.sampleTicks=$SampleTicks" }
     if ($Seed -ge 0) { $jvmArgs += "-Dmindustryai.test.seed=$Seed" }
     if ($Role) { $jvmArgs += "-Dmindustryai.test.role=$Role" }
     if ($RoleDisableAt -gt 0) { $jvmArgs += "-Dmindustryai.test.roleDisableAt=$RoleDisableAt" }
@@ -153,6 +156,7 @@ function Start-EconRunAsync {
         LogDir = $LogDir
         Clean = [bool]$Clean
         Role = $Role
+        Tag = ''
     }
 }
 

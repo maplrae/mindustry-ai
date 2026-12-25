@@ -1,4 +1,4 @@
-﻿# 工单 04：无头经济验收矩阵——多地图 × 多种子批量跑局 + 死锁判定 + 结构化报告。
+# 工单 04：无头经济验收矩阵——多地图 × 多种子批量跑局 + 死锁判定 + 结构化报告。
 #
 # 用法：
 #   # 完整经济矩阵（5 图 × 3 种子 + Canyon 降级专项 = 16 局，108,000 tick/局，8x 加速约 4.5 分钟/局）
@@ -23,6 +23,7 @@ param(
     [int]$BuildSpeed = 8,
     [int]$Parallel = 4,
     [int]$SampleTicks = 300,
+    [switch]$NoCanyonInEconomy,
     [string]$ReportDir = '',
     [string]$ServerJar = 'D:\Downloads\server-release.jar',
     [string]$ModJar = ''
@@ -50,6 +51,10 @@ if ($Suite -eq 'economy') {
         foreach ($seed in $seeds) {
             $runs += [pscustomobject]@{ Map = $mapName; MapFile = $defaultMaps[$mapName]; Seed = $seed; Canyon = $false }
         }
+    }
+    # 规格口径：经济矩阵 = 15 局核心图 + Canyon 降级专项 1 局（-NoCanyonInEconomy 可去掉）
+    if (-not $NoCanyonInEconomy) {
+        $runs += [pscustomobject]@{ Map = 'Canyon'; MapFile = $defaultMaps['Canyon']; Seed = 42; Canyon = $true }
     }
 } elseif ($Suite -eq 'canyon') {
     $runs += [pscustomobject]@{ Map = 'Canyon'; MapFile = $defaultMaps['Canyon']; Seed = 42; Canyon = $true }
@@ -92,8 +97,12 @@ function Get-LogFacts([string]$logPath) {
         StructsSummary = ''
     }
     foreach ($line in ($text -split "`n")) {
-        if ($line -match 'sample t=600s tick=(\d+) core (.*) rate .* drills mech=\d+ .* \((cu=\d+ pb=\d+ coal=\d+ sand=\d+)\)') {
-            $facts.Drills10min = $Matches[2].Trim() + ' drills(' + $Matches[3] + ')'
+        # 第 10 分钟采样：t 取 570~630 区间（speed>1 时采样触发点可能过冲整百秒）
+        if ($line -match 'sample t=(\d+)s tick=(\d+) core (.*) drills mech=\d+ .* \(cu=(\d+) pb=(\d+) coal=(\d+) sand=(\d+)\)') {
+            $tSec = [int]$Matches[1]
+            if ($tSec -ge 570 -and $tSec -le 630) {
+                $facts.Drills10min = "cu=$($Matches[4]) pb=$($Matches[5]) coal=$($Matches[6]) sand=$($Matches[7])"
+            }
         }
         if ($line -match 'final t=\d+s tick=(\d+) core (.*) rate') {
             $facts.FinalResources = $Matches[2].Trim()
@@ -113,16 +122,18 @@ function Test-CanyonGates($facts, $run) {
     $reasons = @()
     if (-not $facts.NoReachableOre) { $reasons += '缺 no-reachable-ore 告警（Canyon 预期要降级）' }
     if ($facts.DeadlockRules -match 'PLAN_STALLED') { $reasons += '计划队列卡死（PLAN_STALLED）' }
-    # 石墨累计：优先从 structs 找 kiln + final 核心石墨；最终石墨从 FinalResources 解析
+    # 石墨口径：规格要求“累计产出 ≥20（含被消耗部分）”；无头局没有累计产出口径，
+    # 近似用 final 核心库存，或以窑炉落成兜底（窑炉能落成说明玻璃链在推进）。
     $graphite = -1
     if ($facts.FinalResources -match 'graphite=(\d+)') { $graphite = [int]$Matches[1] }
     $hasKiln = $facts.StructsSummary -match 'kiln@'
     if ($graphite -lt 20 -and -not $hasKiln) {
         $reasons += "累计石墨不足（final graphite=$graphite，且无窑炉落成）"
     }
-    # 铜/铅/煤链推进：final 样本 drill counts 里应有 cu/coal 钻机（从 Drills10min 提取）
+    # 铜/铅/煤链推进：第 10 分钟钻机数（锚定 drills(...) 组，避免匹配到核心库存段）
     if ($facts.Drills10min -notmatch 'cu=[1-9]') { $reasons += '第 10 分钟无铜钻机' }
-    if ($facts.Drills10min -notmatch 'coal=(\d+)') { $reasons += '第 10 分钟无煤钻机' }
+    if ($facts.Drills10min -notmatch 'pb=[1-9]') { $reasons += '第 10 分钟无铅钻机' }
+    if ($facts.Drills10min -notmatch 'coal=[1-9]') { $reasons += '第 10 分钟无煤钻机' }
     return $reasons
 }
 
@@ -136,7 +147,9 @@ while ($queue.Count -gt 0 -or $started.Count -gt 0) {
         $r = $queue.Dequeue()
         Write-Host ("启动 {0} seed={1} ticks={2} speed={3}x" -f $r.Map, $r.Seed, $Ticks, $Speed)
         $handle = Start-EconRunAsync -Map $r.Map -MapFile $r.MapFile -Team 'sharded' -Ticks $Ticks `
-            -Speed $Speed -BuildSpeed $BuildSpeed -Seed $r.Seed -LogDir $ReportDir -ServerJar $ServerJar -ModJar $ModJar
+            -Speed $Speed -BuildSpeed $BuildSpeed -SampleTicks $SampleTicks -Seed $r.Seed `
+            -LogDir $ReportDir -ServerJar $ServerJar -ModJar $ModJar
+        $handle.Tag = $r   # 把跑局元数据（Canyon 标记等）挂在句柄上，完成时按句柄判定
         $started += $handle
         Write-Host ("  -> 端口 {0} 目录 {1}" -f $handle.Port, $handle.Dir)
     }
@@ -159,7 +172,7 @@ while ($queue.Count -gt 0 -or $started.Count -gt 0) {
                 }
                 if (-not $res.Done) { $reasons += '未跑到 done（超时或崩溃）' }
                 if ($res.TimedOut) { $reasons += '跑局超时被终止' }
-                if ($r.Canyon) {
+                if ($h.Tag -and $h.Tag.Canyon) {
                     foreach ($c in (Test-CanyonGates $facts $res)) { $reasons += "Canyon:$c" }
                 }
                 $pass = $reasons.Count -eq 0

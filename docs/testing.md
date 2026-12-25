@@ -144,7 +144,9 @@
   5. `BUILD_LOOP`：同格建筑类型 10 游戏分钟窗口变更 >3 次（传送带方向变更 >5 次）。
   判定精度依赖采样/扫描间隔：矩阵跑批用 `-SampleTicks 300`（5 游戏秒）；检测器内部扫描每 60 tick 一次。
 - **Canyon 降级专项**：`.\test-server-matrix.ps1 -Suite canyon`。判定 = 不卡队列（PLAN_STALLED 不命中）+ 有 `no-reachable-ore` 告警（Canyon 全图无沙，实测命中 `item=sand`）+ 第 10 分钟铜/煤钻机 ≥1 + 累计石墨 ≥20（或窑炉落成兜底口径）。
-- **验收矩阵**：`.\test-server-matrix.ps1 -Suite economy`（Passage/Maze/Fork/Fortress/Triad × 种子 42/7/2026 = 15 局 + Canyon 1 局）；`-Suite custom -Maps Passage,Maze -SeedSet 42` 自选子集。参数：`-Ticks 108000`、`-Speed 8`（约 4.5 分钟墙钟/局）、`-BuildSpeed 8|1`、`-Parallel 4`、`-SampleTicks 300`、`-ReportDir`。输出 `reports/matrix/<ts>/report.json`（逐局 PASS/FAIL、失败原因、死锁规则、日志/现场路径、第 10 分钟钻机、final 库存）与 `summary.txt`。
+- **验收矩阵**：`.\test-server-matrix.ps1 -Suite economy`（Passage/Maze/Fork/Fortress/Triad × 种子 42/7/2026 = 15 局 **+ Canyon 1 局**，共 16 局；`-NoCanyonInEconomy` 可去掉 Canyon）；`-Suite custom -Maps Passage,Maze -SeedSet 42` 自选子集。参数：`-Ticks 108000`、`-Speed 8`（约 4.5 分钟墙钟/局）、`-BuildSpeed 8|1`（发布前必须 1x 全跑）、`-Parallel 4`、`-SampleTicks 300`（接线到 `-Dmindustryai.test.sampleTicks`，死锁窗口判定精度 5 游戏秒）、`-ReportDir`。输出 `reports/matrix/<ts>/report.json`（逐局 PASS/FAIL、失败原因、死锁规则、日志/现场路径、第 10 分钟钻机、final 库存）与 `summary.txt`。
+- **Canyon 门槛口径**：铜/**铅**/煤第 10 分钟钻机 ≥1（锚定 `drills(...)` 组，避免匹配核心库存）；「累计石墨 ≥20」在无头局没有累计产出口径，近似为 final 核心库存 ≥20 或窑炉落成兜底（已知近似，评审记录）。
+- **实现备忘（评审修复）**：死锁判定统一在 60-tick 节拍跑（ORE_STARVED 的入流按相邻扫描库存差，不在每帧清窗）；PLAN_STALLED 空签名（plans 全 null-block）不开窗；PRESS_FULL 格式串不再混 arc `@` 占位符；BUILD_LOOP 快照含「拆毁空格」标记，拆了再建同类型也记账；每局 JVM `-Xmx1g`（规格 §无头驱动器）。
 - **失败现场**：harness 默认保留 `%TEMP%\mindustry-ai-harness-*` 目录，报告 `Dir` 字段即路径；矩阵汇总列出失败原因与现场路径。
 - 实测：`-Suite custom -Maps Passage,Maze -SeedSet 42 -Ticks 1800 -Speed 8 -Parallel 2` 2/2 PASS（`deadlock ok=true rules=-`）；Canyon 专项 5 游戏秒冒烟按预期 FAIL 在「未到 10 分钟钻机门槛 + 石墨未累计」（机制正确，正式验收用 108,000 tick 跑满）。
 

@@ -62,10 +62,12 @@ public final class DeadlockDetector {
     private static final int BUILD_LOOP_LIMIT = 3;
     private static final int BELT_LOOP_LIMIT = 5;
     private static final Map<Long, List<double[]>> buildChanges = new HashMap<>(); // pos -> (tick, kind)
-    private static double lastBuildScanTick = -1;
     private static final Map<Long, double[]> lastBuildSnapshot = new HashMap<>(); // pos -> (blockId, rot)，checkBuildLoop 内 clear+putAll 更新
     /** 命中的规则（聚合去重），sample/final 时打印。 */
     private static final List<String> violations = new ArrayList<>();
+
+    /** BUILD_LOOP 快照里的“空格”标记（拆毁后的格子状态）。 */
+    private static final int EMPTY_KIND = -1;
 
     private DeadlockDetector() {
     }
@@ -114,20 +116,22 @@ public final class DeadlockDetector {
         return ((long) x << 32) ^ (y & 0xffffffffL);
     }
 
-    /** 每帧由 ServerMiningTest.update() 调用（enabled 时才做实际工作）。 */
+    /** 每帧由 ServerMiningTest.update() 调用（enabled 时才做实际工作）；实际判定每 60 tick 一次。 */
     public static void update(Team team) {
         if (!enabled || team == null || team.core() == null) {
             return;
         }
         double tick = Vars.state.tick;
-
-        checkOreStarved(team, tick);
-        if (tick - lastPlanCheckTick >= 60) {
-            lastPlanCheckTick = tick;
-            checkPlanStalled(team, tick);
-            checkPressFull(team, tick);
-            checkBuildLoop(team, tick);
+        if (tick - lastPlanCheckTick < 60) {
+            return;
         }
+        lastPlanCheckTick = tick;
+        // 所有判定统一在 60-tick 节拍上跑：入流速率按相邻两次扫描的库存差算，
+        // 不会因为“每帧都跑”把窗口反复清零（评审 H1）。
+        checkOreStarved(team, tick);
+        checkPlanStalled(team, tick);
+        checkPressFull(team, tick);
+        checkBuildLoop(team, tick);
     }
 
     /** 判定 1：四矿核心库存枯竭（含入流速率与钻机存在检查）。 */
@@ -147,31 +151,30 @@ public final class DeadlockDetector {
 
         double dt = tick - lastStockTick;
         boolean hasRate = lastStockTick > 0 && dt >= 60;
-        if (tick >= ORE_STARVE_AFTER) {
+        if (tick >= ORE_STARVE_AFTER && hasRate) {
             for (int i = 0; i < 4; i++) {
                 String name = oreName(i);
-                boolean starved = stocks[i] < 5 && drills[i] >= 1;
-                if (hasRate) {
-                    double inflow = (stocks[i] - lastStock[i]) / (dt / 60.0);
-                    starved = starved && inflow < 0.05;
-                } else {
-                    starved = false;
-                }
+                double inflow = (stocks[i] - lastStock[i]) / (dt / 60.0);
+                boolean starved = stocks[i] < 5 && drills[i] >= 1 && inflow < 0.05;
                 if (starved) {
                     if (starveStart[i] < 0) {
                         starveStart[i] = tick;
                     } else if (tick - starveStart[i] >= ORE_STARVE_TICKS) {
                         raise("ORE_STARVED", team, String.format(
-                                "%s 核心库存 %d 且入流停滞持续 90s（钻机 %d 台）",
-                                name, stocks[i], drills[i]));
+                                "%s 核心库存 %d 且入流 %.2f/s 停滞持续 90s（钻机 %d 台）",
+                                name, stocks[i], inflow, drills[i]));
                         starveStart[i] = tick; // 重置窗口，同一次枯竭不重复计
                     }
                 } else {
                     starveStart[i] = -1;
                 }
             }
+        } else if (tick < ORE_STARVE_AFTER) {
+            // 豁免：前 10 分钟（含前 3 分钟铜贴 0）不进入判定窗口，starveStart 保持 -1。
+            java.util.Arrays.fill(starveStart, -1);
         }
-        // 豁免：前 3 分钟铜贴 0 属正常 —— 只需保证判定窗口在 10 分钟后才启动（ORE_STARVE_AFTER）。
+        // 入流口径是“相邻两次扫描间的净库存差”（含消耗）——产耗平衡时净差低不代表断供，
+        // 但配合库存 <5 的条件，误报风险可控（评审 judgement call，已记录）。
         System.arraycopy(toDouble(stocks), 0, lastStock, 0, 4);
         lastStockTick = tick;
     }
@@ -190,6 +193,12 @@ public final class DeadlockDetector {
             if (plan.block != null) {
                 parts.add(plan.x + "," + plan.y + ":" + plan.block.id);
             }
+        }
+        // 空签名（plans 全是 null-block 或空队列）视为“没有可判定的计划”，不开计时窗口。
+        if (parts.isEmpty()) {
+            planStallStart = -1;
+            lastPlanSignature = "";
+            return;
         }
         parts.sort(String::compareTo);
         for (String p : parts) {
@@ -231,7 +240,7 @@ public final class DeadlockDetector {
                 pressFullStart.put(key, start);
                 if (tick - start >= PRESS_FULL_TICKS) {
                     raise("PRESS_FULL", team, String.format(
-                            "压机 @(%d,%d) 石墨满仓 90s 未送出（核心石墨 %d）",
+                            "压机 %s @(%d,%d) 石墨满仓 90s 未送出（核心石墨 %d）",
                             building.block.name, building.tile.x, building.tile.y,
                             core.items.get(Items.graphite)));
                     pressFullStart.put(key, tick);
@@ -242,18 +251,23 @@ public final class DeadlockDetector {
         }
     }
 
-    /** 判定 5：同格建筑拆建循环（10 游戏分钟窗口）。 */
+    /** 判定 5：同格建筑拆建循环（10 游戏分钟窗口）。prev 含“空格”标记，拆了再建同类型也记账。 */
     private static void checkBuildLoop(Team team, double tick) {
-        Map<Long, double[]> snapshot = new HashMap<>();
+        Map<Long, double[]> seen = new HashMap<>();
         for (Building building : team.data().buildings) {
             int kind = building.block.id;
-            int rot = building.block.group == mindustry.world.meta.BlockGroup.transportation
-                    && building.block == Blocks.conveyor ? building.rotation : -1;
+            int rot = building.block == Blocks.conveyor ? building.rotation : -1;
             long key = posKey(building.tile.x, building.tile.y);
-            double[] current = {kind, rot};
-            snapshot.put(key, current);
+            seen.put(key, new double[]{kind, rot});
             double[] prev = lastBuildSnapshot.get(key);
-            if (prev != null && (prev[0] != kind || prev[1] != rot)) {
+            if (prev == null) {
+                // 第一次见到该格：登记但不计变更（历史未知）。
+                lastBuildSnapshot.put(key, new double[]{kind, rot});
+                continue;
+            }
+            boolean changed = prev[0] != kind || prev[1] != rot
+                    || prev[0] == EMPTY_KIND; // 上次是“拆毁空格”，现在重建 → 记账
+            if (changed) {
                 List<double[]> list = buildChanges.computeIfAbsent(key, k -> new ArrayList<>());
                 list.add(new double[]{tick, kind});
                 list.removeIf(e -> e[0] < tick - BUILD_LOOP_WINDOW);
@@ -266,10 +280,20 @@ public final class DeadlockDetector {
                     list.clear();
                 }
             }
+            lastBuildSnapshot.put(key, new double[]{kind, rot});
         }
-        lastBuildSnapshot.clear();
-        lastBuildSnapshot.putAll(snapshot);
-        lastBuildScanTick = tick;
+        // 本扫描没看到的格子：如果之前有建筑，记为“拆毁空格”（保留 prev，让重建时能记账）。
+        for (Long key : lastBuildSnapshot.keySet()) {
+            if (!seen.containsKey(key) && lastBuildSnapshot.get(key)[0] != EMPTY_KIND) {
+                List<double[]> list = buildChanges.get(key);
+                if (list != null) {
+                    list.add(new double[]{tick, EMPTY_KIND});
+                    list.removeIf(e -> e[0] < tick - BUILD_LOOP_WINDOW);
+                }
+                lastBuildSnapshot.get(key)[0] = EMPTY_KIND;
+                lastBuildSnapshot.get(key)[1] = -1;
+            }
+        }
     }
 
     private static void raise(String rule, Team team, String detail) {
@@ -313,7 +337,6 @@ public final class DeadlockDetector {
         routeFails.clear();
         buildChanges.clear();
         lastBuildSnapshot.clear();
-        lastBuildScanTick = -1;
         violations.clear();
     }
 
