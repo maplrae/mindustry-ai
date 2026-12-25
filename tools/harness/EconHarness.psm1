@@ -167,7 +167,7 @@ function Get-EconRunResult {
     $doneMatch = [regex]::Match($logText, '\[aimining\] done ticks=(\d+) gameSeconds=(\d+) wallSeconds=(\d+) speed=(\d+(?:\.\d+)?) tps=(\d+)')
     $done = $doneMatch.Success
     $violations = @()
-    foreach ($marker in @('FAIR-BUILDER-VIOLATION', 'VANILLA-AI-VIOLATION', 'VANILLA-AI-RESTORE-VIOLATION')) {
+    foreach ($marker in @('FAIR-BUILDER-VIOLATION', 'VANILLA-AI-VIOLATION', 'VANILLA-AI-RESTORE-VIOLATION', 'DEADLOCK-VIOLATION')) {
         if ($logText -match [regex]::Escape($marker)) { $violations += $marker }
     }
     return [pscustomobject]@{

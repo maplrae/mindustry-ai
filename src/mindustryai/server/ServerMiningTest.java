@@ -72,6 +72,7 @@ public final class ServerMiningTest {
         if (!ENABLED) {
             return;
         }
+        DeadlockDetector.setEnabled(true);
         // 随机图（Fork/Maze/Fortress 的矿脉是加载时随机撒的）默认每局都不一样，
         // 没法判断一次改动是变好还是运气好。指定种子时在启动最早期就固定 Mathf.rand，
         // 地图过滤器的 randomize() 也用它，同一张图就能复现同一份矿脉。
@@ -175,6 +176,7 @@ public final class ServerMiningTest {
         lastSand = 0;
 
         Log.info("[aimining] start team=@ map=@", team.name, Vars.state.map.plainName());
+        DeadlockDetector.resetForNewGame();
         initialPoly = countPoly(team);
         peakPoly = initialPoly;
         logOres();
@@ -233,6 +235,7 @@ public final class ServerMiningTest {
         }
         if (team.core() != null) {
             Actuator.adoptBuilders(team);
+            DeadlockDetector.update(team);
         }
 
         // 工单 03：采样按 state.tick 判定。
@@ -500,6 +503,8 @@ public final class ServerMiningTest {
         // 工单 02：接管队伍的原版 AI / 核心刷兵三项在整局期间必须始终为 false。
         // 角色模式下检查 RoleManager 接管的全部队伍（team + enemyTeam，去重）。
         checkVanillaAiOff("final".equals(tag));
+        // 工单 04：5 条死锁/假死判定的采样摘要（命中即一票否决）。
+        Log.info("[aimining]   deadlock @", DeadlockDetector.summary("final".equals(tag)));
         StringBuilder structs = new StringBuilder();
         for (Building building : team.data().buildings) {
             if (isKeyStructure(building)) {

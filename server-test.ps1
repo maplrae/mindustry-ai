@@ -105,3 +105,7 @@ if(Select-String -Path "$dir\server.log" -Pattern "VANILLA-AI-RESTORE-VIOLATION"
     Write-Host "原版 AI 恢复自检失败：-RoleDisableAt 关闭角色后规则未恢复到接管前快照（见 VANILLA-AI-RESTORE-VIOLATION）"
     exit 1
 }
+if(Select-String -Path "$dir\server.log" -Pattern "DEADLOCK-VIOLATION" -Quiet){
+    Write-Host "死锁/假死自检失败：命中工单 04 的 5 条一票否决判定之一（见 DEADLOCK-VIOLATION）"
+    exit 1
+}

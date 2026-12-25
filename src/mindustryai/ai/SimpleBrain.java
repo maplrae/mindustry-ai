@@ -989,6 +989,8 @@ public final class SimpleBrain {
                     team.name, EXTREME_SEARCH_RADIUS, item.name);
             JsonlLog.event("no-reachable-ore", "team", team.name, "item", item.name,
                     "radius", EXTREME_SEARCH_RADIUS, "coreX", cx, "coreY", cy);
+            // 工单 04：Canyon 降级检查的预期信号（未开 serverTest 时为空操作）。
+            mindustryai.server.DeadlockDetector.noteNoReachableOre(team, item.name);
         }
         oreNearCore.put((int)item.id, found);
         return found;
@@ -1826,6 +1828,11 @@ public final class SimpleBrain {
 
         if(item != null && transport == Blocks.conveyor){
             LayoutPlanner.Result plan = planConveyor(team, item, target, source);
+            if(plan != null && !plan.ok){
+                // 工单 04：布线失败事件（同坐标同原因风暴判定用；未开 serverTest 时为空操作）。
+                mindustryai.server.DeadlockDetector.noteRouteFail(team, label,
+                        target.x0(), target.y0(), plan.note);
+            }
             if(plan != null && !plan.ok && linkWarnTimer.get(0, 30f)){
                 Log.warn("[mindustry-ai] @ @ 布线失败：@", team.name, label, plan.note);
             }
@@ -4151,6 +4158,10 @@ public final class SimpleBrain {
                     : tooLong ? "支线超过 " + BELT_BRANCH_MAX + " 格"
                     : rejected ? "计划校验不通过"
                     : "路由器/支线下单失败";
+            // 工单 04：分线失败事件（坐标用参考目标左上角；未开 serverTest 时为空操作）。
+            mindustryai.server.DeadlockDetector.noteRouteFail(team, "分线-" + item.name,
+                    target == null ? -1 : target.x0(),
+                    target == null ? -1 : target.y0(), reason);
             Log.warn("[mindustry-ai] @ @ 从主干分线失败：@（扫描到 @ 格带子）",
                     team.name, item.name, reason, lanesSeen);
         }

@@ -30,6 +30,10 @@ Mindustry v8（build 160.8，桌面端）Java mod，源码在 `src/mindustryai/`
 .\harness-econ.ps1 -Map Passage -MapFile ".tools/Mindustry-git/core/assets/maps/default/passage.msav" -Seed 42 -Ticks 108000 -Speed 8
 .\harness-econ.ps1 -Spec "Map1|path1.msav|42","Map2|path2.msav|42" -Ticks 108000 -Speed 8 -Parallel 4
 
+# 经济验收矩阵（5 图 × 3 种子 + Canyon 降级专项；死锁一票否决 + JSON/文本报告）
+.\test-server-matrix.ps1 -Suite economy -Speed 8 -Parallel 4
+.\test-server-matrix.ps1 -Suite canyon -Speed 8
+
 # 人类录制建造学习（解析 mindustry-recorder + saves 存档矿脉，微调 NN v2 build 头）
 .\sim-nn-human.ps1
 
@@ -79,4 +83,5 @@ Mindustry v8（build 160.8，桌面端）Java mod，源码在 `src/mindustryai/`
 - 阶段现状：`MINING_ONLY=true`、`MILITARY_ENABLED=false` 仍是编译期常量（0.6.11 临时状态）；ticket 06 会把它们改成运行时开关与预设。
 - 无头测试：`.\server-test.ps1 -Map Passage -MapFile ".tools/Mindustry-git/core/assets/maps/default/passage.msav" -Seed 42 -Seconds 40`（`-Seconds` 为游戏秒＝×60 tick）会打印 `fair-builders ... ok=true` 与 `vanilla-ai-off ok=true violations=0 teams=sharded(false,false,false) crux(false,false,false)`；`-Role enemy|duel` 驱动正常 `RoleManager`，`-RoleDisableAt <游戏秒>` 关闭角色验证快照恢复（详见 `docs/testing.md`）。Passage 自带 sharded + crux 两个核心（Testing Grounds 只有 sharded，角色验收别用它）。
   - ticket 03 完成：无头跑局底座 `tools/harness/EconHarness.psm1` + `harness-econ.ps1`（`-Ticks` 默认 108000=30 游戏分钟、`-Speed` 同步放大 graphics delta 让 `state.tick` 与 `Time.delta` 同速、`-Parallel`/`-Spec` 并行、独立临时目录+随机空闲端口+独立日志）。`mindustryai.test.*` 属性权威清单、时间机制事实与 `-Seed` 边界都在 `docs/testing.md`「工单 03」小节——改无头计时/加速前先读那里。
+  - ticket 04 完成：5 条死锁/假死一票否决（`server/DeadlockDetector.java`，`DEADLOCK-VIOLATION` 即该局 FAIL；`SimpleBrain` 布线失败/分线失败/无可达矿喂事件）+ Canyon 降级专项 + 验收矩阵 `test-server-matrix.ps1`（`-Suite economy|canyon|custom`，JSON/文本报告，失败保留现场）。判定细节见 `docs/testing.md`「工单 04」。
 

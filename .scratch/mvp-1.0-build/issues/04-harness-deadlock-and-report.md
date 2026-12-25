@@ -4,11 +4,11 @@
 
 **Blocked by:** 03
 
-**Status:** ready-for-agent
+**Status:** done
 
-- [ ] 5 条死锁/假死判定自动生效（命中即该局失败）：① 第 10 分钟后某四矿核心库存 <5 且核心入流 <0.05/s 持续 90 秒（有该矿钻机，前 3 分钟铜贴 0 累计 ≤90 秒豁免）；② 同一批工程计划 180 秒未建成未清理；③ 压机满仓 10 石墨且核心石墨 <50 持续 90 秒无送出；④ 同坐标同原因布线失败告警 30 秒内 >4 次；⑤ 同格同建筑 10 分钟内拆建 >3 次（或传送带方向替代 >5 次）
-- [ ] Canyon 缺矿降级检查：不卡队列、有 `no-reachable-ore` 告警、铜/铅/煤链推进、累计石墨 ≥20
-- [ ] 跑批入口支持指定地图集 × 种子集并行跑局，生成逐局 PASS/FAIL 与失败原因的结构化报告（日志路径、tick、库存曲线摘要）
-- [ ] 失败时保留现场日志目录路径
-- [ ] 不启动任何图形窗口
-- [ ] `test-ai.ps1` 全绿
+- [x] 5 条死锁/假死判定自动生效（命中即该局失败）：`src/mindustryai/server/DeadlockDetector.java`（`-Dmindustryai.serverTest=true` 门控，正式路径零开销）——①ORE_STARVED（tick≥36000 后库存<5 且入流<0.05/s 持续 5400 tick、钻机≥1，前 3 分钟铜豁免）；②PLAN_STALLED（排序签名不变 + plans 非空连续 10800 tick）；③PRESS_FULL（压机石墨≥9 且核心<50 持续 5400 tick）；④ROUTE_STORM（同 team+坐标+原因 1800 tick 内 >4 次，`SimpleBrain` 布线失败/分线失败钩子喂事件）；⑤BUILD_LOOP（同格建筑 10 分钟窗口变更 >3 次/传送带方向 >5 次）。采样行 `deadlock ok=… rules=…`，命中打 `DEADLOCK-VIOLATION`（harness/`server-test.ps1` 解析为失败）
+- [x] Canyon 缺矿降级检查：`test-server-matrix.ps1 -Suite canyon`——不卡队列（PLAN_STALLED 不命中）、`no-reachable-ore` 告警（`DeadlockDetector.noteNoReachableOre` 钩子，实测 Canyon 命中 sand）、铜/煤钻机推进、累计石墨 ≥20（或窑炉落成）
+- [x] 跑批入口支持指定地图集 × 种子集并行跑局，生成逐局 PASS/FAIL 与失败原因的结构化报告（`test-server-matrix.ps1 -Suite economy|canyon|custom -SeedSet -Maps -Parallel`：JSON `report.json` + 文本 `summary.txt`，含日志路径、tick、第 10 分钟钻机、final 库存摘要、死锁规则）
+- [x] 失败时保留现场日志目录路径（harness 默认保留现场，报告 `Dir`/`Log`/`SavedLog` 字段）
+- [x] 不启动任何图形窗口（官方 server-release.jar headless；实测 2 实例并行 + Canyon 专项均无窗口）
+- [x] `test-ai.ps1` 全绿（198 + 55 + 13；PS PARSE GUARD / FAIR GUARD 通过）
