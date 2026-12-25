@@ -105,12 +105,25 @@ public final class FocusBatch {
         remaining = batchPlans;
     }
 
-    /** 每次采样同步剩余计划数（真实值来自 TeamData.plans 过滤后归属组件的条目）。 */
+    /**
+     * 每次采样同步剩余计划数（真实值来自 TeamData.plans 过滤后归属组件的条目）。
+     *
+     * 不变量（调用方契约，状态机内做防御）：
+     * - remaining 只允许单调下降（计划只会建成/被清理，不会凭空增加）；
+     * - newRemaining 超过 submittedTotal 视为调用方 bug，clamp 到 submittedTotal；
+     * - 归零即批次完成，焦点复位。
+     */
     public void onProgress(ComponentPriority.Kind kind, int newRemaining) {
         if (!active() || owner != kind) {
             return;
         }
-        remaining = Math.max(0, newRemaining);
+        int clamped = Math.max(0, Math.min(newRemaining, submittedTotal));
+        if (clamped > remaining) {
+            // remaining 只会下降（计划建成/清理）；上涨只发生在 onBatchQueued 追加时
+            // （那里已直接抬到新基准）。onProgress 的凭空上涨视为调用方口径抖动，保持原值。
+            return;
+        }
+        remaining = clamped;
         if (remaining == 0) {
             reset();
         }

@@ -73,18 +73,40 @@ function Invoke-FairGuard {
 
 # PowerShell 5.1 兼容守卫：仓库所有 *.ps1/*.psm1 必须能在 powershell.exe 5.1 下被解析。
 # 中文注释的脚本若无 BOM，5.1 会按系统代码页解码导致语法错误（PWsh 7 不受影响，容易漏掉）。
+# 解析失败时先自动补 BOM 再重试一次（编辑器保存常把 BOM 剥掉，本会话已复发多次），仍失败才判 FAIL。
 function Invoke-PsParseGuard {
     $bad = @()
     $ps51 = Get-Command 'powershell.exe' -ErrorAction SilentlyContinue
     if($null -eq $ps51){ return }
     $files = @(Get-ChildItem -Path $root -Filter '*.ps1' -File) +
+             @(Get-ChildItem -Path (Join-Path $root 'tools') -Filter '*.ps1' -File -Recurse -ErrorAction SilentlyContinue) +
              @(Get-ChildItem -Path (Join-Path $root 'tools') -Filter '*.psm1' -File -Recurse -ErrorAction SilentlyContinue)
-    foreach($f in $files){
-        $script:__psFile = $f.FullName
-        $out = & $ps51.Source -NoProfile -Command "`$e=`$null; [System.Management.Automation.Language.Parser]::ParseFile('$($f.FullName.Replace("'","''"))',[ref]`$null,[ref]`$e) | Out-Null; if(`$e.Count -gt 0){ (`$e | ForEach-Object { `$_.Message }) -join '; ' }" 2>&1
-        if($out){
-            $bad += "$($f.FullName.Substring($root.Length + 1)): $out"
+    $utf8Bom = New-Object System.Text.UTF8Encoding($true)
+    $autoFixed = @()
+    for($pass = 1; $pass -le 2; $pass++){
+        $bad = @()
+        foreach($f in $files){
+            $out = & $ps51.Source -NoProfile -Command "`$e=`$null; [System.Management.Automation.Language.Parser]::ParseFile('$($f.FullName.Replace("'","''"))',[ref]`$null,[ref]`$e) | Out-Null; if(`$e.Count -gt 0){ (`$e | ForEach-Object { `$_.Message }) -join '; ' }" 2>&1
+            if($out){
+                if($pass -eq 1 -and ($null -ne ([System.IO.File]::ReadAllBytes($f.FullName)[0]))){
+                    $bytes = [System.IO.File]::ReadAllBytes($f.FullName)
+                    $hasBom = ($bytes.Length -ge 3 -and $bytes[0] -eq 0xEF -and $bytes[1] -eq 0xBB -and $bytes[2] -eq 0xBF)
+                    $text = [System.IO.File]::ReadAllText($f.FullName)
+                    if(-not $hasBom -and ($text -match '[^\x00-\x7F]')){
+                        [System.IO.File]::WriteAllText($f.FullName, $text, $utf8Bom)
+                        $autoFixed += $f.FullName.Substring($root.Length + 1)
+                        continue   # 补完 BOM 后重试该文件（第二轮）
+                    }
+                }
+                $bad += "$($f.FullName.Substring($root.Length + 1)): $out"
+            }
         }
+        if($bad.Count -eq 0 -and $pass -eq 1){ break }  # 第一轮全过就不用第二轮
+        if($pass -eq 1 -and $bad.Count -gt 0 -and $autoFixed.Count -eq 0){ break }  # 没有 BOM 可补，直接报错
+    }
+    if($autoFixed.Count -gt 0){
+        [Console]::WriteLine("PS PARSE GUARD 自动修复（补 UTF-8 BOM）：")
+        $autoFixed | ForEach-Object { [Console]::WriteLine("  $_") }
     }
     if($bad.Count -gt 0){
         [Console]::WriteLine("PS PARSE GUARD FAIL：以下脚本在 PowerShell 5.1 下解析失败：")
@@ -133,21 +155,45 @@ if($LASTEXITCODE -ne 0){
     exit $LASTEXITCODE
 }
 
-& $java "-Dstdout.encoding=$([Console]::OutputEncoding.WebName)" `
+$aiBrainOut = & $java "-Dstdout.encoding=$([Console]::OutputEncoding.WebName)" `
     "-Dstderr.encoding=$([Console]::OutputEncoding.WebName)" `
-    -cp $outputDir AiBrainTest
+    -cp $outputDir AiBrainTest 2>&1
+$aiBrainOut | ForEach-Object { [Console]::WriteLine($_) }
+# 解析"结果：通过 N"行，供总用例数汇总。
+$aiTotal = 0
+foreach($line in ($aiBrainOut | Where-Object { $_ -match '结果：通过 (\d+)' })){
+    $aiTotal += [int]$Matches[1]
+}
 if($LASTEXITCODE -ne 0){
     exit $LASTEXITCODE
 }
 
 & $java "-Dstdout.encoding=$([Console]::OutputEncoding.WebName)" `
     "-Dstderr.encoding=$([Console]::OutputEncoding.WebName)" `
-    -cp $outputDir NnV2Test
+    -cp $outputDir NnV2Test | Tee-Object -Variable nnOut | ForEach-Object { [Console]::WriteLine($_) }
+$nnTotal = 0
+foreach($line in ($nnOut | Where-Object { $_ -match '通过 (\d+)，失败' })){
+    $nnTotal += [int]$Matches[1]
+}
 if($LASTEXITCODE -ne 0){
     exit $LASTEXITCODE
 }
 
 # 工单 03 后补：EconHarness 纯函数单测（假对象，不启动 java 服务器）。
 Import-Module (Join-Path $root 'tools\harness\EconHarness.psm1') -Force
-& (Join-Path $root 'tools\harness\EconHarness.Tests.ps1')
-exit $LASTEXITCODE
+# Write-Host 走信息流，必须用 *>&1 才能捕获并解析计数。
+$harnessOut = & (Join-Path $root 'tools\harness\EconHarness.Tests.ps1') *>&1
+$harnessOut | ForEach-Object { [Console]::WriteLine($_) }
+$harnessTotal = 0
+foreach($line in ($harnessOut | Where-Object { $_ -match '通过 (\d+)，失败' })){
+    $harnessTotal += [int]$Matches[1]
+}
+if($LASTEXITCODE -ne 0){
+    exit $LASTEXITCODE
+}
+
+# 复盘 05：总用例数汇总行（写工单/docs 时直接抄这一行，别自己数）。
+$grandTotal = $aiTotal + $nnTotal + $harnessTotal
+[Console]::WriteLine("")
+[Console]::WriteLine("测试用例总数：$grandTotal 项（AiBrain $aiTotal + NN v2 $nnTotal + EconHarness $harnessTotal）")
+exit 0

@@ -76,7 +76,7 @@ Mindustry v8（build 160.8，桌面端）Java mod，源码在 `src/mindustryai/`
 ## 当前状态
 
 - 最新归档：`0.6.12`（2026-12-20），M5 前的最后一次 0.6.x 补丁；历史细节见 `docs/progress-history.md`，逐版本变更见 `CHANGELOG.md`。
-- **MVP 1.0 规划在 `.scratch/mvp-1.0/`**：`map.md`（决策地图）、`spec.md`（定稿规格）、`issues/`（10 张决策票）、`.scratch/mvp-1.0-build/issues/`（32 张实施票）。
+- **MVP 1.0 规划在 `.scratch/mvp-1.0/`**：`map.md`（决策地图）、`spec.md`（定稿规格）、`issues/`（10 张决策票）、`.scratch/mvp-1.0-build/issues/`（32 张实施票）。注意：**规划/决策票**在 `mvp-1.0/issues/`，**实施票**在 `mvp-1.0-build/issues/`，两个目录别混。
   - ticket 01 完成（`3fe221a` + `7c26e9d`）：正式路径不再免费 spawn Poly，`Actuator.adoptBuilders` 只接管现有可施工单位（核心原生 Alpha/Beta/Gamma、工厂真实产出的工程单位），`BuilderPoolRules` 判定资格；debug 面板专用 spawn 保留在 `Actuator.spawnDebugBuilder`。
   - ticket 02 完成（`b507f51` + `f5485bb`）：本 mod 接管的队伍（AI 敌人、双方托管两队、无头验收）强制 `rtsAi=false, buildAi=false, aiCoreSpawn=false`；`RoleManager.enforceVanillaAiOff` + 纯 Java `VanillaAiRules`（`Snapshot` / 按 teamId 的 `Book`）；`enable` 先存快照后关闭，`disable`/`cycleEnemyTeam`/`reset`/`reattachAfterLoad` 按快照恢复（无快照保持关闭）；调试面板 `M0Tests.toggleCruxRts` 改为只读。
 - 公平红线：正式玩法不使用免费资源、不瞬间完成建筑；AI 建造必须走 `TeamData.plans` + `BuilderAI` 工程单位；`test-ai.ps1` 的 `FAIR GUARD` 静态拦截正式路径 `.spawn(`、`ensureBuilders(` 及 `rtsAi/buildAi/aiCoreSpawn = true`。

@@ -1201,6 +1201,16 @@ public final class AiBrainTest {
         check("焦点追加后剩余并入（30，护栏保持）", append.remaining() == 30);
         check("焦点追加后护栏未静默解除（其他组件仍被挡）",
                 !append.canOpenNewBatch(ComponentPriority.Kind.PROCESSING, false));
+        append.onProgress(ComponentPriority.Kind.MINING, 30); // 追加时 remaining 已抬到 30：报告 30 非上涨
+        check("追加后 onProgress 报告新基准（30）被接受",
+                append.remaining() == 30 && append.active());
+        append.onProgress(ComponentPriority.Kind.MINING, 99); // 凭空上涨（无追加）
+        check("无追加时剩余数凭空上涨被拒（保持 30）", append.remaining() == 30);
+        FocusBatch noAppend = new FocusBatch();
+        noAppend.onBatchQueued(ComponentPriority.Kind.MINING, 20);
+        noAppend.onProgress(ComponentPriority.Kind.MINING, 10);
+        noAppend.onProgress(ComponentPriority.Kind.MINING, 18); // 无追加时凭空上涨
+        check("无追加时剩余数凭空上涨被拒（保持 10）", noAppend.remaining() == 10);
 
         focus.onProgress(ComponentPriority.Kind.MINING, 9); // 剩 9/30：完成度 70%
         check("完成度 ≥70% 放行其他组件开批",
