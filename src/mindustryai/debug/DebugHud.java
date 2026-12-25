@@ -82,7 +82,7 @@ public final class DebugHud {
             dialog.hide();
         }).size(380f, 44f).row();
 
-        content.button("Crux RTS AI：开 / 关", Styles.defaultt, () -> {
+        content.button("Crux RTS AI：只读状态（接管队伍固定关闭）", Styles.defaultt, () -> {
             M0Tests.toggleCruxRts();
             dialog.hide();
         }).size(380f, 44f).row();

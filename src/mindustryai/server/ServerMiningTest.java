@@ -49,6 +49,8 @@ public final class ServerMiningTest {
     /** 公平性自检：开局时场上 Poly 数量；正式路径之后不应出现新的 Poly（只能来自核心单位/工厂）。 */
     private static int initialPoly;
     private static int peakPoly;
+    /** 接管不变量自检：三项原版 AI 规则在整局采样中必须始终为 false。 */
+    private static int vanillaRuleViolations;
 
     private ServerMiningTest() {
     }
@@ -97,6 +99,7 @@ public final class ServerMiningTest {
         rules.rtsAi = false;
         rules.buildAi = false;
         rules.aiCoreSpawn = false;
+        vanillaRuleViolations = 0;
         Vars.state.rules.waves = false;
         // 测试用：加快施工，但仍然真实扣材料、走 TeamData.plans。
         rules.buildSpeedMultiplier = Float.parseFloat(
@@ -110,6 +113,18 @@ public final class ServerMiningTest {
             seedCoreBuilder();
         }
         Actuator.adoptBuilders(team);
+
+        // 工单 02 无头验收：mindustryai.test.role=enemy|duel 时走正常 RoleManager 开关，
+        // 每帧调用 RoleManager.update()（专用服务器不触发 ClientLoadEvent，所以测试自己驱动），
+        // 整局采样断言 rtsAi/buildAi/aiCoreSpawn 始终保持 false。
+        String roleMode = System.getProperty("mindustryai.test.role", "").trim().toLowerCase();
+        if ("enemy".equals(roleMode)) {
+            mindustryai.role.RoleManager.toggle(mindustryai.role.Role.ENEMY);
+            Log.info("[aimining] role mode=enemy");
+        } else if ("duel".equals(roleMode)) {
+            mindustryai.role.RoleManager.toggle(mindustryai.role.Role.DUEL);
+            Log.info("[aimining] role mode=duel");
+        }
 
         // 注意：headless 下 Time.time 推进的是逻辑帧，不是真实秒；
         // 测试时长和采样必须用墙钟，否则 2 秒真实时间就会跑完 120 “游戏秒”。
@@ -161,7 +176,12 @@ public final class ServerMiningTest {
             return;
         }
 
-        SimpleBrain.update(team);
+        if (isRoleMode()) {
+            // 角色模式下由 RoleManager 统一调度（enemy/duel），不重复驱动 SimpleBrain。
+            mindustryai.role.RoleManager.update();
+        } else {
+            SimpleBrain.update(team);
+        }
         if (team.core() != null) {
             Actuator.adoptBuilders(team);
         }
@@ -340,6 +360,9 @@ public final class ServerMiningTest {
             Log.err("[aimining] FAIR-BUILDER-VIOLATION 正式路径出现了新 Poly：initial=@ peak=@",
                     initialPoly, peakPoly);
         }
+        // 工单 02：接管队伍的原版 AI / 核心刷兵三项在整局期间必须始终为 false。
+        // 角色模式下检查 RoleManager 接管的全部队伍（team + enemyTeam，去重）。
+        checkVanillaAiOff("final".equals(tag));
         StringBuilder structs = new StringBuilder();
         for (Building building : team.data().buildings) {
             if (isKeyStructure(building)) {
@@ -356,6 +379,33 @@ public final class ServerMiningTest {
         lastCoal = coal;
         lastSand = sand;
         lastSampleAt = System.nanoTime();
+    }
+
+    private static boolean isRoleMode() {
+        String mode = System.getProperty("mindustryai.test.role", "").trim().toLowerCase();
+        return "enemy".equals(mode) || "duel".equals(mode);
+    }
+
+    private static void checkVanillaAiOff(boolean isFinal) {
+        Team[] teams = mindustryai.role.RoleManager.checkedTeamsForVanillaRules(team);
+        StringBuilder detail = new StringBuilder();
+        boolean allOff = true;
+        for (Team t : teams) {
+            var r = t.rules();
+            boolean off = mindustryai.role.VanillaAiRules.isDisabled(r.rtsAi, r.buildAi, r.aiCoreSpawn);
+            allOff &= off;
+            detail.append(t.name).append("(").append(r.rtsAi).append(",")
+                    .append(r.buildAi).append(",").append(r.aiCoreSpawn).append(") ");
+        }
+        if (!allOff) {
+            vanillaRuleViolations++;
+        }
+        Log.info("[aimining]   vanilla-ai-off ok=@ violations=@ teams=@",
+                allOff, vanillaRuleViolations, detail.toString().trim());
+        if (!allOff && isFinal) {
+            Log.err("[aimining] VANILLA-AI-VIOLATION 接管队伍的原版 AI/核心刷兵被打开：@",
+                    detail.toString().trim());
+        }
     }
 
     private static String describeUnits() {

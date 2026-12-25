@@ -77,6 +77,8 @@ $sources += @(Get-ChildItem -Path (Join-Path $root 'src\mindustryai\order') -Fil
     ForEach-Object { $_.FullName })
 # 公平工程单位池规则（不含游戏类型依赖）
 $sources += Join-Path $root 'src\mindustryai\act\BuilderPoolRules.java'
+# 接管队伍的原版 AI 规则不变量（不含游戏类型依赖）
+$sources += Join-Path $root 'src\mindustryai\role\VanillaAiRules.java'
 # LLM 意图解析（Json / LlmIntent）是纯 Java，同样离线覆盖。
 $sources += @(Get-ChildItem -Path (Join-Path $root 'src\mindustryai\llm') -Filter *.java |
     ForEach-Object { $_.FullName })

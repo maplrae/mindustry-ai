@@ -106,7 +106,12 @@ public final class M0Tests {
         toast("已在鼠标位置生成 Crux Dagger");
     }
 
-    /** 验证：官方 RTS 调度/基地建造开关对指定队伍生效。 */
+    /**
+     * 调试面板：只读查看 Crux 队伍当前的原版 AI 规则。
+     *
+     * 本 mod 接管的队伍固定 rtsAi/buildAi/aiCoreSpawn=false（工单 02 不变量），
+     * 这里不再提供“打开原版 RTS/核心刷兵”的调试开关，避免调试后残留刷兵。
+     */
     public static void toggleCruxRts() {
         if (!Vars.state.isGame()) {
             toast("请先进入游戏");
@@ -114,12 +119,8 @@ public final class M0Tests {
         }
 
         var rule = Team.crux.rules();
-        rule.rtsAi = !rule.rtsAi;
-        rule.buildAi = rule.rtsAi;
-        rule.aiCoreSpawn = true;
-
-        toast("Crux RTS AI：" + (rule.rtsAi ? "开" : "关")
-                + "（RTS=" + rule.rtsAi + ", Build=" + rule.buildAi + "）");
+        toast("Crux 规则（只读）：RTS=" + rule.rtsAi
+                + "，Build=" + rule.buildAi + "，核心刷兵=" + rule.aiCoreSpawn);
     }
 
     /** 验证：BuildPlan + 工程单位 + 核心材料扣除的真实建造流程。 */

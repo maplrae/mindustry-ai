@@ -7,6 +7,7 @@ param(
     [long]$Seed = -1,
     [switch]$Dump,
     [switch]$NoCoreUnit,
+    [string]$Role = "",
     [string]$ServerJar = "D:\Downloads\server-release.jar"
 )
 
@@ -62,6 +63,8 @@ if($Seed -ge 0){
 }
 # 默认预置一台核心原生 Beta 作为测试布景（见 docs/testing.md）；-NoCoreUnit 用来观察无 builder 的真实行为。
 $jvmArgs += "-Dmindustryai.test.coreUnit=$(( -not $NoCoreUnit).ToString().ToLower())"
+# 工单 02：-Role enemy|duel 通过正常 RoleManager 开关驱动对应角色并断言三项原版 AI 规则全程为 false。
+if($Role){ $jvmArgs += "-Dmindustryai.test.role=$Role" }
 
 # 服务器的数据目录固定是「当前工作目录/config」，所以必须在临时目录里启动，
 # 否则它会去读项目根目录下的 config，找不到地图和 mod。
@@ -77,5 +80,9 @@ Write-Host "日志：$dir\server.log"
 Get-Content "$dir\server.log" | Select-String -Pattern "\[aimining\]|\[mindustry-ai\].*规划|Exception|ERROR"
 if(Select-String -Path "$dir\server.log" -Pattern "FAIR-BUILDER-VIOLATION" -Quiet){
     Write-Host "公平工程单位自检失败：正式路径出现新 Poly（见 FAIR-BUILDER-VIOLATION）"
+    exit 1
+}
+if(Select-String -Path "$dir\server.log" -Pattern "VANILLA-AI-VIOLATION" -Quiet){
+    Write-Host "原版 AI 关闭自检失败：接管队伍期间 rtsAi/buildAi/aiCoreSpawn 出现过 true（见 VANILLA-AI-VIOLATION）"
     exit 1
 }

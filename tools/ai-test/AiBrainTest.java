@@ -11,6 +11,7 @@ import mindustryai.brain.Reachability;
 import mindustryai.brain.TinyNetwork;
 import mindustryai.brain.UnitPathfinder;
 import mindustryai.act.BuilderPoolRules;
+import mindustryai.role.VanillaAiRules;
 import mindustryai.brain.WorldModel;
 import mindustryai.brain.WorldView;
 
@@ -80,6 +81,7 @@ public final class AiBrainTest {
         testWorldView();
         testWorldModel();
         testBuilderPoolRules();
+        testVanillaAiRules();
 
         long millis = (System.nanoTime() - start) / 1_000_000;
         System.out.println();
@@ -994,6 +996,35 @@ public final class AiBrainTest {
 
         OrderBus.resetAll();
         SquadManager.resetAll();
+    }
+
+    /** 接管队伍的原版 AI 规则不变量：rtsAi / buildAi / aiCoreSpawn 三项全关，恢复按快照。 */
+    private static void testVanillaAiRules() {
+        section("接管队伍的原版 AI 规则");
+        check("三项全 false 才满足不变量",
+                VanillaAiRules.isDisabled(false, false, false));
+        check("rtsAi=true 不满足", !VanillaAiRules.isDisabled(true, false, false));
+        check("buildAi=true 不满足", !VanillaAiRules.isDisabled(false, true, false));
+        check("aiCoreSpawn=true 不满足", !VanillaAiRules.isDisabled(false, false, true));
+        check("接管后三项固定为 false",
+                !VanillaAiRules.disabledRtsAi()
+                        && !VanillaAiRules.disabledBuildAi()
+                        && !VanillaAiRules.disabledAiCoreSpawn());
+
+        VanillaAiRules.Snapshot saved = new VanillaAiRules.Snapshot(true, false, true);
+        check("有快照时按原值恢复",
+                VanillaAiRules.restoreRtsAi(saved)
+                        && !VanillaAiRules.restoreBuildAi(saved)
+                        && VanillaAiRules.restoreAiCoreSpawn(saved));
+        check("没有快照时保持关闭，不残留刷兵",
+                !VanillaAiRules.restoreRtsAi(null)
+                        && !VanillaAiRules.restoreBuildAi(null)
+                        && !VanillaAiRules.restoreAiCoreSpawn(null));
+        VanillaAiRules.Snapshot off = new VanillaAiRules.Snapshot(false, false, false);
+        check("快照本就是关闭时恢复后仍关闭",
+                VanillaAiRules.isDisabled(VanillaAiRules.restoreRtsAi(off),
+                        VanillaAiRules.restoreBuildAi(off),
+                        VanillaAiRules.restoreAiCoreSpawn(off)));
     }
 
     private static void section(String title) {
