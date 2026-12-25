@@ -1006,10 +1006,23 @@ public final class AiBrainTest {
         check("rtsAi=true 不满足", !VanillaAiRules.isDisabled(true, false, false));
         check("buildAi=true 不满足", !VanillaAiRules.isDisabled(false, true, false));
         check("aiCoreSpawn=true 不满足", !VanillaAiRules.isDisabled(false, false, true));
-        check("接管后三项固定为 false",
-                !VanillaAiRules.disabledRtsAi()
-                        && !VanillaAiRules.disabledBuildAi()
-                        && !VanillaAiRules.disabledAiCoreSpawn());
+        VanillaAiRules.Book book = new VanillaAiRules.Book();
+        book.save(1, true, false, true);
+        book.save(1, false, false, false);
+        VanillaAiRules.Snapshot first = book.take(1);
+        check("同一队伍只保存首次快照（不覆盖接管前状态）",
+                book.size() == 0 && first != null && first.rtsAi && !first.buildAi && first.aiCoreSpawn);
+        check("取出快照后 book 不再保留该队", !book.has(1) && book.take(1) == null);
+        book.save(1, true, false, true);
+        book.save(2, false, true, false);
+        boolean bothSaved = book.has(1) && book.has(2) && book.size() == 2;
+        VanillaAiRules.Snapshot second = book.take(2);
+        check("多支队伍快照互不串（敌人 / 双方托管两队）",
+                bothSaved
+                        && second != null && second.buildAi && !second.rtsAi && !second.aiCoreSpawn
+                        && book.peek(1) != null && book.peek(1).aiCoreSpawn);
+        book.clear();
+        check("清空快照", book.size() == 0);
 
         VanillaAiRules.Snapshot saved = new VanillaAiRules.Snapshot(true, false, true);
         check("有快照时按原值恢复",

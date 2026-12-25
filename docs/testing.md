@@ -87,5 +87,10 @@
   .\server-test.ps1 -Map Passage -MapFile ".tools/Mindustry-git/core/assets/maps/default/passage.msav" -Seed 42 -Seconds 40
   ```
   期望 `seedCoreBuilder unit=beta controller=CommandAI commandable=true`，30 秒采样 `pool=1`、`beta ctrl=BuilderAI`、`ok=true`。
+- **工单 02 无头验证**（接管队伍的原版 AI 三项全程 false）：`server-test.ps1` 新增 `-Role enemy|duel`（每帧驱动 `RoleManager.update()`，采样打印 `vanilla-ai-off ok=true violations=0 teams=sharded(false,false,false) crux(false,false,false)`，`VANILLA-AI-VIOLATION` 时退出码 1）与 `-RoleDisableAt <秒>`（到点关闭角色并打印 `role-disabled restored rules:` 核对快照恢复）。Passage 自带 sharded + crux 两个核心，可直接验证 AI 敌人与双方托管。
+  ```powershell
+  .\server-test.ps1 -Map Passage -MapFile ".tools/Mindustry-git/core/assets/maps/default/passage.msav" -Seed 42 -Seconds 20 -Role duel
+  .\server-test.ps1 -Map Passage -MapFile ".tools/Mindustry-git/core/assets/maps/default/passage.msav" -Seed 42 -Seconds 12 -Role duel -RoleDisableAt 5
+  ```
 
 ---

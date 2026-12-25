@@ -40,8 +40,11 @@ public final class RoleManager {
     private static boolean wasInGame;
     private static boolean enemyOnNextGame;
 
-    /** 双方托管开启前玩家队伍的规则快照，关闭时原样恢复；null 表示没有快照。 */
-    private static @Nullable VanillaAiRules.Snapshot playerRuleSnapshot;
+    /**
+     * 每支被本 mod 接管的队伍在接管前的原版 AI 规则快照（按 teamId，敌人 / 双方托管两队各一份）。
+     * 关闭/移除角色、切队或重置时按快照恢复；没有快照时保持三项关闭，不残留刷兵。
+     */
+    private static final VanillaAiRules.Book ruleBook = new VanillaAiRules.Book();
     /** 双方托管只自动开一次代打；玩家自己按 WASD 交还后不再抢回。 */
     private static boolean duelPilotTried;
 
@@ -61,15 +64,57 @@ public final class RoleManager {
         if(VanillaAiRules.isDisabled(rules.rtsAi, rules.buildAi, rules.aiCoreSpawn)){
             return false;
         }
-        rules.rtsAi = VanillaAiRules.disabledRtsAi();
-        rules.buildAi = VanillaAiRules.disabledBuildAi();
-        rules.aiCoreSpawn = VanillaAiRules.disabledAiCoreSpawn();
+        rules.rtsAi = false;
+        rules.buildAi = false;
+        rules.aiCoreSpawn = false;
         return true;
     }
 
-    /** 读档/切图后重置时，之前保存的规则快照全部失效。 */
-    private static void forgetRuleSnapshot(){
-        playerRuleSnapshot = null;
+    /**
+     * 接管一支队伍：先保存接管前的原版规则快照（首次），再强制三项关闭。
+     * 同队重复接管不覆盖快照，保证关闭时恢复的是真正的接管前状态。
+     */
+    private static void takeoverRules(Team team){
+        if(team == null){
+            return;
+        }
+        var rules = team.rules();
+        ruleBook.save(team.id, rules.rtsAi, rules.buildAi, rules.aiCoreSpawn);
+        enforceVanillaAiOff(team);
+    }
+
+    /**
+     * 关闭/移除角色或切队：按快照恢复该队接管前的原版规则，并清理本 mod 的计划。
+     * 没有快照时保持三项关闭（不残留刷兵）。
+     */
+    private static void releaseRules(Team team){
+        if(team == null){
+            return;
+        }
+        var rules = team.rules();
+        VanillaAiRules.Snapshot snapshot = ruleBook.take(team.id);
+        rules.rtsAi = VanillaAiRules.restoreRtsAi(snapshot);
+        rules.buildAi = VanillaAiRules.restoreBuildAi(snapshot);
+        rules.aiCoreSpawn = VanillaAiRules.restoreAiCoreSpawn(snapshot);
+        Actuator.clear(team);
+        JsonlLog.event("rules-release", "team", team.name, "restored", snapshot != null,
+                "rtsAi", rules.rtsAi, "buildAi", rules.buildAi, "aiCoreSpawn", rules.aiCoreSpawn);
+    }
+
+    /** 恢复所有已保存快照的队伍规则（重置/读档切图时用），避免把接管前的设置留在新的局面。 */
+    private static void restoreAllRules(){
+        for(Team t : Team.all){
+            if(t != null && ruleBook.has(t.id)){
+                Team team = t;
+                var rules = team.rules();
+                VanillaAiRules.Snapshot snapshot = ruleBook.take(team.id);
+                rules.rtsAi = VanillaAiRules.restoreRtsAi(snapshot);
+                rules.buildAi = VanillaAiRules.restoreBuildAi(snapshot);
+                rules.aiCoreSpawn = VanillaAiRules.restoreAiCoreSpawn(snapshot);
+                Actuator.clear(team);
+            }
+        }
+        ruleBook.clear();
     }
 
     /**
@@ -135,7 +180,7 @@ public final class RoleManager {
 
         if(role == Role.ENEMY){
             Team team = enemyTeam();
-            applyEnemyRules(team);
+            takeoverRules(team);
 
             Log.info("[mindustry-ai] 敌人角色开启：队伍 @", team.name);
             JsonlLog.event("enemy-rules", "team", team.name,
@@ -144,14 +189,12 @@ public final class RoleManager {
 
         if(role == Role.DUEL){
             Team enemy = enemyTeam();
-            applyEnemyRules(enemy);
-
-            // 玩家队：先保存原规则，关闭时装回去。
             Team player = playerTeam();
+            // 两队都先保存各自接管前的原版规则快照，再强制关闭三项（顺序固定：先 save 后 apply）。
             if(player != null && player != enemy){
-                savePlayerRules(player);
-                applyEnemyRules(player);
+                takeoverRules(player);
             }
+            takeoverRules(enemy);
 
             duelPilotTried = false;
             tryDuelPilot();
@@ -169,24 +212,27 @@ public final class RoleManager {
         if(role == Role.ENEMY){
             Team team = enemyTeam;
             if(team != null){
-                clearEnemyRules(team);
+                // 双方托管还开着时不提前恢复敌人的规则（由 DUEL 关闭时统一收尾）。
+                if(!enabled.contains(Role.DUEL)){
+                    releaseRules(team);
+                }
                 JsonlLog.event("enemy-rules", "team", team.name,
-                        "rtsAi", false, "buildAi", false, "aiCoreSpawn", false);
+                        "rtsAi", team.rules().rtsAi, "buildAi", team.rules().buildAi,
+                        "aiCoreSpawn", team.rules().aiCoreSpawn);
             }
             Log.info("[mindustry-ai] 敌人角色关闭");
         }
 
         if(role == Role.DUEL){
             Team player = playerTeam();
-            if(playerRuleSnapshot != null && player != null){
-                restorePlayerRules(player);
-            }
-            forgetRuleSnapshot();
 
-            // 敌人角色还开着时保留它的规则，否则一并收尾。
+            // 敌人角色还开着时保留它的接管状态，否则按快照恢复。
             Team enemy = enemyTeam;
             if(enemy != null && !enabled.contains(Role.ENEMY)){
-                clearEnemyRules(enemy);
+                releaseRules(enemy);
+            }
+            if(player != null){
+                releaseRules(player);
             }
 
             if(player != null){
@@ -209,16 +255,15 @@ public final class RoleManager {
     }
 
     /**
-     * 接管一支队伍：原版 AI 三项强制关闭（无论军工开关是否开启，不再有开启分支）。
+     * 接管一支队伍：保存快照并强制关闭原版 AI 三项（无论军工开关是否开启，不再有开启分支）。
      */
     private static void applyEnemyRules(Team team){
-        enforceVanillaAiOff(team);
+        takeoverRules(team);
     }
 
-    /** 关闭/移除角色：清理本 mod 的计划并保持三项关闭，不残留原版刷兵。 */
+    /** 关闭/移除角色：清理本 mod 的计划并按快照恢复接管前规则（无快照保持关闭）。 */
     private static void clearEnemyRules(Team team){
-        enforceVanillaAiOff(team);
-        Actuator.clear(team);
+        releaseRules(team);
     }
 
     /** 每帧调用，失败或不在游戏内时自动收尾。 */
@@ -339,25 +384,6 @@ public final class RoleManager {
         AvatarManager.enable();
     }
 
-    /** 记住玩家队伍接管前的原版规则，关闭双方托管时按快照恢复。 */
-    private static void savePlayerRules(Team team){
-        if(playerRuleSnapshot != null){
-            return;
-        }
-        var rules = team.rules();
-        playerRuleSnapshot = new VanillaAiRules.Snapshot(
-                rules.rtsAi, rules.buildAi, rules.aiCoreSpawn);
-    }
-
-    private static void restorePlayerRules(Team team){
-        var rules = team.rules();
-        rules.rtsAi = VanillaAiRules.restoreRtsAi(playerRuleSnapshot);
-        rules.buildAi = VanillaAiRules.restoreBuildAi(playerRuleSnapshot);
-        rules.aiCoreSpawn = VanillaAiRules.restoreAiCoreSpawn(playerRuleSnapshot);
-        Actuator.clear(team);
-        JsonlLog.event("duel-rules", "team", team.name, "restored", true);
-    }
-
     private static void updateAlly(){
         if(!timer.get(0, 240f)){
             return;
@@ -437,10 +463,10 @@ public final class RoleManager {
         OrderBus.resetAll();
         SquadManager.resetAll();
         OrderExecutor.reset();
-        // 旧地图的队伍/代打快照与规则快照都失效，按新读入的地图重新判定。
+        // 旧地图的队伍/代打快照失效；接管前保存的规则快照先恢复再丢弃，避免把接管状态带进新读入的地图。
         enemyTeam = null;
         duelPilotTried = false;
-        forgetRuleSnapshot();
+        restoreAllRules();
         // 单位 id 读档后已变，编队由 OrderExecutor 重新分配；这里恢复玩家选过的编队号/姿态。
         CommandInput.restore();
         CommandInput.validateTarget();
@@ -458,7 +484,7 @@ public final class RoleManager {
         enabled.clear();
         enemyTeam = null;
         wasInGame = false;
-        forgetRuleSnapshot();
+        restoreAllRules();
         duelPilotTried = false;
         timer.clear();
         SimpleBrain.reset();
@@ -539,7 +565,7 @@ public final class RoleManager {
 
         boolean on = enabled.contains(Role.ENEMY);
         if(on){
-            // 先把旧队伍的 RTS/核心生成关掉并清理未完成计划，避免两个 AI 队伍同时开工。
+            // 先恢复旧队伍接管前的原版规则并清理未完成计划，避免两个 AI 队伍同时开工。
             clearEnemyRules(current);
         }
 

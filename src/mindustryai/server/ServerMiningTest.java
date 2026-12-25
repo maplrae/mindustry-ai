@@ -51,6 +51,7 @@ public final class ServerMiningTest {
     private static int peakPoly;
     /** 接管不变量自检：三项原版 AI 规则在整局采样中必须始终为 false。 */
     private static int vanillaRuleViolations;
+    private static boolean roleDisabled;
 
     private ServerMiningTest() {
     }
@@ -125,6 +126,13 @@ public final class ServerMiningTest {
             mindustryai.role.RoleManager.toggle(mindustryai.role.Role.DUEL);
             Log.info("[aimining] role mode=duel");
         }
+        if (isRoleMode()) {
+            // 验收布景：让敌人队伍真的被接管（有核心）并在采样里核对三项规则全程为 false。
+            ensureEnemyCoreForRoleTest(roleMode);
+        }
+
+        // 测试布景（角色验收）：-Dmindustryai.test.roleDisableAt=<秒> 时在指定秒数关闭角色，
+        // 验证 disable 后按快照恢复接管前规则（server-test.ps1 -RoleRestore）。
 
         // 注意：headless 下 Time.time 推进的是逻辑帧，不是真实秒；
         // 测试时长和采样必须用墙钟，否则 2 秒真实时间就会跑完 120 “游戏秒”。
@@ -190,6 +198,27 @@ public final class ServerMiningTest {
         if (now >= nextSampleAt) {
             sample("sample");
             nextSampleAt = now + 30_000_000_000L;
+        }
+
+        // 角色验收：到指定秒数关闭角色，验证 disable 后按快照恢复（-RoleRestore）。
+        if (isRoleMode() && !roleDisabled) {
+            float disableAt = Float.parseFloat(System.getProperty("mindustryai.test.roleDisableAt", "0"));
+            if (disableAt > 0f && (now - startedAt) >= disableAt * 1_000_000_000L) {
+                roleDisabled = true;
+                Team enemyForLog = mindustryai.role.RoleManager.enemyTeam();
+                mindustryai.role.RoleManager.toggle("duel".equals(
+                        System.getProperty("mindustryai.test.role", "").trim().toLowerCase())
+                        ? mindustryai.role.Role.DUEL : mindustryai.role.Role.ENEMY);
+                String detail = "";
+                for (Team t : new Team[]{team, enemyForLog}) {
+                    if (t == null) {
+                        continue;
+                    }
+                    var r = t.rules();
+                    detail += t.name + "(" + r.rtsAi + "," + r.buildAi + "," + r.aiCoreSpawn + ") ";
+                }
+                Log.info("[aimining] role-disabled restored rules: @", detail.trim());
+            }
         }
 
         float duration = Float.parseFloat(System.getProperty("mindustryai.test.seconds", "180"));
@@ -386,6 +415,67 @@ public final class ServerMiningTest {
         return "enemy".equals(mode) || "duel".equals(mode);
     }
 
+    /** 角色验收布景：给敌人队伍铺一小块可建核心的地面并放一个核心，使它进入真实接管流程。 */
+    private static void ensureEnemyCoreForRoleTest(String roleMode) {
+        Team enemy = mindustryai.role.RoleManager.enemyTeam();
+        if (enemy == null || enemy == team || enemy.core() != null) {
+            return;
+        }
+        var enemyRules = enemy.rules();
+        boolean beforeRts = enemyRules.rtsAi, beforeBuild = enemyRules.buildAi,
+                beforeSpawn = enemyRules.aiCoreSpawn;
+        // 测试布景：在核心 12 格外的空地上铺核心区放 coreShard（测试专用，不用于正式玩法）。
+        boolean placed = false;
+        int bx = -1, by = -1;
+        outer:
+        for (int r = 8; r < 40 && !placed; r++) {
+            for (int dx = -r; dx <= r && !placed; dx++) {
+                for (int dy = -r; dy <= r && !placed; dy++) {
+                    if (Math.abs(dx) != r && Math.abs(dy) != r) {
+                        continue;
+                    }
+                    Tile t0 = Vars.world.tile(team.core().tile.x + dx, team.core().tile.y + dy);
+                    if (t0 == null || t0.block() != Blocks.air || t0.solid()) {
+                        continue;
+                    }
+                    boolean ok = true;
+                    for (int x = 0; x < 3 && ok; x++) {
+                        for (int y = 0; y < 3 && ok; y++) {
+                            Tile n = Vars.world.tile(t0.x + x, t0.y + y);
+                            ok = n != null && n.block() == Blocks.air && !n.solid()
+                                    && n.floor().allowCorePlacement;
+                        }
+                    }
+                    if (ok) {
+                        bx = t0.x + 1;
+                        by = t0.y + 1;
+                        placed = true;
+                    }
+                }
+            }
+        }
+        if (!placed) {
+            Log.warn("[aimining] role: 找不到可以放敌人核心的空地，敌人队伍将不会被接管");
+            return;
+        }
+        for (int x = -2; x <= 2; x++) {
+            for (int y = -2; y <= 2; y++) {
+                Tile n = Vars.world.tile(bx + x, by + y);
+                if (n != null) {
+                    n.setFloor(Blocks.coreZone.asFloor());
+                }
+            }
+        }
+        Tile center = Vars.world.tile(bx, by);
+        center.setBlock(Blocks.coreShard, enemy);
+        // 还原布景前的三项规则，让 RoleManager 接管时读取真实接管前状态（用于验证 disable 恢复）。
+        enemyRules.rtsAi = beforeRts;
+        enemyRules.buildAi = beforeBuild;
+        enemyRules.aiCoreSpawn = beforeSpawn;
+        Log.info("[aimining] role: 测试布景已为 @ 放置核心 (coreShard @,@), 接管前规则 rtsAi=@ buildAi=@ aiCoreSpawn=@",
+                enemy.name, bx, by, beforeRts, beforeBuild, beforeSpawn);
+    }
+
     private static void checkVanillaAiOff(boolean isFinal) {
         Team[] teams = mindustryai.role.RoleManager.checkedTeamsForVanillaRules(team);
         StringBuilder detail = new StringBuilder();
@@ -402,7 +492,9 @@ public final class ServerMiningTest {
         }
         Log.info("[aimining]   vanilla-ai-off ok=@ violations=@ teams=@",
                 allOff, vanillaRuleViolations, detail.toString().trim());
-        if (!allOff && isFinal) {
+        if (!allOff) {
+            // 工单 02 要求「整局期间始终保持 false」：任一次采样发现被打开就立即记录违规，
+            // 下一次采样前被改回也不掩盖（server-test.ps1 检测到该标记即以退出码 1 失败）。
             Log.err("[aimining] VANILLA-AI-VIOLATION 接管队伍的原版 AI/核心刷兵被打开：@",
                     detail.toString().trim());
         }
