@@ -19,6 +19,10 @@ public final class PowerHysteresis {
     public static final double HOLD_TICKS = 30 * 60.0;
 
     private boolean lowPower;
+    /** 触发侧连续性：连续 2 次采样 <85% 才进入低电（spec"连续 <85%"的操作化）。 */
+    public static final int TRIGGER_STREAK = 2;
+    /** 连续 <85% 的采样次数（触发侧去抖计数）。 */
+    private int lowStreak;
     /** ≥95% 已连续保持的 tick 数（低电状态下累计；非低电状态无意义）。 */
     private double holdTicks;
     /** 本次触发前最后一次喂入的供电率（日志/测试观察用）。 */
@@ -29,6 +33,7 @@ public final class PowerHysteresis {
 
     public void reset() {
         lowPower = false;
+        lowStreak = 0;
         holdTicks = 0;
         lastRatio = Double.NaN;
     }
@@ -36,6 +41,11 @@ public final class PowerHysteresis {
     /** 当前是否处于低电保护。 */
     public boolean lowPower() {
         return lowPower;
+    }
+
+    /** 连续 <85% 的采样次数（触发进度）。 */
+    public int lowStreak() {
+        return lowStreak;
     }
 
     /** ≥95% 已保持的 tick 数（解除进度）。 */
@@ -57,21 +67,29 @@ public final class PowerHysteresis {
         lastRatio = ratio;
         if (!lowPower) {
             if (ratio < LOW_THRESHOLD) {
-                lowPower = true;
-                holdTicks = 0;
+                lowStreak++;
+                if (lowStreak >= TRIGGER_STREAK) {
+                    lowPower = true;
+                    holdTicks = 0;
+                }
+            } else {
+                lowStreak = 0;
             }
             return;
         }
         // 低电状态中
         if (ratio < LOW_THRESHOLD) {
+            lowStreak++;
             holdTicks = 0;
             return;
         }
         if (ratio >= HIGH_THRESHOLD) {
+            lowStreak = 0;
             holdTicks += dt;
             if (holdTicks >= HOLD_TICKS) {
                 lowPower = false;
                 holdTicks = 0;
+                lowStreak = 0; // 解除时清触发计数，避免残留计数让下一次单次低采样立即触发
             }
             return;
         }

@@ -61,8 +61,8 @@ public final class FocusBatch {
     /**
      * 组件尝试开新批次时的放行裁决。
      *
-     * @param kind        想开批次的组件
-     * @param isUrgent    是否高优先级紧急组件（抢修电力、核心防御）——零散收尾时允许插队
+     * @param kind     想开批次的组件
+     * @param isUrgent 是否高优先级紧急组件（抢修电力、核心防御）
      * @return true = 允许开新批次；false = 焦点批次未到放行阈值，本组件应返回 BUSY/IDLE
      */
     public boolean canOpenNewBatch(ComponentPriority.Kind kind, boolean isUrgent) {
@@ -73,34 +73,33 @@ public final class FocusBatch {
         if (released) {
             return true;
         }
-        // 焦点组件自身可补齐自己批次内的断点（不开新批次，而是继续喂自己的计划）。
-        return false;
+        // 未放行时：只有紧急组件允许插队开新批次（对 spec "插队" 的操作化解释——
+        // 抢修电力/核心防御不能等焦点批次消化完）。
+        return isUrgent;
     }
 
     /**
-     * 焦点组件自身是否可以继续喂自己的计划（不受放行阈值限制）。
+     * 焦点组件自身是否可以继续喂自己的计划（不受放行阈值限制，也不开"新"批次）。
      */
     public boolean ownerMayContinue(ComponentPriority.Kind kind) {
         return active() && owner == kind;
     }
 
-    /** 组件排上新批次：登记焦点（若当前无焦点）或刷新规模。 */
+    /**
+     * 组件排上新批次：登记焦点（若当前无焦点）、焦点组件追加并入、放行后的非焦点组件转移焦点。
+     * 调用方必须先通过 {@link #canOpenNewBatch}（或自己是焦点组件）再调这里；状态机不重复校验。
+     */
     public void onBatchQueued(ComponentPriority.Kind kind, int batchPlans) {
         if (batchPlans <= 0) {
             return;
         }
-        if (!active()) {
-            owner = kind;
-            submittedTotal = batchPlans;
-            remaining = batchPlans;
-            return;
-        }
-        if (owner == kind) {
-            // 焦点组件追加自己的批次：规模并入。
+        if (active() && owner == kind) {
+            // 焦点组件追加自己的批次：规模并入（不得覆盖，否则护栏被静默解除）。
             submittedTotal += batchPlans;
             remaining += batchPlans;
+            return;
         }
-        // 非焦点组件在放行后开新批次：焦点转移。
+        // 无焦点登记，或放行后的非焦点组件开新批次：焦点转移。
         owner = kind;
         submittedTotal = batchPlans;
         remaining = batchPlans;

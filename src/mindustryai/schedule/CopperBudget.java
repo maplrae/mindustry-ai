@@ -72,9 +72,13 @@ public final class CopperBudget {
             case FACTORY:
             case ADVANCED:
             case ADVANCED_MINING:
-                // 全额预算 + 额外 30 铜安全垫。
-                return withReserve(available, batchCopper, CORE_RESERVE + SAFETY_MARGIN,
-                        tierName(tier), false);
+                // 全额预算 + 额外 30 铜安全垫（spec："核心铜 ≥ 预算 + 30"，
+                // 按核心铜字面口径（不扣 heldCu）检查；剩余底线另行由 withReserve 保证）。
+                if (coreCopper - batchCopper < SAFETY_MARGIN) {
+                    return tierName(tier) + " 安全垫不足：核心铜 " + coreCopper
+                            + " 须 ≥ 预算 " + batchCopper + " + 30";
+                }
+                return withReserve(available, batchCopper, CORE_RESERVE, tierName(tier), false);
             default:
                 return withReserve(available, batchCopper, CORE_RESERVE, tierName(tier), false);
         }

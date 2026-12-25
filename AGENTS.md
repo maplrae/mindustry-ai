@@ -60,7 +60,7 @@ Mindustry v8（build 160.8，桌面端）Java mod，源码在 `src/mindustryai/`
 ```
 
 - 本地依赖优先用 `.tools/deps/dependencies-v160.8.jar`；`.tools/` 已在 `.gitignore` 中。
-- `dist/` 保留每个版本的 jar，用于对比和回退，不要删除历史版本。
+- `dist/` 保留每个版本的 jar，用于对比和回退，不要删除历史版本；最新版本号同名 jar 会被后续构建覆盖，要回退到某次验收时的精确构建用 git 历史里的 dist 快照（`git show <commit>:dist/<jar>`）。
 - 版本规则：`0.4.x` 是 M3 补丁，`0.5.x` 才进入 M4（LLM 桥接）。
 
 ## 工程约束
@@ -84,6 +84,6 @@ Mindustry v8（build 160.8，桌面端）Java mod，源码在 `src/mindustryai/`
 - 无头测试：`.\server-test.ps1 -Map Passage -MapFile ".tools/Mindustry-git/core/assets/maps/default/passage.msav" -Seed 42 -Seconds 40`（`-Seconds` 为游戏秒＝×60 tick）会打印 `fair-builders ... ok=true` 与 `vanilla-ai-off ok=true violations=0 teams=sharded(false,false,false) crux(false,false,false)`；`-Role enemy|duel` 驱动正常 `RoleManager`，`-RoleDisableAt <游戏秒>` 关闭角色验证快照恢复。Passage 自带 sharded + crux 两个核心（Testing Grounds 只有 sharded，角色验收别用它）。
   - ticket 03 完成：无头跑局底座 `tools/harness/EconHarness.psm1` + `harness-econ.ps1`（`-Ticks` 默认 108000=30 游戏分钟、`-Speed` 同步放大 graphics delta 让 `state.tick` 与 `Time.delta` 同速、`-Parallel`/`-Spec` 并行、独立临时目录+随机空闲端口+独立日志）。
   - ticket 04 完成：5 条死锁/假死一票否决（`server/DeadlockDetector.java` + 纯状态机 `server/DeadlockRules.java`，`DEADLOCK-VIOLATION` 即该局 FAIL；`SimpleBrain` 布线失败/分线失败/无可达矿喂事件）+ Canyon 降级专项 + 验收矩阵 `test-server-matrix.ps1`（`-Suite economy|canyon|custom`，JSON/文本报告，失败保留现场）。
-  - ticket 05 完成：建造调度内核 `src/mindustryai/schedule/`（纯 Java，未接线）：三态契约 `BuildState`、焦点批次 `FocusBatch`（≤6 计划或 ≥70% 放行、紧急插队、焦点自续）、铜预算 `CopperBudget`（30 底线 + heldCu 扣减 + 3/4 放宽白名单 + 工厂/高级 30 安全垫）、优先级 `ComponentPriority`（静态序 + 威胁/保底提防御 + 低电提电力）、电力滞回 `PowerHysteresis`（<85% 触发、≥95% 保持 30 游戏秒解除）。离线测试 `testSchedulerCore` 26 项；四组件适配此契约是后续 expand 工单。
+  - ticket 05 完成：建造调度内核 `src/mindustryai/schedule/`（纯 Java，未接线）：三态契约 `BuildState`、焦点批次 `FocusBatch`（≤6 计划或 ≥70% 放行、紧急插队、焦点自续）、铜预算 `CopperBudget`（30 底线 + heldCu 扣减 + 3/4 放宽白名单 + 工厂/高级 30 安全垫）、优先级 `ComponentPriority`（静态序 + 威胁/保底提防御 + 低电提电力）、电力滞回 `PowerHysteresis`（<85% 触发、≥95% 保持 30 游戏秒解除）。离线测试 `testSchedulerCore` 51 项；四组件适配此契约是后续 expand 工单。
   - **无头底座的单一事实来源是 `docs/headless-harness.md`**（`mindustryai.test.*` 属性表、时间机制、死锁判定细节、`-Seed` 边界）——改无头计时/加速/判定前先读那里，本文件不再复述参数。
 

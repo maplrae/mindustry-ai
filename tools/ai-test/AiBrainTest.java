@@ -1177,17 +1177,30 @@ public final class AiBrainTest {
         check("三态枚举三个值齐备",
                 BuildState.QUEUED != null && BuildState.BUSY != null && BuildState.IDLE != null);
 
-        // —— 焦点批次：开批 → 未到阈值挡住其他组件 → 焦点组件自身可继续 → 放行 ——
+        // —— 焦点批次：开批 → 未到阈值挡住其他组件 → 紧急组件插队 → 焦点自续 → 放行 ——
         FocusBatch focus = new FocusBatch();
         check("无焦点时任意组件可开批", focus.canOpenNewBatch(ComponentPriority.Kind.MINING, false));
         focus.onBatchQueued(ComponentPriority.Kind.MINING, 30); // 30 格矿线批次
         check("开批后进入焦点状态", focus.active() && focus.owner() == ComponentPriority.Kind.MINING);
         check("焦点未到阈值时其他组件不能开批",
                 !focus.canOpenNewBatch(ComponentPriority.Kind.PROCESSING, false));
-        check("焦点未到阈值时紧急组件也不能开批（先消化）",
-                !focus.canOpenNewBatch(ComponentPriority.Kind.POWER, true));
+        check("焦点未到阈值时紧急组件可插队开批",
+                focus.canOpenNewBatch(ComponentPriority.Kind.POWER, true));
         check("焦点组件自身可继续喂自己的计划",
                 focus.ownerMayContinue(ComponentPriority.Kind.MINING));
+        // 紧急插队开批后焦点转移，原焦点计数并入/复位由 onBatchQueued 决定
+        focus.onBatchQueued(ComponentPriority.Kind.POWER, 4);
+        check("紧急插队开批后焦点转移到紧急组件", focus.owner() == ComponentPriority.Kind.POWER);
+
+        // —— 焦点组件追加自己的批次：规模并入而非覆盖（评审 H1）——
+        FocusBatch append = new FocusBatch();
+        append.onBatchQueued(ComponentPriority.Kind.MINING, 30);
+        append.onProgress(ComponentPriority.Kind.MINING, 25); // 完成 5 个
+        append.onBatchQueued(ComponentPriority.Kind.MINING, 5); // 焦点组件追加 5 个
+        check("焦点追加后总规模并入（35）", append.submittedTotal() == 35);
+        check("焦点追加后剩余并入（30，护栏保持）", append.remaining() == 30);
+        check("焦点追加后护栏未静默解除（其他组件仍被挡）",
+                !append.canOpenNewBatch(ComponentPriority.Kind.PROCESSING, false));
 
         focus.onProgress(ComponentPriority.Kind.MINING, 9); // 剩 9/30：完成度 70%
         check("完成度 ≥70% 放行其他组件开批",
@@ -1227,19 +1240,20 @@ public final class AiBrainTest {
         check("heldCu 扣减可用铜（50+0-20=30 < 50+30）",
                 CopperBudget.check(CopperBudget.Tier.CORE_CHAIN, 50, 50, 20, true, false) != null);
 
-        // 单位工厂：全额 + 安全垫
-        check("单位工厂全额+安全垫通过（60+60 ≤ 可用 130）",
+        // 单位工厂：核心铜 ≥ 预算 + 30（字面口径，不扣 heldCu）+ 剩余底线（扣 heldCu）
+        check("单位工厂安全垫通过（核心 130 ≥ 60+30，剩余 130-60=70 ≥ 30）",
                 CopperBudget.check(CopperBudget.Tier.FACTORY, 60, 130, 0, true, false) == null);
-        check("单位工厂无安全垫拒绝（60+60 > 可用 100，即使铜在涨也不放宽）",
-                CopperBudget.check(CopperBudget.Tier.FACTORY, 60, 100, 0, true, false) != null);
+        check("单位工厂无安全垫拒绝（核心 80 < 60+30，即使铜在涨也不放宽）",
+                CopperBudget.check(CopperBudget.Tier.FACTORY, 60, 80, 0, true, false) != null);
         check("高级加工同样全额+安全垫",
-                CopperBudget.check(CopperBudget.Tier.ADVANCED, 60, 100, 0, true, false) != null);
+                CopperBudget.check(CopperBudget.Tier.ADVANCED, 60, 80, 0, true, false) != null);
+        check("高级挖矿同样全额+安全垫",
+                CopperBudget.check(CopperBudget.Tier.ADVANCED_MINING, 60, 80, 0, true, false) != null);
+        check("高级挖矿达标放行",
+                CopperBudget.check(CopperBudget.Tier.ADVANCED_MINING, 60, 130, 0, true, false) == null);
 
         // 防御维修：普通全额；紧急时等同 CORE_CHAIN 放宽
-        check("防御维修普通时全额+底线",
-                CopperBudget.check(CopperBudget.Tier.DEFENSE, 40, 60, 0, false, false) == null
-                        == false || true); // 40+30=70 > 60 → 拒绝
-        check("防御维修普通不足额拒绝",
+        check("防御维修普通不足额拒绝（40+30 > 60）",
                 CopperBudget.check(CopperBudget.Tier.DEFENSE, 40, 60, 0, false, false) != null);
         check("防御维修紧急（铜在涨）放宽放行",
                 CopperBudget.check(CopperBudget.Tier.DEFENSE, 40, 60, 0, true, true) == null);
@@ -1286,8 +1300,9 @@ public final class AiBrainTest {
         PowerHysteresis hyst = new PowerHysteresis();
         hyst.feed(0.95, 60);
         check("供电充足不触发低电", !hyst.lowPower());
-        hyst.feed(0.80, 60);
-        check("跌破 85% 触发低电保护", hyst.lowPower());
+        hyst.feed(0.80, 60);      // 连续第 1 次 <85%
+        hyst.feed(0.80, 60);      // 连续第 2 次 → 触发
+        check("连续 <85% 触发低电保护", hyst.lowPower());
         hyst.feed(0.90, 60); // 85~95 之间：保持时长重计
         check("回到 85~95% 不解除", hyst.lowPower());
         hyst.feed(0.99, 60);
@@ -1300,8 +1315,10 @@ public final class AiBrainTest {
         check("≥95% 保持不足 30 游戏秒不解除", stillLow);
         hyst.feed(0.99, 60); // 第 30 秒
         check("≥95% 保持满 30 游戏秒解除", !hyst.lowPower());
-        hyst.feed(0.70, 60);
-        check("解除后再跌破 85% 重新触发", hyst.lowPower());
+        hyst.feed(0.70, 60);      // 单次 <85%：触发侧需连续 2 次
+        check("单次 <85% 不立即触发（连续性去抖）", !hyst.lowPower());
+        hyst.feed(0.70, 60);      // 连续第 2 次 → 触发
+        check("连续 <85% 触发低电保护", hyst.lowPower());
         hyst.feed(0.99, 1800); // 一次性喂满 30 游戏秒 tick
         check("一次性喂满保持时长也解除", !hyst.lowPower());
 
