@@ -30,6 +30,12 @@
 # 离线 AI 逻辑测试（不启动游戏进程，失败时退出码非 0）
 .\test-ai.ps1
 
+# 无头经济跑局（官方 server-release.jar，独立端口/目录；-Ticks 按 state.tick 计，-Speed 加速）
+.\harness-econ.ps1 -Map Passage -MapFile ".tools/Mindustry-git/core/assets/maps/default/passage.msav" -Seed 42 -Ticks 108000 -Speed 8
+# 多实例并行（Spec: Map|MapFile|Seed[|Role][|Speed]）
+.\harness-econ.ps1 -Spec "Passage|.tools/.../passage.msav|42","Maze|.tools/.../maze.msav|42" -Ticks 108000 -Speed 8 -Parallel 4
+# 参数与 mindustryai.test.* 属性权威清单见 docs/testing.md「工单 03」小节
+
 # 离线战局模拟 + 双 AI 对抗（不启动游戏进程；先执行一次 .\build.ps1）
 .\sim-ai.ps1
 .\sim-nn.ps1

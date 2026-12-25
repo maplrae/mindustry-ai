@@ -37,9 +37,10 @@ if(-not (Test-Path $simulation)){
     throw "找不到 $simulation"
 }
 
-$outputDir = Join-Path $root 'build\layout-sim'
+# 每次用独立输出目录，避免清理旧目录失败（沙箱/文件占用）导致测试跑不起来。
+$outputDir = Join-Path $root ("build\layout-sim-" + $PID)
 if(Test-Path $outputDir){
-    Remove-Item -Recurse -Force $outputDir
+    Remove-Item -Recurse -Force $outputDir -ErrorAction SilentlyContinue
 }
 New-Item -ItemType Directory -Force -Path $outputDir | Out-Null
 

@@ -1,4 +1,4 @@
-# 离线 AI 逻辑测试：只用 JDK 编译并运行纯 Java 的 brain 包，不启动 Mindustry 游戏进程。
+﻿# 离线 AI 逻辑测试：只用 JDK 编译并运行纯 Java 的 brain 包，不启动 Mindustry 游戏进程。
 #
 # 用法：
 #   .\test-ai.ps1
@@ -66,6 +66,29 @@ function Invoke-FairGuard {
     [Console]::WriteLine("FAIR GUARD PASS：正式路径无 UnitType.spawn / ensureBuilders / 打开原版 AI 调用")
 }
 
+# PowerShell 5.1 兼容守卫：仓库所有 *.ps1/*.psm1 必须能在 powershell.exe 5.1 下被解析。
+# 中文注释的脚本若无 BOM，5.1 会按系统代码页解码导致语法错误（PWsh 7 不受影响，容易漏掉）。
+function Invoke-PsParseGuard {
+    $bad = @()
+    $ps51 = Get-Command 'powershell.exe' -ErrorAction SilentlyContinue
+    if($null -eq $ps51){ return }
+    $files = @(Get-ChildItem -Path $root -Filter '*.ps1' -File) +
+             @(Get-ChildItem -Path (Join-Path $root 'tools') -Filter '*.psm1' -File -Recurse -ErrorAction SilentlyContinue)
+    foreach($f in $files){
+        $script:__psFile = $f.FullName
+        $out = & $ps51.Source -NoProfile -Command "`$e=`$null; [System.Management.Automation.Language.Parser]::ParseFile('$($f.FullName.Replace("'","''"))',[ref]`$null,[ref]`$e) | Out-Null; if(`$e.Count -gt 0){ (`$e | ForEach-Object { `$_.Message }) -join '; ' }" 2>&1
+        if($out){
+            $bad += "$($f.FullName.Substring($root.Length + 1)): $out"
+        }
+    }
+    if($bad.Count -gt 0){
+        [Console]::WriteLine("PS PARSE GUARD FAIL：以下脚本在 PowerShell 5.1 下解析失败：")
+        $bad | ForEach-Object { [Console]::WriteLine("  $_") }
+        exit 1
+    }
+    [Console]::WriteLine("PS PARSE GUARD PASS：全部 *.ps1/*.psm1 在 PowerShell 5.1 下可解析")
+}
+
 # 每次用独立输出目录，避免清理旧目录失败（沙箱/文件占用）导致测试跑不起来。
 $outputDir = Join-Path $root ("build\ai-test-" + $PID)
 if(Test-Path $outputDir){
@@ -73,6 +96,7 @@ if(Test-Path $outputDir){
 }
 New-Item -ItemType Directory -Force -Path $outputDir | Out-Null
 Invoke-FairGuard
+Invoke-PsParseGuard
 
 $sources = @(Get-ChildItem -Path (Join-Path $root 'src\mindustryai\brain') -Filter *.java |
     ForEach-Object { $_.FullName })
@@ -109,4 +133,11 @@ if($LASTEXITCODE -ne 0){
 & $java "-Dstdout.encoding=$([Console]::OutputEncoding.WebName)" `
     "-Dstderr.encoding=$([Console]::OutputEncoding.WebName)" `
     -cp $outputDir NnV2Test
+if($LASTEXITCODE -ne 0){
+    exit $LASTEXITCODE
+}
+
+# 工单 03 后补：EconHarness 纯函数单测（假对象，不启动 java 服务器）。
+Import-Module (Join-Path $root 'tools\harness\EconHarness.psm1') -Force
+& (Join-Path $root 'tools\harness\EconHarness.Tests.ps1')
 exit $LASTEXITCODE

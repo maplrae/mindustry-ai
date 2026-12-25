@@ -1,4 +1,4 @@
-# 0.6.12 人类建造逻辑学习：解析 mindustry-recorder 录制 → 微调 NN v2 build 头 → 人类留出准确率 + 对战回归。
+﻿# 0.6.12 人类建造逻辑学习：解析 mindustry-recorder 录制 → 微调 NN v2 build 头 → 人类留出准确率 + 对战回归。
 #
 # 用法：
 #   .\sim-nn-human.ps1

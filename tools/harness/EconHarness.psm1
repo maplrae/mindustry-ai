@@ -156,6 +156,30 @@ function Start-EconRunAsync {
     }
 }
 
+function Get-EconRunResult {
+    param([string]$LogPath)
+    $logText = ''
+    if ($LogPath -and (Test-Path $LogPath)) {
+        $logText = [string](Get-Content -Raw -Path $LogPath -ErrorAction SilentlyContinue)
+        # 官方服务端日志带 ANSI 颜色码，匹配前先剥掉。
+        $logText = [regex]::Replace($logText, "`e\[[0-9;]*m", '')
+    }
+    $doneMatch = [regex]::Match($logText, '\[aimining\] done ticks=(\d+) gameSeconds=(\d+) wallSeconds=(\d+) speed=(\d+(?:\.\d+)?) tps=(\d+)')
+    $done = $doneMatch.Success
+    $violations = @()
+    foreach ($marker in @('FAIR-BUILDER-VIOLATION', 'VANILLA-AI-VIOLATION', 'VANILLA-AI-RESTORE-VIOLATION')) {
+        if ($logText -match [regex]::Escape($marker)) { $violations += $marker }
+    }
+    return [pscustomobject]@{
+        Done = $done
+        Ticks = if ($done) { [double]$doneMatch.Groups[1].Value } else { 0 }
+        GameSeconds = if ($done) { [double]$doneMatch.Groups[2].Value } else { 0 }
+        WallSeconds = if ($done) { [double]$doneMatch.Groups[3].Value } else { 0 }
+        Tps = if ($done) { [double]$doneMatch.Groups[5].Value } else { 0 }
+        Violations = $violations
+    }
+}
+
 function Wait-EconRun {
     param(
         [Parameter(Mandatory = $true)]$Run,
@@ -176,26 +200,13 @@ function Wait-EconRun {
     }
     $Run.Process.WaitForExit(5000) | Out-Null
 
-    $logText = ''
-    if (Test-Path $Run.Log) {
-        $logText = Get-Content -Raw -Path $Run.Log -ErrorAction SilentlyContinue
-        # 官方服务端日志带 ANSI 颜色码，匹配前先剥掉。
-        $logText = [regex]::Replace([string]$logText, "`e\[[0-9;]*m", '')
-    }
-    $errText = ''
-    if (Test-Path $Run.ErrLog) { $errText = Get-Content -Raw -Path $Run.ErrLog -ErrorAction SilentlyContinue }
-
-    $doneMatch = [regex]::Match($logText, '\[aimining\] done ticks=(\d+) gameSeconds=(\d+) wallSeconds=(\d+) speed=(\d+(?:\.\d+)?) tps=(\d+)')
-    $done = $doneMatch.Success
-    $ticksDone = if ($done) { [double]$doneMatch.Groups[1].Value } else { 0 }
-    $gameSeconds = if ($done) { [double]$doneMatch.Groups[2].Value } else { 0 }
-    $wallSeconds = if ($done) { [double]$doneMatch.Groups[3].Value } else { 0 }
-    $tps = if ($done) { [double]$doneMatch.Groups[5].Value } else { 0 }
-
-    $violations = @()
-    foreach ($marker in @('FAIR-BUILDER-VIOLATION', 'VANILLA-AI-VIOLATION', 'VANILLA-AI-RESTORE-VIOLATION')) {
-        if ($logText -match [regex]::Escape($marker)) { $violations += $marker }
-    }
+    $parsed = Get-EconRunResult -LogPath $Run.Log
+    $done = $parsed.Done
+    $ticksDone = $parsed.Ticks
+    $gameSeconds = $parsed.GameSeconds
+    $wallSeconds = $parsed.WallSeconds
+    $tps = $parsed.Tps
+    $violations = $parsed.Violations
 
     # 如指定 LogDir：复制 server.log 与 err.log 归档（保留现场）。
     $savedLog = $null
@@ -225,6 +236,8 @@ function Wait-EconRun {
         ExitCode = $exitCode
         TimedOut = $timedOut
         Violations = ($violations -join ',')
+        # 仅供内部使用：解析后的违规列表
+        ViolationList = $violations
         Ok = $ok
         HasEndMarker = $done
     }
@@ -243,4 +256,4 @@ function Invoke-EconRun {
     return (Wait-EconRun -Run $Run)
 }
 
-Export-ModuleMember -Function Get-FreeTcpPort, Resolve-HarnessModJar, New-HarnessRunDir, Start-EconRunAsync, Wait-EconRun, Invoke-EconRun
+Export-ModuleMember -Function Get-FreeTcpPort, Resolve-HarnessModJar, New-HarnessRunDir, Start-EconRunAsync, Wait-EconRun, Invoke-EconRun, Get-EconRunResult

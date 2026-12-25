@@ -26,6 +26,10 @@ Mindustry v8（build 160.8，桌面端）Java mod，源码在 `src/mindustryai/`
 # 离线 AI 逻辑测试（不启动游戏）
 .\test-ai.ps1
 
+# 无头经济跑局（独立端口/目录，-Ticks 按 state.tick 计，-Speed 加速）
+.\harness-econ.ps1 -Map Passage -MapFile ".tools/Mindustry-git/core/assets/maps/default/passage.msav" -Seed 42 -Ticks 108000 -Speed 8
+.\harness-econ.ps1 -Spec "Map1|path1.msav|42","Map2|path2.msav|42" -Ticks 108000 -Speed 8 -Parallel 4
+
 # 人类录制建造学习（解析 mindustry-recorder + saves 存档矿脉，微调 NN v2 build 头）
 .\sim-nn-human.ps1
 
@@ -62,6 +66,7 @@ Mindustry v8（build 160.8，桌面端）Java mod，源码在 `src/mindustryai/`
 - 内置规则 AI 必须离线可用；LLM 只能是可选增强，不能阻塞主循环。
 - 中文界面和日志，单机/本地主机优先。
 - 改动后至少跑一次构建；没有用户明确允许，不要启动游戏做冒烟测试。
+- 带中文的 `.ps1`/`.psm1` 用 UTF-8 BOM 保存（PowerShell 5.1 兼容）；`test-ai.ps1` 的 `PS PARSE GUARD` 会用 5.1 解析器检查全部脚本。
 - 测试布景只允许放在 `src/mindustryai/server/`（无头测试）或 `src/mindustryai/debug/`（调试面板），须用系统属性门控并注明“测试布景”；正式包（`act/ai/role` 等）不得直接 `create`/`add` 单位。
 
 ## 当前状态
@@ -73,5 +78,5 @@ Mindustry v8（build 160.8，桌面端）Java mod，源码在 `src/mindustryai/`
 - 公平红线：正式玩法不使用免费资源、不瞬间完成建筑；AI 建造必须走 `TeamData.plans` + `BuilderAI` 工程单位；`test-ai.ps1` 的 `FAIR GUARD` 静态拦截正式路径 `.spawn(`、`ensureBuilders(` 及 `rtsAi/buildAi/aiCoreSpawn = true`。
 - 阶段现状：`MINING_ONLY=true`、`MILITARY_ENABLED=false` 仍是编译期常量（0.6.11 临时状态）；ticket 06 会把它们改成运行时开关与预设。
 - 无头测试：`.\server-test.ps1 -Map Passage -MapFile ".tools/Mindustry-git/core/assets/maps/default/passage.msav" -Seed 42 -Seconds 40`（`-Seconds` 为游戏秒＝×60 tick）会打印 `fair-builders ... ok=true` 与 `vanilla-ai-off ok=true violations=0 teams=sharded(false,false,false) crux(false,false,false)`；`-Role enemy|duel` 驱动正常 `RoleManager`，`-RoleDisableAt <游戏秒>` 关闭角色验证快照恢复（详见 `docs/testing.md`）。Passage 自带 sharded + crux 两个核心（Testing Grounds 只有 sharded，角色验收别用它）。
-  - ticket 03 完成：无头跑局底座 `tools/harness/EconHarness.psm1` + `harness-econ.ps1`（`-Ticks` 默认 108000=30 游戏分钟、`-Speed` 同步放大 graphics delta 让 `state.tick` 与 `Time.delta` 同速、`-Parallel`/`-Spec` 并行、独立临时目录+随机空闲端口+独立日志；`[aimining] done ticks=… gameSeconds=… wallSeconds=… speed=… tps=…`）；默认保留现场，`-Clean` 成功清理。实测 `-Ticks 1200 -Speed 4 -Parallel 4` 4/4 通过。
+  - ticket 03 完成：无头跑局底座 `tools/harness/EconHarness.psm1` + `harness-econ.ps1`（`-Ticks` 默认 108000=30 游戏分钟、`-Speed` 同步放大 graphics delta 让 `state.tick` 与 `Time.delta` 同速、`-Parallel`/`-Spec` 并行、独立临时目录+随机空闲端口+独立日志）。`mindustryai.test.*` 属性权威清单、时间机制事实与 `-Seed` 边界都在 `docs/testing.md`「工单 03」小节——改无头计时/加速前先读那里。
 

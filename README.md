@@ -56,6 +56,8 @@ Mindustry v8（build 160.8，桌面端）Java mod。把 AI 真正接到游戏里
 .\sim-nn-learn.ps1   # NN v2 自学习：BC → DAgger → 自博弈，保存权重 reports/nn-v2.bin
 .\sim-nn-learn.ps1 -Resume   # 从 reports/nn-v2.bin 继续训练（不退化才覆盖）
 .\sim-nn-human.ps1   # 学习人类建造逻辑：解析 mindustry-recorder 录制 + 存档矿脉，微调 build 头 → reports/nn-v2-human.bin
+# 无头经济跑局（官方服务器 + mod jar，-Ticks 按 state.tick 计，可多实例并行）
+.\harness-econ.ps1 -Map Passage -MapFile ".tools/Mindustry-git/core/assets/maps/default/passage.msav" -Seed 42 -Ticks 108000 -Speed 8
 ```
 
 更多命令（真实数值模拟、地图体检、录制分析）见 [docs/building.md](docs/building.md)。

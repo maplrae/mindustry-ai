@@ -1,4 +1,4 @@
-# 离线地图体检：解析官方源码里的真实地图，检查内置 AI 的建造前提。
+﻿# 离线地图体检：解析官方源码里的真实地图，检查内置 AI 的建造前提。
 #
 # 用法：
 #   .\sim-maps.ps1                 # 默认扫 .tools\Mindustry-git\core\assets\maps

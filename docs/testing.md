@@ -105,10 +105,33 @@
   # 4 个实例并行（Spec: Map|MapFile|Seed[|Role][|Speed]），各自独立 config/端口/日志
   .\harness-econ.ps1 -Spec "Passage|.tools/.../passage.msav|42","Maze|.tools/.../maze.msav|42","Fork|.tools/.../fork.msav|42","Fortress|.tools/.../fortress.msav|42" -Ticks 108000 -Speed 8 -Parallel 4
   ```
-- **计时**：`ServerMiningTest` 不再用墙钟秒。系统属性 `-Dmindustryai.test.ticks`（显式 tick；没有时用 `-Dmindustryai.test.seconds × 60`，默认 180s = 10,800 tick）；采样间隔 `-Dmindustryai.test.sampleTicks`（默认 1800 = 30 游戏秒）。采样 `t=` 现在表示游戏秒（`tick/60`），同时打印 `tick=`；`done` 行改为 `done ticks=… gameSeconds=… wallSeconds=… speed=… tps=…`。
+- **计时**：`ServerMiningTest` 不再用墙钟秒。`mindustryai.test.*` 系统属性权威清单（代码里只核对这张表）：
+  | 属性 | 含义 | 默认 | 设置入口 |
+  |---|---|---|---|
+  | `mindustryai.serverTest` | 测试钩子总开关 | false | `install()` 门控 |
+  | `mindustryai.test.ticks` | 局时长（tick）；缺省回落 `seconds×60` | 10800（180 游戏秒） | harness `-Ticks` / server-test `-Seconds` |
+  | `mindustryai.test.seconds` | 旧口径：游戏秒 ×60 换算 tick | 180 | server-test `-Seconds` |
+  | `mindustryai.test.sampleTicks` | 采样间隔（tick） | 1800（30 游戏秒） | 暂无 CLI |
+  | `mindustryai.test.speed` | 加速倍率（同步放大 graphics delta） | 1 | harness `-Speed` |
+  | `mindustryai.test.team` | 受测队伍名 | sharded | `-Team` |
+  | `mindustryai.test.buildSpeed` | `buildSpeedMultiplier`（真实扣料，只是施工快） | 8 | `-BuildSpeed` |
+  | `mindustryai.test.seed` | 固定 `Mathf.rand`（仅随机矿脉图有效，见下） | - | `-Seed` |
+  | `mindustryai.test.coreUnit` | 是否预置核心原生 Beta 布景 | true | `-NoCoreUnit` 关 |
+  | `mindustryai.test.role` | enemy/duel 角色验收模式 | - | `-Role` |
+  | `mindustryai.test.roleDisableAt` | N 游戏秒后关角色（验证快照恢复） | 0 | `-RoleDisableAt` |
+  | `mindustryai.test.dump` | final 时 dump 传送带 | false | `-Dump` |
+  采样 `t=` 表示游戏秒（`tick/60`），同时打印 `tick=`；`done` 行为 `done ticks=… gameSeconds=… wallSeconds=… speed=… tps=…`。
 - **加速**：`-Speed N` → `-Dmindustryai.test.speed=N`。每帧（Trigger.update，早于 Logic 的 state.tick 累加）把（MockGraphics 的）`deltaTime` 放大 N 倍（上限 50ms 防大帧跳秒），并把 `Vars.maxDeltaServer` 抬到 `max(4, 4N)`，使 `state.tick` 与 `Time.delta` 同步前进；`firstFrameAfterStart` 重置起始 tick，避免把地图加载帧的超大 delta 计入。实测 `-Ticks 1200 -Speed 4`：ticks≈1200、gameSeconds=20、wall≈5–8s。
 - **隔离**：每次运行独立临时目录（`%TEMP%\mindustry-ai-harness-<Map>-<guid>`，含 `config/mods`、`config/maps` 副本）、随机空闲端口（`config port N,host Map survival`，不用 6567）、独立 `server.log`/`server.err.log` 与独立数据目录；`-LogDir` 归档 `server.log`（和 `.err`）到该目录。默认保留现场目录，`-Clean` 成功时清理；失败一律保留。实测 4 实例并行：4/4 `ok=True done=True exit=0`，端口/日志互不干扰。
 - **`server-test.ps1`**：保留旧单局入口，改为 `-Seconds` 游戏秒（`ticks=Seconds*60`）+ 自动避开 6567 端口。
 - 全程官方 `server-release.jar`，无图形窗口；测试代码只在 `ServerMiningTest`（`-Dmindustryai.serverTest=true` 门控）内生效。
+- **单测**：`tools/harness/EconHarness.Tests.ps1`（由 `test-ai.ps1` 调用，13 项）覆盖 done 正则解析、ANSI 剥离、违规标记识别、缺 done/缺日志兜底、端口探测——纯函数，不启动 java。
+- **时间机制权威事实**（改无头计时/加速前先读这里，不要再反编译）：
+  1. `Logic.update`（`.tools/Mindustry-git/core/src/mindustry/core/Logic.java:509/527-528`）：每帧先 `Events.fire(Trigger.update)`（本 mod 测试钩子在这里跑，早于计时累加），再 `state.tick += Core.graphics.getDeltaTime() * 60f`（`state.tick` 是 double，tick 口径 = 60/游戏秒）。
+  2. `ServerControl.java:197`：`Time.setDeltaProvider(() -> min(graphics.getDeltaTime()*60, Vars.maxDeltaServer))` —— 游戏实体/`Interval` 用 `Time.delta`，与 `state.tick` 读同一个 `MockGraphics.deltaTime` 字段（包可见，只能反射改；`HeadlessApplication.mainLoop` 顺序为 `listeners.update()` → `graphics.updateTime()`，所以本帧改的 delta 本帧生效、下帧被 updateTime 重置，不会叠加）。
+  3. `HeadlessApplication` 有 `renderInterval`（默认 16.6ms sleep）；**缩小它不加速 tick**（tick 仍按真实墙钟 ×60），要加速只能放大 deltaTime（`Vars.maxDeltaServer` 是 public static，需要同步抬到 `max(4, 4N)`）。
+  4. 地图加载那一帧 delta 很大（几百毫秒），会把 tick 一次推远 —— `firstFrameAfterStart` 在下一帧重置 `startTick` 基准。
+  5. 实测锚点：speed 1 → ~60–80 tps；speed 4 → ~150–240 tps；speed 8 → ~440 tps（多实例争抢 CPU 时略低）。
+- **`-Seed` 边界**：种子只影响带随机过滤器的地图（Maze/Fork/Fortress 等 `randomize()` 会重置 `Mathf.rand`）；Passage/Triad 等固定矿脉图忽略 `-Seed`。多种子矩阵请选随机图。
 
 ---

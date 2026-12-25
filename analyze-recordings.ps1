@@ -1,4 +1,4 @@
-# 0.4.7 离线分析录制与存档：不启动 Mindustry 进程。
+﻿# 0.4.7 离线分析录制与存档：不启动 Mindustry 进程。
 #
 # 用法：
 #   .\analyze-recordings.ps1
