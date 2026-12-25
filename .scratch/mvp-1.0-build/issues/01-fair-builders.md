@@ -11,3 +11,8 @@
 - [x] 核心原生 `Alpha`/`Beta` 工程单位能被纳入施工池并接入派工，不再因只认 `BuilderAI` controller 而被漏算（`BuilderPoolRules` + `Actuator.isPoolBuilder` 接管后仍保留在池内）
 - [x] 无头冒烟或离线测试验证：正式路径跑一局下来不会凭空出现新 Poly，工程单位总数只来自核心初始单位/原生重生（`ServerMiningTest` 新增 `fair-builders` 自检：initialPoly=0 peakPoly=0 ok=true，原生 Beta 被接管并施工）
 - [x] `test-ai.ps1` 全绿（187 + 55 = 242 项 ≥ 228）
+
+## 后续（2026-12-25 复盘）
+- 在线公平守卫：`test-ai.ps1` 静态扫描正式路径 `.spawn(` / `ensureBuilders(`（`FAIR GUARD`）。
+- 无头测试：`server-test.ps1 -NoCoreUnit` 可关掉核心原生 Beta 测试布景；`FAIR-BUILDER-VIOLATION` 时脚本退出码 1。
+- 文档：`docs/testing.md` 新增「公平工程单位与无头测试事实」；`AGENTS.md` 当前状态瘦身并把 0.6.12 及更早细节移入 `docs/progress-history.md`；`/ai builders N` 已知缺口记录在 `docs/player-parity.md`（票 06 重做）。

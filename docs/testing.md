@@ -74,4 +74,18 @@
 44. **0.6.12 长测死锁（路由器占死 / 交叉器拆主干）**：跑 600 秒（`-Seconds 600 -Seed 42 -Dump`）后检查三件事：① 最终 `dump` 里任何 `router@x,y` 四周不能紧邻 `graphite-press`/`silicon-smelter`/`kiln`，路由器库存不应被产物（石墨/硅/玻璃）占住（`routerSafeNextTo` 拦截）；② 最终 `dump` 里不应出现 `build1@` 这类半建工地长期不退（交叉器换主干时核心铜不足会永远建不完，`canApplyConveyorPlan` 已按 `3 × buildCostMultiplier × 替换处数` 拦住）；③ 核心铜不能长期 0 而 `heldCu` 持续堆积，`plans` 不应挂着同一个 `junction@` 不动（整局停摆的特征）。2026-12-23 死锁修复阶段实测 600 秒为铜 476/铅 322/石墨 25/硅 4（硅低是下面第 45 条的抢煤问题）；修掉抢煤后 600 秒为 **铜 498 / 铅 341 / 煤 188 / 沙 213 / 硅 62 / 石墨 22**（煤钻 3 台，`plans=0`）。
 45. **煤被支线末端换路由器 / 邻机路由器抢煤（硅低、压机/发电机断煤）**：在 `server.log` 的 `structs` 行看发电机和熔炉/压机是否长期 `gen=0.00 ef=0.00` 或 `coal` 只有 0~1，而核心 `coal` 持续上涨、且 `events.jsonl` 里有多条对 `coal` 的 `belt-branch`。检查最终 `dump`：① 给工厂送煤的支线末端格子（朝向直指工厂的那格传送带）不能被换成 `router`（尤其不能被后来建的发电机 `tryDirectBranch` 换掉）；② 新建分线路由器四邻若有一条朝向远离路由器的传送带，沿那条带子走几格不能直通另一台吃煤机器（否则路由器一半煤会塞给那台机器）。相关防护：`beltTerminusFeedingFactory`、`branchHubFeedsOnlyTarget`/`routerExitLeadsToThief`，以及煤基准钻机 3 台且不因核心煤库存高而裁减（`baseDrills`/`miningNeed`）。
 
+## 公平工程单位与无头测试事实（2026-12-25）
+
+- **无玩家局没有原版核心单位**：原版（v160.8）只通过 `CoreBlock.playerSpawn`（需要 `Player`）、`RtsAI`/`BaseBuilderAI` 的 `aiCoreSpawn && rtsAi/buildAi`、或实验开关 `prebuildAi` 生成核心单位。本 mod 验收关闭 `rtsAi/buildAi/aiCoreSpawn` 且无头局没有玩家，所以开局 `builders=0` 是正常现象。
+- **测试布景**：`ServerMiningTest.start()` 按核心自带 `unitType` 预置一台核心原生工程单位（`seedCoreBuilder`：`type.create(team); unit.set(core); unit.add();`），等价于“核心初始单位”，用于验证施工池能接管原生 `Beta`（controller 由 `CommandAI` 换成 `BuilderAI`）。它由系统属性 `-Dmindustryai.test.coreUnit` 门控，默认开启；`server-test.ps1 -NoCoreUnit` 可关闭（此时没有 builder，经济不会开工）。
+- **不要设 `spawnedByCore(true)`**：原版 `UnitComp.update()` 会立即 `unitDespawn` 所有 `spawnedByCore && !isPlayer()` 的单位，预置单位会在下一帧消失。
+- **公平自检**：`ServerMiningTest.sample()` 打印 `fair-builders initialPoly=… poly=… peakPoly=… ok=… pool=… units=…`。`ok=true` 表示开局之后没有凭空出现新的 `Poly`；`pool=` 是 `Actuator.countBuilders(team)`（施工池成员数，不是已接管数）。`final` 时若 `ok=false` 会打印 `FAIR-BUILDER-VIOLATION`。
+- **静态守卫**：`test-ai.ps1` 开头运行 `FAIR GUARD`，扫描 `src/mindustryai/{act,ai,role,observe,order,llm,nn,freebuild,sim,server}`，正式路径出现 `.spawn(`（`Actuator.spawnDebugBuilder` 内部那一行除外）或 `ensureBuilders(` 即失败。
+- **通过命令**（不启动客户端）：
+  ```powershell
+  .\build.ps1
+  .\server-test.ps1 -Map Passage -MapFile ".tools/Mindustry-git/core/assets/maps/default/passage.msav" -Seed 42 -Seconds 40
+  ```
+  期望 `seedCoreBuilder unit=beta controller=CommandAI commandable=true`，30 秒采样 `pool=1`、`beta ctrl=BuilderAI`、`ok=true`。
+
 ---

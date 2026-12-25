@@ -26,11 +26,49 @@ function Resolve-Tool([string]$name) {
 $javac = Resolve-Tool 'javac'
 $java = Resolve-Tool 'java'
 
-$outputDir = Join-Path $root 'build\ai-test'
+# 公平红线静态守卫：正式路径禁止免费生成单位（debug 面板专用入口除外）。
+# 官方 spawn 只允许出现在 Actuator.spawnDebugBuilder 与 debug 包里；ServerMiningTest 的
+# UnitType.create 是带注释的无头测试布景（mindustryai.test.coreUnit 门控）。
+function Invoke-FairGuard {
+    $bad = @()
+    $formalDirs = @('act', 'ai', 'role', 'observe', 'order', 'llm', 'nn', 'freebuild', 'sim', 'server')
+    foreach($dir in $formalDirs){
+        $path = Join-Path $root "src\mindustryai\$dir"
+        if(-not (Test-Path $path)){ continue }
+        Get-ChildItem -Path $path -Filter *.java -Recurse | ForEach-Object {
+            $file = $_.FullName
+            $rel = $file.Substring($root.Length + 1)
+            $lines = Get-Content -Path $file -Encoding UTF8
+            for($i = 0; $i -lt $lines.Count; $i++){
+                $line = $lines[$i]
+                if($line -match '^\s*//' -or $line -match '^\s*\*'){ continue }
+                # 允许的唯一 spawn 是 Actuator.spawnDebugBuilder 内部那一行（debug 面板专用）。
+                $window = if($i -ge 3){ $lines[($i - 3)..$i] -join ' ' } else { '' }
+                $allowDebugSpawn = ($rel -match 'Actuator\.java$') -and ($window -match 'spawnDebugBuilder')
+                if($line -match '\.spawn\(' -and -not $allowDebugSpawn){
+                    $bad += "${rel}:$($i + 1): $($line.Trim())"
+                }
+                if($line -match '\bensureBuilders\s*\(' ){
+                    $bad += "${rel}:$($i + 1): $($line.Trim())"
+                }
+            }
+        }
+    }
+    if($bad.Count -gt 0){
+        [Console]::WriteLine("FAIR GUARD FAIL：发现正式路径免费生成单位调用：")
+        $bad | ForEach-Object { [Console]::WriteLine("  $_") }
+        exit 1
+    }
+    [Console]::WriteLine("FAIR GUARD PASS：正式路径无 UnitType.spawn / ensureBuilders 调用")
+}
+
+# 每次用独立输出目录，避免清理旧目录失败（沙箱/文件占用）导致测试跑不起来。
+$outputDir = Join-Path $root ("build\ai-test-" + $PID)
 if(Test-Path $outputDir){
-    Remove-Item -Recurse -Force $outputDir
+    Remove-Item -Recurse -Force $outputDir -ErrorAction SilentlyContinue
 }
 New-Item -ItemType Directory -Force -Path $outputDir | Out-Null
+Invoke-FairGuard
 
 $sources = @(Get-ChildItem -Path (Join-Path $root 'src\mindustryai\brain') -Filter *.java |
     ForEach-Object { $_.FullName })

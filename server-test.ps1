@@ -6,6 +6,7 @@ param(
     [int]$BuildSpeed = 8,
     [long]$Seed = -1,
     [switch]$Dump,
+    [switch]$NoCoreUnit,
     [string]$ServerJar = "D:\Downloads\server-release.jar"
 )
 
@@ -59,6 +60,8 @@ $jvmArgs = @(
 if($Seed -ge 0){
     $jvmArgs += "-Dmindustryai.test.seed=$Seed"
 }
+# 默认预置一台核心原生 Beta 作为测试布景（见 docs/testing.md）；-NoCoreUnit 用来观察无 builder 的真实行为。
+$jvmArgs += "-Dmindustryai.test.coreUnit=$(( -not $NoCoreUnit).ToString().ToLower())"
 
 # 服务器的数据目录固定是「当前工作目录/config」，所以必须在临时目录里启动，
 # 否则它会去读项目根目录下的 config，找不到地图和 mod。
@@ -72,3 +75,7 @@ try{
 Write-Host "服务器退出码：$exit"
 Write-Host "日志：$dir\server.log"
 Get-Content "$dir\server.log" | Select-String -Pattern "\[aimining\]|\[mindustry-ai\].*规划|Exception|ERROR"
+if(Select-String -Path "$dir\server.log" -Pattern "FAIR-BUILDER-VIOLATION" -Quiet){
+    Write-Host "公平工程单位自检失败：正式路径出现新 Poly（见 FAIR-BUILDER-VIOLATION）"
+    exit 1
+}
