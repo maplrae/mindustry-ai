@@ -27,10 +27,11 @@ import mindustryai.observe.TeamSnapshot;
  * 只在 JVM 参数 `-Dmindustryai.serverTest=true` 时启用：
  * - 地图加载后接管指定队伍（默认 sharded），关闭原版 AI 和波次；
  * - 每帧调用 {@link SimpleBrain#update(Team)}，让 AI 用真实材料建造；
- * - 每 30 游戏秒打印核心资源、钻机数量和建造队列；
- * - 到达 `mindustryai.test.seconds` 后打印总结并退出服务器。
+ * - 每 `mindustryai.test.sampleTicks`（默认 1800 = 30 游戏秒）打印核心资源、钻机数量和建造队列；
+ * - 到达 `mindustryai.test.ticks`（没有时用 `mindustryai.test.seconds × 60`，默认 180s = 10,800 tick；
+ *   30 游戏分钟 = 108,000 tick）后打印总结并退出服务器。
  *
- * 用法见 `server-test.ps1`。这不是正式玩法的一部分，默认完全不生效。
+ * 用法见 `server-test.ps1` 与 `harness-econ.ps1`（工单 03 底座）。这不是正式玩法的一部分，默认完全不生效。
  */
 public final class ServerMiningTest {
 
@@ -166,10 +167,7 @@ public final class ServerMiningTest {
         if (speedFactor > 1f) {
             Vars.maxDeltaServer = Math.max(Vars.maxDeltaServer, speedFactor * 4f);
         }
-        startedAt = System.nanoTime();
-        startTick = Vars.state.tick;
-        lastSampleTick = startTick;
-        nextSampleTick = startTick + sampleIntervalTicks;
+        resetTickOrigin();
         firstFrameAfterStart = true;
         lastCopper = 0;
         lastLead = 0;
@@ -224,10 +222,7 @@ public final class ServerMiningTest {
             // 地图加载那一帧的 delta 往往很大（一次加载几百毫秒），会把 tick 时钟一下推远；
             // 从下一帧开始重新对齐计时基准。
             firstFrameAfterStart = false;
-            startTick = Vars.state.tick;
-            lastSampleTick = startTick;
-            nextSampleTick = startTick + sampleIntervalTicks;
-            startedAt = System.nanoTime();
+            resetTickOrigin();
         }
 
         if (isRoleMode()) {
@@ -241,7 +236,7 @@ public final class ServerMiningTest {
         }
 
         // 工单 03：采样按 state.tick 判定。
-        double elapsedTicks = Vars.state.tick - startTick;
+        double elapsedTicks = elapsedTicks();
         if (Vars.state.tick >= nextSampleTick) {
             sample("sample");
             nextSampleTick = Vars.state.tick + sampleIntervalTicks;
@@ -326,6 +321,19 @@ public final class ServerMiningTest {
         } catch (Throwable ignored) {
             // 加速补丁只是测试用；失败时仍按 1x 推进（tick 计时不受影响）。
         }
+    }
+
+    /** 重置计时基准：startTick 为起点，下一次采样与墙钟起点一起对齐。 */
+    private static void resetTickOrigin() {
+        startedAt = System.nanoTime();
+        startTick = Vars.state.tick;
+        lastSampleTick = startTick;
+        nextSampleTick = startTick + sampleIntervalTicks;
+    }
+
+    /** 相对开局对齐点已推进的游戏 tick 数（state.tick 是 tick 口径）。 */
+    private static double elapsedTicks() {
+        return Vars.state.tick - startTick;
     }
 
     /** 打印核心附近与全图的矿格数量，用来核对固定种子是否复现、以及远矿分布。 */
@@ -451,7 +459,7 @@ public final class ServerMiningTest {
         int coal = snapshot.item(Items.coal);
         int sand = snapshot.item(Items.sand);
         // 工单 03：时间、速率都用 state.tick 换算成游戏秒（不再用墙钟秒）。
-        double elapsedTicks = Vars.state.tick - startTick;
+        double elapsedTicks = elapsedTicks();
         float seconds = (float) ((Vars.state.tick - lastSampleTick) / 60.0);
         boolean hasRate = !"start".equals(tag) && seconds >= 1f;
 

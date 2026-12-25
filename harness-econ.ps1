@@ -1,4 +1,4 @@
-# 工单 03：无头经济跑局入口（可复用，不启动图形窗口）。
+﻿# 工单 03：无头经济跑局入口（可复用，不启动图形窗口）。
 #
 # 用法示例：
 #   # 默认 30 游戏分钟（108,000 tick），speed=1（30 现实分钟）—— 建议调 -Speed 8 加速
@@ -69,18 +69,20 @@ foreach ($r in $runs) { $queue.Enqueue($r) }
 while ($queue.Count -gt 0 -or $started.Count -gt 0) {
     while ($started.Count -lt $limit -and $queue.Count -gt 0) {
         $r = $queue.Dequeue()
-        Write-Host ("启动 {0} seed={1} port=... ticks={2} speed={3}x" -f $r.Map, $r.Seed, $Ticks, $r.Speed)
+        Write-Host ("启动 {0} seed={1} ticks={2} speed={3}x" -f $r.Map, $r.Seed, $Ticks, $r.Speed)
         $handle = Start-EconRunAsync -Map $r.Map -MapFile $r.MapFile -Team $Team -Ticks $Ticks -Speed $r.Speed `
             -BuildSpeed $BuildSpeed -Seed $r.Seed -Role $r.Role -RoleDisableAt $RoleDisableAt `
             -NoCoreUnit:$NoCoreUnit -Dump:$Dump -ServerJar $ServerJar -ModJar $ModJar -LogDir $LogDir -Clean:$Clean
         $started += $handle
         Write-Host ("  -> {0} 端口 {1} 目录 {2}" -f $r.Map, $handle.Port, $handle.Dir)
     }
-    # 等待任意一个实例完成
+    # 等待任意一个实例完成（退出或已到超时时刻；超时由 Wait-EconRun 杀进程并记 TimedOut）。
     $waiting = $true
     while ($waiting -and $started.Count -gt 0) {
+        $nowWall = Get-Date
         foreach ($h in @($started)) {
-            if ($h.Process.HasExited) {
+            $expired = $nowWall -ge $h.StartedAt.AddSeconds($h.TimeoutSeconds)
+            if ($h.Process.HasExited -or $expired) {
                 $res = Wait-EconRun -Run $h
                 $results += $res
                 $started = @($started | Where-Object { $_ -ne $h })

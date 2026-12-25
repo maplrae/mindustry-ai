@@ -1,4 +1,4 @@
-param(
+﻿param(
     [string]$Map = "Testing_Grounds",
     [string]$MapFile = ".tools/Mindustry-git/core/assets/maps/serpulo/testingGrounds.msav",
     [string]$Team = "sharded",

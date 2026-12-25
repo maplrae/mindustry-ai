@@ -1,8 +1,8 @@
-# 工单 03：无头经济跑局底座（可复用模块）。
+﻿# 工单 03：无头经济跑局底座（可复用模块）。
 #
 # 提供：
 #   New-HarnessRunDir      创建独立临时目录（config/mods + config/maps）
-#   Get-FreeUdpPort        找一个空闲 TCP 端口给 server-release.jar 使用（避免抢 6567）
+#   Get-FreeTcpPort        找一个空闲 TCP 端口给 server-release.jar 使用（避免抢 6567）
 #   Start-EconRunAsync     启动一个后台无头服务器实例（不阻塞）
 #   Wait-EconRun           等待并收集结果（done 标记 / 退出码 / 耗时 / 违规标记）
 #   Invoke-EconRun         同步跑一局（Start + Wait）
@@ -75,7 +75,6 @@ function Start-EconRunAsync {
         [string]$ServerJar = 'D:\Downloads\server-release.jar',
         [string]$ModJar = '',
         [string]$LogDir = '',
-        [switch]$KeepDir,
         [switch]$Clean
     )
     if (-not (Test-Path $ServerJar)) { throw "找不到服务器 jar：$ServerJar" }
@@ -152,7 +151,6 @@ function Start-EconRunAsync {
         StartedAt = Get-Date
         TimeoutSeconds = [int]$expectedWall
         LogDir = $LogDir
-        KeepDir = [bool]$KeepDir
         Clean = [bool]$Clean
         Role = $Role
     }
@@ -163,7 +161,8 @@ function Wait-EconRun {
         [Parameter(Mandatory = $true)]$Run,
         [int]$PollSeconds = 2
     )
-    $deadline = (Get-Date).AddSeconds($Run.TimeoutSeconds)
+    # 超时从实例启动时刻起算（即使调用方晚到，也会立即超时而不是再等一整个 TimeoutSeconds）。
+    $deadline = $Run.StartedAt.AddSeconds($Run.TimeoutSeconds)
     $timedOut = $false
     while ($true) {
         $p = $Run.Process
@@ -208,7 +207,8 @@ function Wait-EconRun {
         if (Test-Path $Run.ErrLog) { Copy-Item $Run.ErrLog ($savedLog + '.err') -Force }
     }
 
-    $ok = $done -and ($violations.Count -eq 0) -and -not $timedOut
+    $exitCode = $Run.Process.ExitCode
+    $ok = $done -and ($violations.Count -eq 0) -and -not $timedOut -and ($exitCode -eq 0)
     $result = [pscustomobject]@{
         Map = $Run.Map
         Team = $Run.Team
@@ -222,15 +222,15 @@ function Wait-EconRun {
         GameSeconds = $gameSeconds
         WallSeconds = $wallSeconds
         Tps = $tps
-        ExitCode = $Run.Process.ExitCode
+        ExitCode = $exitCode
         TimedOut = $timedOut
         Violations = ($violations -join ',')
         Ok = $ok
         HasEndMarker = $done
     }
 
-    # 默认保留现场日志目录（便于查失败/对照）；-Clean 才在成功（且已归档日志或无需归档）时清理。
-    if ($Run.Clean -and -not $Run.KeepDir -and $ok -and (Test-Path $Run.Dir)) {
+    # 默认保留现场日志目录（便于查失败/对照）；-Clean 且已用 -LogDir 归档日志时，成功后才清理临时目录。
+    if ($Run.Clean -and $ok -and $savedLog -and (Test-Path $Run.Dir)) {
         Remove-Item $Run.Dir -Recurse -Force -ErrorAction SilentlyContinue
     }
     return $result
