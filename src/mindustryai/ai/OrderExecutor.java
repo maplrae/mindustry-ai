@@ -248,7 +248,7 @@ public final class OrderExecutor {
                 JsonlLog.event("order-build", "team", team.name,
                         "type", order.type.name(), "source", order.source.name());
             }
-            case BUILD -> Actuator.ensureBuilders(team, core, 2);
+            case BUILD -> Actuator.adoptBuilders(team);
             default -> {
             }
         }

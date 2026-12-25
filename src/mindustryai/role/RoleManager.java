@@ -35,8 +35,6 @@ public final class RoleManager {
     private static final EnumSet<Role> enabled = EnumSet.noneOf(Role.class);
     private static final Interval timer = new Interval(2);
     private static final Team[] CANDIDATES = {Team.crux, Team.malis, Team.blue, Team.green, Team.sharded};
-    /** 玩家队伍常驻的 AI 工程单位数量。 */
-    private static final int ALLY_BUILDERS = 1;
 
     private static @Nullable Team enemyTeam;
     private static boolean wasInGame;
@@ -363,10 +361,10 @@ public final class RoleManager {
 
         Team team = player.team();
 
-        // AI 队友：给玩家队伍常驻一台 Poly 工程兵，帮玩家一起建造。
+        // AI 队友：只接管队伍已有的工程单位帮玩家建造，不再免费生成 Poly。
         var core = team.core();
         if(core != null){
-            Actuator.ensureBuilders(team, core, ALLY_BUILDERS);
+            Actuator.adoptBuilders(team);
             // 采矿/维修指令直接翻译成真实建造：补钻机、补维修器。
             if(ModSettings.MILITARY_ENABLED){
                 AllyOrders.update(team, core);

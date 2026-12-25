@@ -46,6 +46,9 @@ public final class ServerMiningTest {
     private static int lastLead;
     private static int lastCoal;
     private static int lastSand;
+    /** 公平性自检：开局时场上 Poly 数量；正式路径之后不应出现新的 Poly（只能来自核心单位/工厂）。 */
+    private static int initialPoly;
+    private static int peakPoly;
 
     private ServerMiningTest() {
     }
@@ -99,7 +102,14 @@ public final class ServerMiningTest {
         rules.buildSpeedMultiplier = Float.parseFloat(
                 System.getProperty("mindustryai.test.buildSpeed", "8"));
 
-        Actuator.ensureBuilders(team, team.core(), 3);
+        // 测试输入布景：无玩家无头局里原版不会自动生成核心单位（playerSpawn 需要玩家）。
+        // 这里按核心自带的原生 unitType 预置一台核心工程单位（Alpha/Beta），
+        // 等价于「核心初始单位」，用来验证施工池能接管原生核心单位而不是漏掉。
+        // 正式玩法代码绝不这样做；测试专用开关 mindustryai.test.coreUnit 默认为 true。
+        if (Boolean.parseBoolean(System.getProperty("mindustryai.test.coreUnit", "true"))) {
+            seedCoreBuilder();
+        }
+        Actuator.adoptBuilders(team);
 
         // 注意：headless 下 Time.time 推进的是逻辑帧，不是真实秒；
         // 测试时长和采样必须用墙钟，否则 2 秒真实时间就会跑完 120 “游戏秒”。
@@ -112,8 +122,34 @@ public final class ServerMiningTest {
         lastSand = 0;
 
         Log.info("[aimining] start team=@ map=@", team.name, Vars.state.map.plainName());
+        initialPoly = countPoly(team);
+        peakPoly = initialPoly;
         logOres();
         sample("start");
+    }
+
+    /**
+     * 测试布景：按核心自带 unitType 生成一台核心原生工程单位（Alpha/Beta），
+     * 仅用于无头验收验证施工池接管核心原生单位；正式玩法路径不调用。
+     */
+    private static void seedCoreBuilder() {
+        var core = team.core();
+        if (core == null || !(core.block instanceof mindustry.world.blocks.storage.CoreBlock coreBlock)) {
+            return;
+        }
+        for (Unit unit : team.data().units) {
+            if (unit.type == coreBlock.unitType) {
+                return;
+            }
+        }
+        mindustry.type.UnitType type = coreBlock.unitType;
+        Unit unit = type.create(team);
+        unit.set(core);
+        // 注意不能设 spawnedByCore(true)：原版 UnitComp.update 会立即 despawn 所有
+        // spawnedByCore 且非玩家操控的单位；测试布景需要的是留在场上的核心原生工程单位。
+        unit.add();
+        Log.info("[aimining] seedCoreBuilder unit=@ controller=@ commandable=@",
+                unit.type.name, unit.controller().getClass().getSimpleName(), unit.isCommandable());
     }
 
     private static void update() {
@@ -127,7 +163,7 @@ public final class ServerMiningTest {
 
         SimpleBrain.update(team);
         if (team.core() != null) {
-            Actuator.ensureBuilders(team, team.core(), 3);
+            Actuator.adoptBuilders(team);
         }
 
         long now = System.nanoTime();
@@ -213,7 +249,7 @@ public final class ServerMiningTest {
 
         StringBuilder builders = new StringBuilder();
         for (Unit unit : team.data().units) {
-            if (unit.controller() instanceof mindustry.ai.types.BuilderAI) {
+            if (Actuator.isPoolBuilder(unit)) {
                 builders.append(unit.type.name).append("@")
                         .append(Math.round(unit.x / 8f)).append(",")
                         .append(Math.round(unit.y / 8f))
@@ -295,6 +331,15 @@ public final class ServerMiningTest {
         if (stuck.length() > 0) {
             Log.info("[aimining]   drill-backlog @", stuck.toString().trim());
         }
+        int poly = countPoly(team);
+        peakPoly = Math.max(peakPoly, poly);
+        boolean fair = peakPoly <= initialPoly;
+        Log.info("[aimining]   fair-builders initialPoly=@ poly=@ peakPoly=@ ok=@ pool=@ units=@",
+                initialPoly, poly, peakPoly, fair, Actuator.countBuilders(team), describeUnits());
+        if (!fair && "final".equals(tag)) {
+            Log.err("[aimining] FAIR-BUILDER-VIOLATION 正式路径出现了新 Poly：initial=@ peak=@",
+                    initialPoly, peakPoly);
+        }
         StringBuilder structs = new StringBuilder();
         for (Building building : team.data().buildings) {
             if (isKeyStructure(building)) {
@@ -311,6 +356,28 @@ public final class ServerMiningTest {
         lastCoal = coal;
         lastSand = sand;
         lastSampleAt = System.nanoTime();
+    }
+
+    private static String describeUnits() {
+        StringBuilder out = new StringBuilder();
+        out.append(team.data().units.size).append(":");
+        for (Unit u : team.data().units) {
+            out.append(u.type.name).append(" valid=").append(u.isValid())
+                    .append(" ctrl=").append(u.controller() == null ? "null" : u.controller().getClass().getSimpleName())
+                    .append(" cmd=").append(u.isCommandable())
+                    .append(" pool=").append(Actuator.isPoolBuilder(u)).append(" ");
+        }
+        return out.toString().trim();
+    }
+
+    private static int countPoly(Team team) {
+        int count = 0;
+        for (Unit unit : team.data().units) {
+            if (unit.isValid() && unit.type == mindustry.content.UnitTypes.poly) {
+                count++;
+            }
+        }
+        return count;
     }
 
     private static boolean isKeyStructure(Building building) {

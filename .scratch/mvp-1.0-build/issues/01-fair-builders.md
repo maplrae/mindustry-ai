@@ -4,10 +4,10 @@
 
 **Blocked by:** None (can start immediately)
 
-**Status:** ready-for-agent
+**Status:** done
 
-- [ ] `Actuator` 拆分接口：正式模式只统计/接管现有可施工单位（`buildSpeed > 0 && isCommandable && !isPlayer`），不调用 `UnitType.spawn`；debug 面板专用 spawn 单独保留并被调用方严格隔离
-- [ ] `SimpleBrain`、`RoleManager`（队友）、`AvatarManager`（代打）、`OrderExecutor`、`ServerMiningTest` 中所有正式免费 spawn 调用被移除或替换为"接管现有单位"
-- [ ] 核心原生 `Alpha`/`Beta` 工程单位能被纳入施工池并接入派工，不再因只认 `BuilderAI` controller 而被漏算
-- [ ] 无头冒烟或离线测试验证：正式路径跑一局下来不会凭空出现新 Poly，工程单位总数只来自核心初始单位/原生重生
-- [ ] `test-ai.ps1` 全绿（≥228 项）
+- [x] `Actuator` 拆分接口：正式模式只统计/接管现有可施工单位（`buildSpeed > 0 && isCommandable && !isPlayer`），不调用 `UnitType.spawn`；debug 面板专用 spawn 单独保留并被调用方严格隔离（`Actuator.adoptBuilders` 正式接管；`Actuator.spawnDebugBuilder` 仅 debug 使用）
+- [x] `SimpleBrain`、`RoleManager`（队友）、`AvatarManager`（代打）、`OrderExecutor`、`ServerMiningTest` 中所有正式免费 spawn 调用被移除或替换为"接管现有单位"
+- [x] 核心原生 `Alpha`/`Beta` 工程单位能被纳入施工池并接入派工，不再因只认 `BuilderAI` controller 而被漏算（`BuilderPoolRules` + `Actuator.isPoolBuilder` 接管后仍保留在池内）
+- [x] 无头冒烟或离线测试验证：正式路径跑一局下来不会凭空出现新 Poly，工程单位总数只来自核心初始单位/原生重生（`ServerMiningTest` 新增 `fair-builders` 自检：initialPoly=0 peakPoly=0 ok=true，原生 Beta 被接管并施工）
+- [x] `test-ai.ps1` 全绿（187 + 55 = 242 项 ≥ 228）

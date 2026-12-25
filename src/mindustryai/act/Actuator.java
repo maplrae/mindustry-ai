@@ -5,9 +5,9 @@ import arc.struct.Queue;
 import arc.struct.Seq;
 import arc.util.Log;
 import arc.util.Nullable;
+import arc.util.Time;
 import mindustry.Vars;
 import mindustry.ai.types.BuilderAI;
-import mindustry.content.UnitTypes;
 import mindustry.entities.units.BuildPlan;
 import mindustry.game.Team;
 import mindustry.game.Teams.BlockPlan;
@@ -20,6 +20,9 @@ import mindustry.world.blocks.ConstructBlock.ConstructBuild;
 import mindustry.world.blocks.storage.CoreBlock.CoreBuild;
 import mindustry.world.meta.BlockGroup;
 import mindustryai.log.JsonlLog;
+import mindustryai.order.Order;
+import mindustryai.order.OrderBus;
+import mindustryai.order.SquadManager;
 
 import java.util.HashMap;
 import java.util.HashSet;
@@ -39,6 +42,9 @@ public final class Actuator {
     private static final int MAX_TRAVEL_ROUNDS = 90;
     /** 队伍 -> 计划位置 -> 已经派出去多少轮。 */
     private static final HashMap<Team, HashMap<Long, Integer>> dispatchRounds = new HashMap<>();
+    /** 被本类从原控制器接管为 BuilderAI 的单位；玩家指令占用时用它识别并交还。 */
+    private static final java.util.Set<Unit> adopted =
+            java.util.Collections.newSetFromMap(new java.util.WeakHashMap<>());
 
     private Actuator(){
     }
@@ -104,6 +110,7 @@ public final class Actuator {
             return;
         }
 
+        adoptBuilders(team);
         Seq<Unit> builders = builders(team);
         if (builders.isEmpty()) {
             return;
@@ -120,6 +127,9 @@ public final class Actuator {
         rounds.keySet().retainAll(current);
 
         for (Unit unit : builders) {
+            if (!(unit.controller() instanceof BuilderAI)) {
+                continue;
+            }
             for (int i = unit.plans.size - 1; i >= 0; i--) {
                 BuildPlan plan = unit.plans.get(i);
                 if (plan.breaking || plan.block == null || underConstruction(plan.x, plan.y, plan.block)) {
@@ -189,6 +199,9 @@ public final class Actuator {
         }
 
         for (Unit unit : builders) {
+            if (!(unit.controller() instanceof BuilderAI)) {
+                continue;
+            }
             // 只给空闲 builder 派新计划；缺料的计划先留在队列里，等矿线产出。
             if (unit.plans.size > 0) {
                 continue;
@@ -298,14 +311,30 @@ public final class Actuator {
         }
     }
 
-    private static Seq<Unit> builders(Team team) {
+    /** 当前队伍可被施工池接管的工程单位（包含核心原生 Alpha/Beta/Gamma 及工厂真实产出的工程单位）。 */
+    public static Seq<Unit> builders(Team team) {
         Seq<Unit> builders = new Seq<>();
         for (Unit unit : team.data().units) {
-            if (unit.isValid() && unit.controller() instanceof BuilderAI) {
+            if (isPoolBuilder(unit)) {
                 builders.add(unit);
             }
         }
         return builders;
+    }
+
+    /** 是否属于施工池可接管对象：不生成任何新单位，只识别场上已有的可施工、非玩家占用单位。 */
+    public static boolean isPoolBuilder(@Nullable Unit unit) {
+        if (unit == null || !unit.isValid() || unit.team == null) {
+            return false;
+        }
+        int squad = SquadManager.squadIndex(unit.id);
+        Order order = OrderBus.current(unit.team.id, squad, Time.time);
+        // 已被我们接管的单位 controller 是 BuilderAI（isCommandable 为 false），
+        // 仍应留在施工池里，否则接管后下一轮统计会漏掉它们。
+        boolean managed = unit.controller() instanceof BuilderAI;
+        boolean commandable = managed || unit.isCommandable();
+        return BuilderPoolRules.canTake(unit.type.buildSpeed, commandable,
+                unit.isPlayer(), squad, order);
     }
 
     private static boolean underConstruction(int x, int y, Block block) {
@@ -414,48 +443,57 @@ public final class Actuator {
     }
 
     /**
-     * 确保队伍至少有一个能消费 TeamData.plans 的工程单位。
-     * 建造速度取决于同时施工的工程单位数量，因此支持一次补多台。
+     * 把队伍里符合条件的现有工程单位接到项目 BuilderAI 上，并派工。
+     *
+     * 注意：单位原生 controller 可能是 BuilderAI，也可能是 CommandAI（如玩家队伍核心自带的 Alpha
+     * 或刚出厂未分配 CommandAI 的 Poly）；只要满足施工池条件且 controller 不是人类 Player，
+     * 就统一换成关闭了自取计划的 BuilderAI，由 {@link #tickDispatch} 派工。
+     * 正式模式绝不调用任何 UnitType.spawn 免费生成 Poly；工程单位不足时只能等核心原生重生
+     * 或真实单位工厂生产补充。
+     *
+     * 之前被我们接管、现在又被玩家指令占用（不再满足施工池条件）的单位会交还给原版控制器，
+     * 不会卡在一个不再接活的 BuilderAI 上。
      */
-    public static boolean ensureBuilder(Team team, CoreBuild core){
-        return ensureBuilders(team, core, 1);
-    }
-
-    /** 工程单位不足 target 时补一台，返回是否已经有工程单位。 */
-    public static boolean ensureBuilders(Team team, CoreBuild core, int target){
-        int count = countBuilders(team);
-        if(count >= target){
-            return count > 0;
+    public static void adoptBuilders(Team team){
+        if(team == null){
+            return;
         }
-
-        Unit unit = UnitTypes.poly.spawn(team, core.x + Mathf.range(24f), core.y + Mathf.range(24f));
-        if(unit == null){
-            Log.warn("[mindustry-ai] 无法为队伍 @ 生成工程单位（可能达到单位上限）", team.name);
-            return count > 0;
-        }
-
-        BuilderAI ai = new BuilderAI();
-        // 关掉原版的自取计划：它空闲时只拿队伍队首，既不看距离，也不看别的 builder
-        // 是不是已经接了同一个工地。队列里只有一两条计划时，三台 builder 会一起走到
-        // 同一格，两台全程干看着（实测三台 q=1 指向同一个坐标）。
-        // 派工由 {@link #tickDispatch} 每 20 tick 做一次，这里把它关掉只影响原版兜底。
-        ai.rebuildPeriod = 1e9f;
-        ai.unit(unit);
-        unit.controller(ai);
-        JsonlLog.event("builder-spawn", "team", team.name, "unit", unit.type.name,
-                "count", count + 1);
-        // 新工程单位出生后立刻接手队列里已经排好的计划（玩家队伍不一定有 SimpleBrain 在跑）。
-        assignPlans(team);
-        return true;
-    }
-
-    public static int countBuilders(Team team){
-        int count = 0;
         for(Unit unit : team.data().units){
-            if(unit.isValid() && unit.controller() instanceof BuilderAI){
-                count++;
+            if(!isPoolBuilder(unit)){
+                if(adopted.remove(unit)){
+                    unit.clearBuilding();
+                    unit.resetController();
+                    JsonlLog.event("builder-release", "team", team.name, "unit", unit.type.name);
+                }
+                continue;
             }
+            if(unit.controller() instanceof BuilderAI ai){
+                // 已接管的 builder 保持原 controller，避免每轮重建丢失寻路/目标状态。
+                ai.rebuildPeriod = 1e9f;
+                continue;
+            }
+            BuilderAI ai = new BuilderAI();
+            ai.rebuildPeriod = 1e9f;
+            ai.unit(unit);
+            unit.controller(ai);
+            adopted.add(unit);
+            JsonlLog.event("builder-adopt", "team", team.name, "unit", unit.type.name);
         }
-        return count;
+        assignPlans(team);
+    }
+
+    /** 当前施工池中的可施工工程单位数量（含尚未被接管的可指挥核心/工厂单位）。 */
+    public static int countBuilders(Team team){
+        return builders(team).size;
+    }
+
+    /**
+     * 调试专用：仅供 debug 面板显式生成临时测试 Poly，正式玩法代码严禁调用。
+     * 放在 {@code mindustryai.debug} 之外只为让 debug 面板复用同一入口；
+     * 生产代码不得引用本方法（静态检查：Actuator 中唯一的 spawn 调用即本方法）。
+     */
+    public static @Nullable Unit spawnDebugBuilder(Team team, float x, float y){
+        Log.warn("[mindustry-ai] debug 调用 spawnDebugBuilder：正式玩法禁止使用");
+        return mindustry.content.UnitTypes.poly.spawn(team, x, y);
     }
 }

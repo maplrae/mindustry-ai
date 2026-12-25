@@ -476,11 +476,9 @@ public final class SimpleBrain {
             phase = nextPhase;
         }
 
-        // 同时派工程单位施工，材料消耗和施工时间仍然是真实的；难度只改并发数量。
-        // `/ai builders N` 可以覆盖难度给的默认并发数。
-        int builderTarget = ModSettings.targetBuilders() > 0
-                ? ModSettings.targetBuilders() : Difficulty.current().scaleCount(BUILDER_TARGET);
-        Actuator.ensureBuilders(team, snapshot.core, builderTarget);
+        // 只接管场上已有工程单位（核心原生 Alpha/Beta 或工厂真实产出的单位）施工，
+        // 不再免费生成 Poly；材料消耗和施工时间仍然是真实的。
+        Actuator.adoptBuilders(team);
         if(Actuator.countBuilders(team) == 0){
             return;
         }

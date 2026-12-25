@@ -31,8 +31,6 @@ import mindustryai.order.SquadManager;
 public final class AvatarManager {
 
     private static final int TAKEOVER_GRACE_TICKS = 15;
-    /** 辅助建造最多补到几个工程单位（含玩家自己已有的）。 */
-    private static final int ASSIST_BUILDERS = 2;
     /** 每次同步到队伍队列的计划上限，避免一次塞爆。 */
     private static final int ASSIST_PLAN_BATCH = 4;
 
@@ -172,7 +170,7 @@ public final class AvatarManager {
     }
 
     /**
-     * 辅助建造：玩家有建造队列时，把计划同步给队伍，并补工程单位一起施工。
+     * 辅助建造：玩家有建造队列时，把计划同步给队伍，并接管队伍现有工程单位一起施工。
      * 只同步普通建造计划，不碰拆除计划；已经建好的位置会跳过。
      */
     private static void assistConstruction(Unit unit) {
@@ -207,7 +205,7 @@ public final class AvatarManager {
         }
 
         if (mirrored > 0 || !team.data().plans.isEmpty()) {
-            Actuator.ensureBuilders(team, core, ASSIST_BUILDERS);
+            Actuator.adoptBuilders(team);
         }
     }
 

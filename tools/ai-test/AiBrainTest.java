@@ -10,6 +10,7 @@ import mindustryai.brain.MiningField;
 import mindustryai.brain.Reachability;
 import mindustryai.brain.TinyNetwork;
 import mindustryai.brain.UnitPathfinder;
+import mindustryai.act.BuilderPoolRules;
 import mindustryai.brain.WorldModel;
 import mindustryai.brain.WorldView;
 
@@ -78,6 +79,7 @@ public final class AiBrainTest {
         testStrategyFile();
         testWorldView();
         testWorldModel();
+        testBuilderPoolRules();
 
         long millis = (System.nanoTime() - start) / 1_000_000;
         System.out.println();
@@ -938,6 +940,60 @@ public final class AiBrainTest {
         check("同种子训练确定性",
                 a.predict(WorldView.of(0.8f, 0.2f)).stance()
                         == b.predict(WorldView.of(0.8f, 0.2f)).stance());
+    }
+
+    /** 公平工程单位池：只接管现有可施工单位，排除玩家操控与玩家/LLM 指令占用。 */
+    private static void testBuilderPoolRules() {
+        section("公平工程单位池规则");
+        OrderBus.resetAll();
+        SquadManager.resetAll();
+
+        check("核心原生 Alpha（buildSpeed=0.5、可指挥、非玩家）可入池",
+                BuilderPoolRules.canTake(0.5f, true, false, 1, null));
+        check("原生可施工 Gamma 可入池",
+                BuilderPoolRules.canTake(0.7f, true, false, 0, null));
+        check("战斗单位 buildSpeed=-1 不可入池",
+                !BuilderPoolRules.canTake(-1f, true, false, 1, null));
+        check("零施工速度单位不可入池",
+                !BuilderPoolRules.canTake(0f, true, false, 1, null));
+        check("不可指挥单位（如纯 FlyingAI 不可命令状态）不入池",
+                !BuilderPoolRules.canTake(0.5f, false, false, 1, null));
+        check("玩家正在操控的单位不入池",
+                !BuilderPoolRules.canTake(0.5f, true, true, 1, null));
+
+        Order playerMove = Order.player(Order.Type.MOVE, 1, 100f, 100f, 10f);
+        check("编队 1 有玩家 MOVE 指令时，编队 1 工程单位不被接管",
+                !BuilderPoolRules.canTake(0.5f, true, false, 1, playerMove));
+        OrderBus.submit(2, Order.player(Order.Type.MOVE, 2, 100f, 100f, 10f));
+        check("编队 2 有玩家 MOVE 指令时，编队 2 工程单位不被接管",
+                !BuilderPoolRules.canTake(0.5f, true, false, 2,
+                        OrderBus.current(2, 2, 10f)));
+        check("编队 2 的玩家指令不影响编队 1（编队 1 无指令回落到空）",
+                BuilderPoolRules.canTake(0.5f, true, false, 1,
+                        OrderBus.current(2, 1, 10f)));
+
+        OrderBus.submit(50, Order.player(Order.Type.HOLD, Order.ALL_SQUADS, 0f, 0f, 10f));
+        check("全队玩家 HOLD 指令占用所有未单独指定的工程单位",
+                !BuilderPoolRules.canTake(0.5f, true, false,
+                        SquadManager.squadIndex(90001),
+                        OrderBus.current(50, 0, 10f)));
+
+        Order aiOrder = Order.ai(Order.Type.MOVE, 1, 50f, 50f, 8f, 10f);
+        check("AI 自己的编队指令不阻止工程单位入池",
+                BuilderPoolRules.canTake(0.5f, true, false, 1, aiOrder));
+        Order stance = Order.playerStance(Order.Stance.BALANCED, 10f);
+        check("姿态指令不占用工程单位",
+                BuilderPoolRules.canTake(0.5f, true, false, 1, stance));
+        Order timedPlayer = new Order(Order.Type.MOVE, 1, 100f, 100f, Order.NO_UNIT,
+                Order.Stance.BALANCED, Order.Source.PLAYER, 5f, 10f);
+        check("限时玩家指令过期后（由 OrderBus 过期清除为 null）不占用工程单位",
+                timedPlayer.expired(20f)
+                        && BuilderPoolRules.canTake(0.5f, true, false, 1, null));
+        check("永久玩家指令不会自行过期",
+                !playerMove.expired(99999f));
+
+        OrderBus.resetAll();
+        SquadManager.resetAll();
     }
 
     private static void section(String title) {

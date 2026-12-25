@@ -140,7 +140,8 @@ public final class M0Tests {
             return;
         }
 
-        Unit builder = UnitTypes.poly.spawn(team, playerUnit.x, playerUnit.y + 28f);
+        Unit builder = mindustryai.act.Actuator.spawnDebugBuilder(team,
+                playerUnit.x, playerUnit.y + 28f);
         if (builder == null) {
             toast("工程单位生成失败（可能达到单位上限）");
             return;
