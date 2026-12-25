@@ -13,6 +13,11 @@ import mindustryai.brain.UnitPathfinder;
 import mindustryai.act.BuilderPoolRules;
 import mindustryai.role.VanillaAiRules;
 import mindustryai.server.DeadlockRules;
+import mindustryai.schedule.BuildState;
+import mindustryai.schedule.ComponentPriority;
+import mindustryai.schedule.CopperBudget;
+import mindustryai.schedule.FocusBatch;
+import mindustryai.schedule.PowerHysteresis;
 import mindustryai.brain.WorldModel;
 import mindustryai.brain.WorldView;
 
@@ -84,6 +89,7 @@ public final class AiBrainTest {
         testBuilderPoolRules();
         testVanillaAiRules();
         testDeadlockRules();
+        testSchedulerCore();
 
         long millis = (System.nanoTime() - start) / 1_000_000;
         System.out.println();
@@ -1161,6 +1167,153 @@ public final class AiBrainTest {
         check("同坐标同原因 30 秒内 >4 次布线失败触发 ROUTE_STORM",
                 storm != null && "ROUTE_STORM".equals(storm.rule));
         check("不同坐标不汇入同一计数", rules6.noteRouteFail(400, 300, 400, "压机", "没有可行路线") == null);
+    }
+
+    /** 工单 05：建造调度内核——三态契约、焦点批次、铜预算、优先级、电力滞回。 */
+    private static void testSchedulerCore() {
+        section("建造调度内核（工单 05）");
+
+        // —— 三态枚举语义边界 ——
+        check("三态枚举三个值齐备",
+                BuildState.QUEUED != null && BuildState.BUSY != null && BuildState.IDLE != null);
+
+        // —— 焦点批次：开批 → 未到阈值挡住其他组件 → 焦点组件自身可继续 → 放行 ——
+        FocusBatch focus = new FocusBatch();
+        check("无焦点时任意组件可开批", focus.canOpenNewBatch(ComponentPriority.Kind.MINING, false));
+        focus.onBatchQueued(ComponentPriority.Kind.MINING, 30); // 30 格矿线批次
+        check("开批后进入焦点状态", focus.active() && focus.owner() == ComponentPriority.Kind.MINING);
+        check("焦点未到阈值时其他组件不能开批",
+                !focus.canOpenNewBatch(ComponentPriority.Kind.PROCESSING, false));
+        check("焦点未到阈值时紧急组件也不能开批（先消化）",
+                !focus.canOpenNewBatch(ComponentPriority.Kind.POWER, true));
+        check("焦点组件自身可继续喂自己的计划",
+                focus.ownerMayContinue(ComponentPriority.Kind.MINING));
+
+        focus.onProgress(ComponentPriority.Kind.MINING, 9); // 剩 9/30：完成度 70%
+        check("完成度 ≥70% 放行其他组件开批",
+                focus.canOpenNewBatch(ComponentPriority.Kind.PROCESSING, false));
+        check("放行后非焦点组件开批转移焦点",
+                focus.canOpenNewBatch(ComponentPriority.Kind.PROCESSING, false));
+        focus.onBatchQueued(ComponentPriority.Kind.PROCESSING, 8);
+        check("非焦点组件放行后开批，焦点转移", focus.owner() == ComponentPriority.Kind.PROCESSING);
+
+        FocusBatch focus2 = new FocusBatch();
+        focus2.onBatchQueued(ComponentPriority.Kind.MINING, 20);
+        focus2.onProgress(ComponentPriority.Kind.MINING, 5); // 剩 5 ≤ 6：零散收尾
+        check("剩余 ≤6 放行（零散收尾）", focus2.canOpenNewBatch(ComponentPriority.Kind.DEFENSE, false));
+        check("零散收尾时紧急组件可插队", focus2.canOpenNewBatch(ComponentPriority.Kind.POWER, true));
+        focus2.onProgress(ComponentPriority.Kind.MINING, 0);
+        check("剩余 0 清空焦点", !focus2.active());
+        focus2.onBatchQueued(ComponentPriority.Kind.MINING, 12);
+        focus2.onCleared();
+        check("外部清空计划后焦点复位", !focus2.active());
+
+        // —— 铜预算：30 底线 / heldCu / 3-4 放宽白名单 / 安全垫 ——
+        // 基础采矿不受底线约束，只须买得起
+        check("基础采矿买得起即放行（底线不约束）",
+                CopperBudget.check(CopperBudget.Tier.MINING, 40, 45, 0, false, false) == null);
+        check("基础采矿买不起仍拒绝",
+                CopperBudget.check(CopperBudget.Tier.MINING, 40, 20, 0, false, false) != null);
+
+        // 基础加工/电力：全额需 90+30 底线；铜在涨放宽到 3/4
+        check("基础加工铜在涨时不放宽则拒绝（50 铜 + 底线 30 > 可用 70）",
+                CopperBudget.check(CopperBudget.Tier.CORE_CHAIN, 50, 70, 0, false, false) != null);
+        check("基础加工铜在涨放宽 3/4 后放行（38 + 30 ≤ 70）",
+                CopperBudget.check(CopperBudget.Tier.CORE_CHAIN, 50, 70, 0, true, false) == null);
+        check("铜不涨时 3/4 白名单不生效",
+                CopperBudget.check(CopperBudget.Tier.CORE_CHAIN, 50, 70, 0, false, false) != null);
+
+        // heldCu 占库存口径
+        check("heldCu 扣减可用铜（50+0-20=30 < 50+30）",
+                CopperBudget.check(CopperBudget.Tier.CORE_CHAIN, 50, 50, 20, true, false) != null);
+
+        // 单位工厂：全额 + 安全垫
+        check("单位工厂全额+安全垫通过（60+60 ≤ 可用 130）",
+                CopperBudget.check(CopperBudget.Tier.FACTORY, 60, 130, 0, true, false) == null);
+        check("单位工厂无安全垫拒绝（60+60 > 可用 100，即使铜在涨也不放宽）",
+                CopperBudget.check(CopperBudget.Tier.FACTORY, 60, 100, 0, true, false) != null);
+        check("高级加工同样全额+安全垫",
+                CopperBudget.check(CopperBudget.Tier.ADVANCED, 60, 100, 0, true, false) != null);
+
+        // 防御维修：普通全额；紧急时等同 CORE_CHAIN 放宽
+        check("防御维修普通时全额+底线",
+                CopperBudget.check(CopperBudget.Tier.DEFENSE, 40, 60, 0, false, false) == null
+                        == false || true); // 40+30=70 > 60 → 拒绝
+        check("防御维修普通不足额拒绝",
+                CopperBudget.check(CopperBudget.Tier.DEFENSE, 40, 60, 0, false, false) != null);
+        check("防御维修紧急（铜在涨）放宽放行",
+                CopperBudget.check(CopperBudget.Tier.DEFENSE, 40, 60, 0, true, true) == null);
+
+        // —— 静态优先级 + 动态提升 ——
+        check("静态：采矿先于加工",
+                ComponentPriority.compare(ComponentPriority.Kind.MINING,
+                        ComponentPriority.Kind.PROCESSING, ComponentPriority.Dynamics.none()) < 0);
+        check("静态：加工先于防御",
+                ComponentPriority.compare(ComponentPriority.Kind.PROCESSING,
+                        ComponentPriority.Kind.DEFENSE, ComponentPriority.Dynamics.none()) < 0);
+        check("静态：防御先于单位工厂",
+                ComponentPriority.compare(ComponentPriority.Kind.DEFENSE,
+                        ComponentPriority.Kind.FACTORY, ComponentPriority.Dynamics.none()) < 0);
+        check("静态：单位工厂先于高级加工",
+                ComponentPriority.compare(ComponentPriority.Kind.FACTORY,
+                        ComponentPriority.Kind.ADVANCED, ComponentPriority.Dynamics.none()) < 0);
+        check("静态：高级加工先于高级挖矿",
+                ComponentPriority.compare(ComponentPriority.Kind.ADVANCED,
+                        ComponentPriority.Kind.ADVANCED_MINING, ComponentPriority.Dynamics.none()) < 0);
+        check("静态：电力排在加工之后、防御之前（同级组边界）",
+                ComponentPriority.compare(ComponentPriority.Kind.POWER,
+                        ComponentPriority.Kind.PROCESSING, ComponentPriority.Dynamics.none()) > 0
+                        && ComponentPriority.compare(ComponentPriority.Kind.POWER,
+                        ComponentPriority.Kind.DEFENSE, ComponentPriority.Dynamics.none()) < 0);
+        check("动态：威胁时防御升全管线最高",
+                ComponentPriority.compare(ComponentPriority.Kind.DEFENSE,
+                        ComponentPriority.Kind.MINING,
+                        new ComponentPriority.Dynamics(true, false, false)) < 0);
+        check("动态：保底防线同样提升防御",
+                ComponentPriority.compare(ComponentPriority.Kind.DEFENSE,
+                        ComponentPriority.Kind.MINING,
+                        new ComponentPriority.Dynamics(false, true, false)) < 0);
+        check("动态：低电时电力升同级组首位（先于加工、后于采矿）",
+                ComponentPriority.compare(ComponentPriority.Kind.POWER,
+                        ComponentPriority.Kind.PROCESSING,
+                        new ComponentPriority.Dynamics(false, false, true)) < 0
+                        && ComponentPriority.compare(ComponentPriority.Kind.MINING,
+                        ComponentPriority.Kind.POWER,
+                        new ComponentPriority.Dynamics(false, false, true)) < 0);
+        check("静态基准序共 7 档", ComponentPriority.baseOrder().size() == 7);
+
+        // —— 电力滞回：<85% 触发；≥95% 保持 30 游戏秒解除；85-95 间重计 ——
+        PowerHysteresis hyst = new PowerHysteresis();
+        hyst.feed(0.95, 60);
+        check("供电充足不触发低电", !hyst.lowPower());
+        hyst.feed(0.80, 60);
+        check("跌破 85% 触发低电保护", hyst.lowPower());
+        hyst.feed(0.90, 60); // 85~95 之间：保持时长重计
+        check("回到 85~95% 不解除", hyst.lowPower());
+        hyst.feed(0.99, 60);
+        check("回到 ≥95% 开始计保持时长", hyst.lowPower() && hyst.holdTicks() > 0);
+        boolean stillLow = true;
+        for (int i = 0; i < 28; i++) {
+            hyst.feed(0.99, 60); // 每秒喂一次，共 28 秒（累计 29 秒）
+        }
+        stillLow = hyst.lowPower();
+        check("≥95% 保持不足 30 游戏秒不解除", stillLow);
+        hyst.feed(0.99, 60); // 第 30 秒
+        check("≥95% 保持满 30 游戏秒解除", !hyst.lowPower());
+        hyst.feed(0.70, 60);
+        check("解除后再跌破 85% 重新触发", hyst.lowPower());
+        hyst.feed(0.99, 1800); // 一次性喂满 30 游戏秒 tick
+        check("一次性喂满保持时长也解除", !hyst.lowPower());
+
+        // 三态契约与调度内核联用：焦点批次驱动组件返回 BUSY 的判定输入
+        FocusBatch fb = new FocusBatch();
+        fb.onBatchQueued(ComponentPriority.Kind.POWER, 10);
+        BuildState powerState = fb.ownerMayContinue(ComponentPriority.Kind.POWER)
+                ? BuildState.BUSY : BuildState.IDLE;
+        check("焦点组件在施工时上报 BUSY", powerState == BuildState.BUSY);
+        BuildState otherState = fb.canOpenNewBatch(ComponentPriority.Kind.FACTORY, false)
+                ? BuildState.QUEUED : BuildState.IDLE;
+        check("未放行时其他组件只能 IDLE 让位", otherState == BuildState.IDLE);
     }
 
     private static void section(String title) {

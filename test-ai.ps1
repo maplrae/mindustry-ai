@@ -114,6 +114,9 @@ $sources += Join-Path $root 'src\mindustryai\act\BuilderPoolRules.java'
 $sources += Join-Path $root 'src\mindustryai\role\VanillaAiRules.java'
 # 死锁判定纯状态机（不含游戏类型依赖）
 $sources += Join-Path $root 'src\mindustryai\server\DeadlockRules.java'
+# 建造调度内核（工单 05：三态/焦点批次/预算/优先级/电力滞回，不含游戏类型依赖）
+$sources += @(Get-ChildItem -Path (Join-Path $root 'src\mindustryai\schedule') -Filter *.java |
+    ForEach-Object { $_.FullName })
 # LLM 意图解析（Json / LlmIntent）是纯 Java，同样离线覆盖。
 $sources += @(Get-ChildItem -Path (Join-Path $root 'src\mindustryai\llm') -Filter *.java |
     ForEach-Object { $_.FullName })

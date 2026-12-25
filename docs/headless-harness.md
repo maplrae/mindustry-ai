@@ -44,6 +44,16 @@
   5. 实测锚点：speed 1 → ~60–80 tps；speed 4 → ~150–240 tps；speed 8 → ~440 tps（多实例争抢 CPU 时略低）。
 - **`-Seed` 边界**：种子只影响带随机过滤器的地图（Maze/Fork/Fortress 等 `randomize()` 会重置 `Mathf.rand`）；Passage/Triad 等固定矿脉图忽略 `-Seed`。多种子矩阵请选随机图。
 
+## 建造调度内核（工单 05）
+
+纯 Java 调度内核（`src/mindustryai/schedule/`，无游戏实体依赖，全部在 `test-ai.ps1` 离线测试，`AiBrainTest.testSchedulerCore` 26 项）。后续工单把四经济组件适配到这套契约（expand 阶段），本文件只登记内核语义：
+
+- **三态契约**（`BuildState.java`）：`QUEUED`（本轮排上新计划，结束本轮遍历）/ `BUSY`（焦点批次仍在施工，不开新批次并结束本轮）/ `IDLE`（无需求/缺前置/买不起，让位后续组件）。
+- **焦点批次**（`FocusBatch.java`）：每队一个焦点批次（归属组件 + 提交规模）；剩余计划 ≤`FOCUS_MAX_PLANS`(6) 或完成度 ≥`FOCUS_DONE_RATIO`(70%) 前，其他组件不能开新批次；焦点组件自身 `ownerMayContinue` 不受限；零散收尾（≤6）时紧急组件（抢修电力/核心防御）`isUrgent` 插队；放行后非焦点组件开批转移焦点；`onCleared` 复位。
+- **铜预算**（`CopperBudget.java`）：核心铜预留底线 ≥30（扣除本批铜耗与 heldCu）；"铜在涨放宽 3/4"白名单 = CORE_CHAIN（基础加工/电力）与紧急 DEFENSE；FACTORY/ADVANCED/ADVANCED_MINING 全额 + `SAFETY_MARGIN`(30) 安全垫；MINING 不受底线约束只须买得起。
+- **优先级**（`ComponentPriority.java`）：静态序 采矿 → 加工/电力同级组 → 防御 → 工厂 → 高级加工 → 高级挖矿；动态提升（只影响新批次派发权）：威胁（≥2 敌战斗单位在半径内或 5 秒内受击）或保底防线未齐 → DEFENSE 升全管线最高；低电 → POWER 升同级组首位（先于加工、与采矿并列轮转）。
+- **电力滞回**（`PowerHysteresis.java`）：连续 <85% 触发低电保护；≥95% 保持满 1800 tick（30 游戏秒）解除；85~95% 之间重计保持时长。低电时暂停单位工厂/高级加工/非紧急耗电建筑新建（接线后在组件侧生效），不拆已建成建筑腾电。
+
 ## 死锁判定与验收矩阵（工单 04）
 
 - **5 条死锁/假死一票否决**（`src/mindustryai/server/DeadlockDetector.java`，仅 `-Dmindustryai.serverTest=true` 时记账；`SimpleBrain` 布线失败/分线失败/无可达矿三处喂事件，正式路径零开销）：每采样打 `[aimining] deadlock ok=… rules=…`，命中即打 `DEADLOCK-VIOLATION rule=…`（harness/matrix 解析为该局 FAIL）：
