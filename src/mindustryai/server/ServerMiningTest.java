@@ -39,9 +39,16 @@ public final class ServerMiningTest {
     private static Team team;
     private static boolean started;
     private static boolean startFailed;
+    /** 工单 03：计时与采样按 Vars.state.tick（游戏 tick），不再看墙钟秒。 */
     private static long startedAt;
-    private static long nextSampleAt;
-    private static long lastSampleAt;
+    private static double startTick;
+    private static double nextSampleTick;
+    private static double lastSampleTick;
+    private static double durationTicks;
+    private static double sampleIntervalTicks;
+    private static float speedFactor = 1f;
+    /** 开局首帧之后重置起始 tick，避免把地图加载那一帧的超大 delta 计入计时。 */
+    private static boolean firstFrameAfterStart;
     private static int lastCopper;
     private static int lastLead;
     private static int lastCoal;
@@ -73,8 +80,19 @@ public final class ServerMiningTest {
             Mathf.rand.setSeed(seed);
             Log.info("[aimining] 固定随机种子 @", seed);
         }
+        // 工单 03：时长按 state.tick 计。显式 ticks 优先；没有时用 seconds（游戏秒）× 60 换算，
+        // 默认 180 秒 = 10,800 tick；30 游戏分钟 = 108,000 tick。
+        String ticksValue = System.getProperty("mindustryai.test.ticks", "").trim();
+        if (!ticksValue.isBlank()) {
+            durationTicks = Double.parseDouble(ticksValue);
+        } else {
+            durationTicks = Double.parseDouble(System.getProperty("mindustryai.test.seconds", "180")) * 60.0;
+        }
+        sampleIntervalTicks = Double.parseDouble(System.getProperty("mindustryai.test.sampleTicks", "1800"));
+        speedFactor = Math.max(1f, Float.parseFloat(System.getProperty("mindustryai.test.speed", "1")));
         Events.run(Trigger.update, ServerMiningTest::update);
-        Log.info("[aimining] 服务器采矿测试已安装（-Dmindustryai.serverTest=true）");
+        Log.info("[aimining] 服务器采矿测试已安装 ticks=@ sampleTicks=@ speed=@（-Dmindustryai.serverTest=true）",
+                durationTicks, sampleIntervalTicks, speedFactor);
     }
 
     private static void start() {
@@ -143,11 +161,16 @@ public final class ServerMiningTest {
             Log.info("[aimining] role mode=duel");
         }
 
-        // 注意：headless 下 Time.time 推进的是逻辑帧，不是真实秒；
-        // 测试时长和采样必须用墙钟，否则 2 秒真实时间就会跑完 120 “游戏秒”。
+        // 工单 03：按 state.tick 计时与采样（30 游戏分钟 = 108,000 tick）。
+        // 加速时同步把每帧 graphics delta 放大 speed 倍，state.tick 与 Time.delta 一起走，保持同步。
+        if (speedFactor > 1f) {
+            Vars.maxDeltaServer = Math.max(Vars.maxDeltaServer, speedFactor * 4f);
+        }
         startedAt = System.nanoTime();
-        lastSampleAt = startedAt;
-        nextSampleAt = startedAt + 30_000_000_000L;
+        startTick = Vars.state.tick;
+        lastSampleTick = startTick;
+        nextSampleTick = startTick + sampleIntervalTicks;
+        firstFrameAfterStart = true;
         lastCopper = 0;
         lastLead = 0;
         lastCoal = 0;
@@ -193,6 +216,20 @@ public final class ServerMiningTest {
             return;
         }
 
+        // 工单 03：请求的加速倍数同步到 graphics delta（Trigger.update 早于 Logic 的 state.tick 累加，
+        // 所以本帧 state.tick 与 Time.delta 都按 speed 倍前进，Tick 与逻辑保持同步）。
+        applySpeedPatch();
+
+        if (firstFrameAfterStart) {
+            // 地图加载那一帧的 delta 往往很大（一次加载几百毫秒），会把 tick 时钟一下推远；
+            // 从下一帧开始重新对齐计时基准。
+            firstFrameAfterStart = false;
+            startTick = Vars.state.tick;
+            lastSampleTick = startTick;
+            nextSampleTick = startTick + sampleIntervalTicks;
+            startedAt = System.nanoTime();
+        }
+
         if (isRoleMode()) {
             // 角色模式下由 RoleManager 统一调度（enemy/duel），不重复驱动 SimpleBrain。
             mindustryai.role.RoleManager.update();
@@ -203,16 +240,17 @@ public final class ServerMiningTest {
             Actuator.adoptBuilders(team);
         }
 
-        long now = System.nanoTime();
-        if (now >= nextSampleAt) {
+        // 工单 03：采样按 state.tick 判定。
+        double elapsedTicks = Vars.state.tick - startTick;
+        if (Vars.state.tick >= nextSampleTick) {
             sample("sample");
-            nextSampleAt = now + 30_000_000_000L;
+            nextSampleTick = Vars.state.tick + sampleIntervalTicks;
         }
 
-        // 角色验收：到指定秒数关闭角色，验证 disable 后按快照恢复（-RoleRestore）。
+        // 角色验收：到指定游戏秒数关闭角色，验证 disable 后按快照恢复（-RoleRestore）。
         if (isRoleMode() && !roleDisabled) {
             float disableAt = Float.parseFloat(System.getProperty("mindustryai.test.roleDisableAt", "0"));
-            if (disableAt > 0f && (now - startedAt) >= disableAt * 1_000_000_000L) {
+            if (disableAt > 0f && elapsedTicks >= disableAt * 60.0) {
                 roleDisabled = true;
                 Team enemyForLog = mindustryai.role.RoleManager.enemyTeam();
                 mindustryai.role.RoleManager.toggle("duel".equals(
@@ -248,11 +286,45 @@ public final class ServerMiningTest {
             }
         }
 
-        float duration = Float.parseFloat(System.getProperty("mindustryai.test.seconds", "180"));
-        if (now - startedAt >= duration * 1_000_000_000L) {
+        // 工单 03：到达目标 tick 后采样 final 并退出；done 标记同时给 tick 与墙钟信息。
+        if (elapsedTicks >= durationTicks) {
             sample("final");
-            Log.info("[aimining] done realSeconds=@", Math.round((now - startedAt) / 1e9));
+            double wallSeconds = (System.nanoTime() - startedAt) / 1e9;
+            Log.info("[aimining] done ticks=@ gameSeconds=@ wallSeconds=@ speed=@ tps=@",
+                    Math.round(elapsedTicks), Math.round(elapsedTicks / 60.0),
+                    Math.round(wallSeconds), speedFactor,
+                    wallSeconds > 0.01 ? Math.round(elapsedTicks / wallSeconds) : 0);
             System.exit(0);
+        }
+    }
+
+    /**
+     * 工单 03：服务端加速补丁。把 MockGraphics 的 deltaTime 按 speed 放大，
+     * 让 state.tick（Logic.update 读 graphics.getDeltaTime()*60）与 Time.delta
+     * （ServerControl 的 delta provider，也读 graphics.getDeltaTime()）同步放大。
+     */
+    private static void applySpeedPatch() {
+        if (speedFactor <= 1f || Core.graphics == null) {
+            return;
+        }
+        try {
+            java.lang.reflect.Field field = null;
+            for (Class<?> c = Core.graphics.getClass(); c != null && field == null; c = c.getSuperclass()) {
+                try {
+                    field = c.getDeclaredField("deltaTime");
+                } catch (NoSuchFieldException ignored) {
+                    // 继续向上找父类
+                }
+            }
+            if (field == null) {
+                return;
+            }
+            field.setAccessible(true);
+            // 上限 50ms：防止 GC/加载/多实例争抢时的超大帧被放大成跳秒。
+            float raw = Math.min(field.getFloat(Core.graphics), 0.05f);
+            field.setFloat(Core.graphics, raw * speedFactor);
+        } catch (Throwable ignored) {
+            // 加速补丁只是测试用；失败时仍按 1x 推进（tick 计时不受影响）。
         }
     }
 
@@ -378,18 +450,19 @@ public final class ServerMiningTest {
         int lead = snapshot.item(Items.lead);
         int coal = snapshot.item(Items.coal);
         int sand = snapshot.item(Items.sand);
-        // 开头那次采样没有上一个参照点，间隔太短算出来的速率没有意义，直接报 0。
-        float seconds = (System.nanoTime() - lastSampleAt) / 1e9f;
+        // 工单 03：时间、速率都用 state.tick 换算成游戏秒（不再用墙钟秒）。
+        double elapsedTicks = Vars.state.tick - startTick;
+        float seconds = (float) ((Vars.state.tick - lastSampleTick) / 60.0);
         boolean hasRate = !"start".equals(tag) && seconds >= 1f;
 
-        Log.info("[aimining] @ t=@s core cu=@ pb=@ coal=@ sand=@ silicon=@ graphite=@"
+        Log.info("[aimining] @ t=@s tick=@ core cu=@ pb=@ coal=@ sand=@ silicon=@ graphite=@"
                         + " rate cu=@/s pb=@/s coal=@/s sand=@/s"
                         + " drills mech=@ pneumatic=@ laser=@"
                         + " (cu=@ pb=@ coal=@ sand=@)"
                         + " plans=@ (belt=@ drill=@ other=@ first=@)"
                         + " belts=@ heldCu=@"
                         + " builders=@ [@] stage=@",
-                tag, Math.round((System.nanoTime() - startedAt) / 1e9),
+                tag, Math.round(elapsedTicks / 60.0), Math.round(elapsedTicks),
                 copper, lead, coal, sand, snapshot.item(Items.silicon),
                 snapshot.item(Items.graphite),
                 hasRate ? Math.round((copper - lastCopper) / seconds) : 0,
@@ -434,7 +507,7 @@ public final class ServerMiningTest {
         lastLead = lead;
         lastCoal = coal;
         lastSand = sand;
-        lastSampleAt = System.nanoTime();
+        lastSampleTick = Vars.state.tick;
     }
 
     private static boolean isRoleMode() {

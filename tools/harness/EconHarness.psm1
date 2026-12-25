@@ -1,0 +1,246 @@
+# 工单 03：无头经济跑局底座（可复用模块）。
+#
+# 提供：
+#   New-HarnessRunDir      创建独立临时目录（config/mods + config/maps）
+#   Get-FreeUdpPort        找一个空闲 TCP 端口给 server-release.jar 使用（避免抢 6567）
+#   Start-EconRunAsync     启动一个后台无头服务器实例（不阻塞）
+#   Wait-EconRun           等待并收集结果（done 标记 / 退出码 / 耗时 / 违规标记）
+#   Invoke-EconRun         同步跑一局（Start + Wait）
+#
+# 约定：
+#   - 每个实例有独立 config 目录与独立端口/日志，互不干扰；可同时跑 3–4 个实例。
+#   - 计时与采样由 ServerMiningTest 按 Vars.state.tick 完成（-Dmindustryai.test.ticks）。
+#   - 全程无图形窗口（官方 server-release.jar headless）。
+
+Set-StrictMode -Version Latest
+
+function Get-FreeTcpPort {
+    param([int]$Start = 17100, [int]$End = 27100)
+    $rand = New-Object System.Random
+    for ($i = 0; $i -lt 80; $i++) {
+        $port = $rand.Next($Start, $End)
+        $listener = $null
+        try {
+            $listener = [System.Net.Sockets.TcpListener]::new([System.Net.IPAddress]::Loopback, $port)
+            $listener.Start()
+            $listener.Stop()
+            return $port
+        } catch {
+            if ($listener) { try { $listener.Stop() } catch { } }
+        }
+    }
+    throw "找不到空闲端口（$Start-$End）"
+}
+
+function Resolve-HarnessModJar {
+    param([string]$ModJar = "")
+    if ($ModJar) {
+        if (-not (Test-Path $ModJar)) { throw "找不到 mod jar：$ModJar" }
+        return (Resolve-Path $ModJar).Path
+    }
+    $root = Split-Path -Parent (Split-Path -Parent $PSScriptRoot)
+    $jar = Get-ChildItem (Join-Path $root 'dist') -Filter 'mindustry-ai-*-desktop.jar' -ErrorAction SilentlyContinue |
+        Sort-Object LastWriteTime | Select-Object -Last 1
+    if ($null -eq $jar) { throw 'dist/ 里没有 mod jar，请先运行 .\build.ps1' }
+    return $jar.FullName
+}
+
+function New-HarnessRunDir {
+    param(
+        [Parameter(Mandatory = $true)][string]$ModJar,
+        [Parameter(Mandatory = $true)][string]$MapFile,
+        [string]$Label = 'run'
+    )
+    $safeLabel = ($Label -replace '[^A-Za-z0-9._-]', '_')
+    $dir = Join-Path $env:TEMP ("mindustry-ai-harness-{0}-{1}" -f $safeLabel, [guid]::NewGuid().ToString('N').Substring(0, 8))
+    New-Item -ItemType Directory -Force -Path (Join-Path $dir 'config\mods'), (Join-Path $dir 'config\maps') | Out-Null
+    Copy-Item $ModJar (Join-Path $dir "config\mods\$(Split-Path -Leaf $ModJar)") -Force
+    Copy-Item $MapFile (Join-Path $dir 'config\maps\') -Force
+    return $dir
+}
+
+function Start-EconRunAsync {
+    param(
+        [Parameter(Mandatory = $true)][string]$Map,
+        [Parameter(Mandatory = $true)][string]$MapFile,
+        [string]$Team = 'sharded',
+        [double]$Ticks = 108000,
+        [int]$Speed = 1,
+        [int]$BuildSpeed = 8,
+        [long]$Seed = -1,
+        [string]$Role = '',
+        [double]$RoleDisableAt = 0,
+        [switch]$NoCoreUnit,
+        [switch]$Dump,
+        [string]$ServerJar = 'D:\Downloads\server-release.jar',
+        [string]$ModJar = '',
+        [string]$LogDir = '',
+        [switch]$KeepDir,
+        [switch]$Clean
+    )
+    if (-not (Test-Path $ServerJar)) { throw "找不到服务器 jar：$ServerJar" }
+    if (-not (Test-Path $MapFile)) { throw "找不到地图文件：$MapFile" }
+
+    $serverJarFull = (Resolve-Path $ServerJar).Path
+    $mapFileFull = (Resolve-Path $MapFile).Path
+    $modJarFull = Resolve-HarnessModJar -ModJar $ModJar
+    # 每次随机取一个空闲端口（不从 6567 开始），并复核可用性。
+    $port = Get-FreeTcpPort
+    $tries = 0
+    while ($tries -lt 20) {
+        $l = $null
+        try {
+            $l = [System.Net.Sockets.TcpListener]::new([System.Net.IPAddress]::Loopback, $port)
+            $l.Start(); $l.Stop(); break
+        } catch {
+            if ($l) { try { $l.Stop() } catch { } }
+            $port = Get-FreeTcpPort
+            $tries++
+        }
+    }
+
+    $dir = New-HarnessRunDir -ModJar $modJarFull -MapFile $mapFileFull -Label $Map
+    $stdout = Join-Path $dir 'server.log'
+    $stderr = Join-Path $dir 'server.err.log'
+
+    $jvmArgs = @(
+        '-Dfile.encoding=UTF-8',
+        '-Dstdout.encoding=UTF-8',
+        '-Dstderr.encoding=UTF-8',
+        '-Dmindustryai.serverTest=true',
+        "-Dmindustryai.test.team=$Team",
+        "-Dmindustryai.test.ticks=$([int64]$Ticks)",
+        "-Dmindustryai.test.buildSpeed=$BuildSpeed",
+        "-Dmindustryai.test.dump=$($Dump.IsPresent.ToString().ToLower())",
+        "-Dmindustryai.test.coreUnit=$(( -not $NoCoreUnit).ToString().ToLower())"
+    )
+    if ($Speed -gt 1) { $jvmArgs += "-Dmindustryai.test.speed=$Speed" }
+    if ($Seed -ge 0) { $jvmArgs += "-Dmindustryai.test.seed=$Seed" }
+    if ($Role) { $jvmArgs += "-Dmindustryai.test.role=$Role" }
+    if ($RoleDisableAt -gt 0) { $jvmArgs += "-Dmindustryai.test.roleDisableAt=$RoleDisableAt" }
+
+    # 服务器启动命令：config port N,host Map survival —— 独立端口。
+    $serverArgs = @("config port $port,host $Map survival")
+
+    $java = 'java'
+    if ($env:JAVA_HOME) {
+        $candidate = Join-Path $env:JAVA_HOME 'bin\java.exe'
+        if (Test-Path $candidate) { $java = $candidate }
+    }
+
+    $argList = @()
+    $argList += $jvmArgs
+    $argList += @('-jar', $serverJarFull)
+    $argList += $serverArgs
+
+    $proc = Start-Process -FilePath $java -ArgumentList $argList -WorkingDirectory $dir `
+        -RedirectStandardOutput $stdout -RedirectStandardError $stderr -PassThru -WindowStyle Hidden
+
+    $expectedWall = [Math]::Ceiling(($Ticks / 60.0) / [Math]::Max(1, $Speed)) + 120
+    return [pscustomobject]@{
+        Map = $Map
+        MapFile = $mapFileFull
+        Team = $Team
+        Seed = $Seed
+        Ticks = $Ticks
+        Speed = $Speed
+        Port = $port
+        Dir = $dir
+        Log = $stdout
+        ErrLog = $stderr
+        Process = $proc
+        StartedAt = Get-Date
+        TimeoutSeconds = [int]$expectedWall
+        LogDir = $LogDir
+        KeepDir = [bool]$KeepDir
+        Clean = [bool]$Clean
+        Role = $Role
+    }
+}
+
+function Wait-EconRun {
+    param(
+        [Parameter(Mandatory = $true)]$Run,
+        [int]$PollSeconds = 2
+    )
+    $deadline = (Get-Date).AddSeconds($Run.TimeoutSeconds)
+    $timedOut = $false
+    while ($true) {
+        $p = $Run.Process
+        if ($p.HasExited) { break }
+        if ((Get-Date) -ge $deadline) {
+            $timedOut = $true
+            try { $p.Kill($true) } catch { try { $p.Kill() } catch { } }
+            break
+        }
+        Start-Sleep -Seconds $PollSeconds
+    }
+    $Run.Process.WaitForExit(5000) | Out-Null
+
+    $logText = ''
+    if (Test-Path $Run.Log) {
+        $logText = Get-Content -Raw -Path $Run.Log -ErrorAction SilentlyContinue
+        # 官方服务端日志带 ANSI 颜色码，匹配前先剥掉。
+        $logText = [regex]::Replace([string]$logText, "`e\[[0-9;]*m", '')
+    }
+    $errText = ''
+    if (Test-Path $Run.ErrLog) { $errText = Get-Content -Raw -Path $Run.ErrLog -ErrorAction SilentlyContinue }
+
+    $doneMatch = [regex]::Match($logText, '\[aimining\] done ticks=(\d+) gameSeconds=(\d+) wallSeconds=(\d+) speed=(\d+(?:\.\d+)?) tps=(\d+)')
+    $done = $doneMatch.Success
+    $ticksDone = if ($done) { [double]$doneMatch.Groups[1].Value } else { 0 }
+    $gameSeconds = if ($done) { [double]$doneMatch.Groups[2].Value } else { 0 }
+    $wallSeconds = if ($done) { [double]$doneMatch.Groups[3].Value } else { 0 }
+    $tps = if ($done) { [double]$doneMatch.Groups[5].Value } else { 0 }
+
+    $violations = @()
+    foreach ($marker in @('FAIR-BUILDER-VIOLATION', 'VANILLA-AI-VIOLATION', 'VANILLA-AI-RESTORE-VIOLATION')) {
+        if ($logText -match [regex]::Escape($marker)) { $violations += $marker }
+    }
+
+    # 如指定 LogDir：复制 server.log 与 err.log 归档（保留现场）。
+    $savedLog = $null
+    if ($Run.LogDir) {
+        New-Item -ItemType Directory -Force -Path $Run.LogDir | Out-Null
+        $name = "{0}-s{1}-p{2}.log" -f (($Run.Map -replace '[^A-Za-z0-9._-]', '_')), $Run.Seed, $Run.Port
+        $savedLog = Join-Path $Run.LogDir $name
+        if (Test-Path $Run.Log) { Copy-Item $Run.Log $savedLog -Force }
+        if (Test-Path $Run.ErrLog) { Copy-Item $Run.ErrLog ($savedLog + '.err') -Force }
+    }
+
+    $ok = $done -and ($violations.Count -eq 0) -and -not $timedOut
+    $result = [pscustomobject]@{
+        Map = $Run.Map
+        Team = $Run.Team
+        Seed = $Run.Seed
+        Port = $Run.Port
+        Dir = $Run.Dir
+        Log = $Run.Log
+        SavedLog = $savedLog
+        Done = $done
+        Ticks = $ticksDone
+        GameSeconds = $gameSeconds
+        WallSeconds = $wallSeconds
+        Tps = $tps
+        ExitCode = $Run.Process.ExitCode
+        TimedOut = $timedOut
+        Violations = ($violations -join ',')
+        Ok = $ok
+        HasEndMarker = $done
+    }
+
+    # 默认保留现场日志目录（便于查失败/对照）；-Clean 才在成功（且已归档日志或无需归档）时清理。
+    if ($Run.Clean -and -not $Run.KeepDir -and $ok -and (Test-Path $Run.Dir)) {
+        Remove-Item $Run.Dir -Recurse -Force -ErrorAction SilentlyContinue
+    }
+    return $result
+}
+
+function Invoke-EconRun {
+    param(
+        [Parameter(Mandatory = $true)]$Run
+    )
+    return (Wait-EconRun -Run $Run)
+}
+
+Export-ModuleMember -Function Get-FreeTcpPort, Resolve-HarnessModJar, New-HarnessRunDir, Start-EconRunAsync, Wait-EconRun, Invoke-EconRun

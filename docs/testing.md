@@ -94,4 +94,21 @@
   ```
 - **已知边界**：`TeamRule.prebuildAi`（实验开关，地图默认 false）不走 rtsAi/buildAi/aiCoreSpawn，工单 02 未强制关闭；若后续出现 AI 队无计划却用原版 schematic 自建，先查 `prebuildAi`。
 
+## 工单 03：无头经济跑局底座（tick 计时与端口隔离，2026-12-25）
+
+- **入口**：`.\harness-econ.ps1`（单局或多实例并行）。模块在 `tools/harness/EconHarness.psm1`：`Start-EconRunAsync` / `Wait-EconRun` / `Invoke-EconRun`。
+  ```powershell
+  # 单局：30 游戏分钟（108,000 tick），加速 8x（约 4 分钟墙钟）
+  .\harness-econ.ps1 -Map Passage -MapFile ".tools/Mindustry-git/core/assets/maps/default/passage.msav" -Seed 42 -Ticks 108000 -Speed 8
+  # 快速冒烟
+  .\harness-econ.ps1 -Map Passage -MapFile ".tools/Mindustry-git/core/assets/maps/default/passage.msav" -Seed 42 -Ticks 1800 -Speed 4
+  # 4 个实例并行（Spec: Map|MapFile|Seed[|Role][|Speed]），各自独立 config/端口/日志
+  .\harness-econ.ps1 -Spec "Passage|.tools/.../passage.msav|42","Maze|.tools/.../maze.msav|42","Fork|.tools/.../fork.msav|42","Fortress|.tools/.../fortress.msav|42" -Ticks 108000 -Speed 8 -Parallel 4
+  ```
+- **计时**：`ServerMiningTest` 不再用墙钟秒。系统属性 `-Dmindustryai.test.ticks`（显式 tick；没有时用 `-Dmindustryai.test.seconds × 60`，默认 180s = 10,800 tick）；采样间隔 `-Dmindustryai.test.sampleTicks`（默认 1800 = 30 游戏秒）。采样 `t=` 现在表示游戏秒（`tick/60`），同时打印 `tick=`；`done` 行改为 `done ticks=… gameSeconds=… wallSeconds=… speed=… tps=…`。
+- **加速**：`-Speed N` → `-Dmindustryai.test.speed=N`。每帧（Trigger.update，早于 Logic 的 state.tick 累加）把（MockGraphics 的）`deltaTime` 放大 N 倍（上限 50ms 防大帧跳秒），并把 `Vars.maxDeltaServer` 抬到 `max(4, 4N)`，使 `state.tick` 与 `Time.delta` 同步前进；`firstFrameAfterStart` 重置起始 tick，避免把地图加载帧的超大 delta 计入。实测 `-Ticks 1200 -Speed 4`：ticks≈1200、gameSeconds=20、wall≈5–8s。
+- **隔离**：每次运行独立临时目录（`%TEMP%\mindustry-ai-harness-<Map>-<guid>`，含 `config/mods`、`config/maps` 副本）、随机空闲端口（`config port N,host Map survival`，不用 6567）、独立 `server.log`/`server.err.log` 与独立数据目录；`-LogDir` 归档 `server.log`（和 `.err`）到该目录。默认保留现场目录，`-Clean` 成功时清理；失败一律保留。实测 4 实例并行：4/4 `ok=True done=True exit=0`，端口/日志互不干扰。
+- **`server-test.ps1`**：保留旧单局入口，改为 `-Seconds` 游戏秒（`ticks=Seconds*60`）+ 自动避开 6567 端口。
+- 全程官方 `server-release.jar`，无图形窗口；测试代码只在 `ServerMiningTest`（`-Dmindustryai.serverTest=true` 门控）内生效。
+
 ---

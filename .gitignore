@@ -11,3 +11,7 @@ Thumbs.db
 
 # 临时记录（本地用，不提交）
 tmp-next-steps.md
+
+# 无头跑局日志（工单 03 harness，可随时复跑）
+reports/harness/
+reports/harness-*/

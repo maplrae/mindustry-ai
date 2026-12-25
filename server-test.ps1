@@ -48,14 +48,14 @@ Copy-Item $mapFile "$dir\config\maps\" -Force
 
 Write-Host "服务器：$serverJar"
 Write-Host "地图：$Map（$mapFile）"
-Write-Host "队伍：$Team，测试时长：${Seconds}s，建造倍速：$BuildSpeed，种子：$(if($Seed -ge 0){ $Seed }else{ '随机' })"
+Write-Host "队伍：$Team，测试时长：${Seconds} 游戏秒（$($Seconds * 60) tick），建造倍速：$BuildSpeed，种子：$(if($Seed -ge 0){ $Seed }else{ '随机' })"
 
 # 随机图的矿脉每次加载都不一样；-Seed N 固定 Mathf.rand 让同一张图复现同一份矿脉。
 $jvmArgs = @(
     "-Dfile.encoding=UTF-8",
     "-Dmindustryai.serverTest=true",
     "-Dmindustryai.test.team=$Team",
-    "-Dmindustryai.test.seconds=$Seconds",
+    "-Dmindustryai.test.ticks=$($Seconds * 60)",
     "-Dmindustryai.test.buildSpeed=$BuildSpeed",
     "-Dmindustryai.test.dump=$($Dump.IsPresent.ToString().ToLower())"
 )
@@ -70,9 +70,22 @@ if($RoleDisableAt -gt 0){ $jvmArgs += "-Dmindustryai.test.roleDisableAt=$RoleDis
 
 # 服务器的数据目录固定是「当前工作目录/config」，所以必须在临时目录里启动，
 # 否则它会去读项目根目录下的 config，找不到地图和 mod。
+# 工单 03：每次用独立端口（避免 6567 冲突）；时长按 state.tick 计（Seconds × 60 tick）。
+$port = 6567
+$portListener = $null
+try {
+    $candidates = @(6567, 6568, 6569, 6570, 6571, 6572, 6573, 6574, 6575, 6576)
+    foreach ($candidate in $candidates) {
+        try {
+            $portListener = [System.Net.Sockets.TcpListener]::new([System.Net.IPAddress]::Loopback, $candidate)
+            $portListener.Start(); $portListener.Stop(); $port = $candidate; break
+        } catch { if ($portListener) { try { $portListener.Stop() } catch { } } }
+    }
+} catch { }
+$serverArgs = "config port $port,host $Map survival"
 Push-Location $dir
 try{
-    & java @jvmArgs -jar $serverJar "host $Map survival" *> "$dir\server.log"
+    & java @jvmArgs -jar $serverJar $serverArgs *> "$dir\server.log"
     $exit = $LASTEXITCODE
 }finally{
     Pop-Location
