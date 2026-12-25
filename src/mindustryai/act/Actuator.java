@@ -127,9 +127,6 @@ public final class Actuator {
         rounds.keySet().retainAll(current);
 
         for (Unit unit : builders) {
-            if (!(unit.controller() instanceof BuilderAI)) {
-                continue;
-            }
             for (int i = unit.plans.size - 1; i >= 0; i--) {
                 BuildPlan plan = unit.plans.get(i);
                 if (plan.breaking || plan.block == null || underConstruction(plan.x, plan.y, plan.block)) {
@@ -185,7 +182,14 @@ public final class Actuator {
             return;
         }
 
-        Seq<Unit> builders = builders(team);
+        // 只给已经接管为 BuilderAI 的工程单位派计划；未接管的可指挥核心/工厂单位
+        // 由 adoptBuilders 在下一次调度前接管，避免把它们的旧计划算进已占工地。
+        Seq<Unit> builders = new Seq<>();
+        for (Unit unit : builders(team)) {
+            if (unit.controller() instanceof BuilderAI) {
+                builders.add(unit);
+            }
+        }
         if (builders.isEmpty()) {
             return;
         }
@@ -199,9 +203,6 @@ public final class Actuator {
         }
 
         for (Unit unit : builders) {
-            if (!(unit.controller() instanceof BuilderAI)) {
-                continue;
-            }
             // 只给空闲 builder 派新计划；缺料的计划先留在队列里，等矿线产出。
             if (unit.plans.size > 0) {
                 continue;
