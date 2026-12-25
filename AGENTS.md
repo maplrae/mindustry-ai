@@ -6,7 +6,7 @@ Mindustry v8（build 160.8，桌面端）Java mod，源码在 `src/mindustryai/`
 
 - `README.md`：入口（目标、五种角色、版本表、快速开始、文档索引）。
 - `docs/roadmap.md`：版本规划与各版本验收目标；`docs/architecture.md`：技术架构。
-- `docs/building.md`：构建/安装/多版本命令；`docs/testing.md`：测试清单。
+- `docs/building.md`：构建/安装/多版本命令；`docs/testing.md`：测试清单；`docs/headless-harness.md`：无头跑局底座（时间机制/死锁判定/矩阵，改无头计时前先读）。
 - `docs/player-parity.md`：AI 能力边界、`/ai` 配置指令与参考项目取舍。
 - `docs/roles.md`：五种角色的目标与边界（工单 02 后双方托管是否关闭原版 AI 看这里）；`docs/hud.md`：主面板/调试面板（`Crux RTS AI` 按钮已改为只读状态）。
 - `CHANGELOG.md`：每个版本实际改了什么。
@@ -81,7 +81,8 @@ Mindustry v8（build 160.8，桌面端）Java mod，源码在 `src/mindustryai/`
   - ticket 02 完成（`b507f51` + `f5485bb`）：本 mod 接管的队伍（AI 敌人、双方托管两队、无头验收）强制 `rtsAi=false, buildAi=false, aiCoreSpawn=false`；`RoleManager.enforceVanillaAiOff` + 纯 Java `VanillaAiRules`（`Snapshot` / 按 teamId 的 `Book`）；`enable` 先存快照后关闭，`disable`/`cycleEnemyTeam`/`reset`/`reattachAfterLoad` 按快照恢复（无快照保持关闭）；调试面板 `M0Tests.toggleCruxRts` 改为只读。
 - 公平红线：正式玩法不使用免费资源、不瞬间完成建筑；AI 建造必须走 `TeamData.plans` + `BuilderAI` 工程单位；`test-ai.ps1` 的 `FAIR GUARD` 静态拦截正式路径 `.spawn(`、`ensureBuilders(` 及 `rtsAi/buildAi/aiCoreSpawn = true`。
 - 阶段现状：`MINING_ONLY=true`、`MILITARY_ENABLED=false` 仍是编译期常量（0.6.11 临时状态）；ticket 06 会把它们改成运行时开关与预设。
-- 无头测试：`.\server-test.ps1 -Map Passage -MapFile ".tools/Mindustry-git/core/assets/maps/default/passage.msav" -Seed 42 -Seconds 40`（`-Seconds` 为游戏秒＝×60 tick）会打印 `fair-builders ... ok=true` 与 `vanilla-ai-off ok=true violations=0 teams=sharded(false,false,false) crux(false,false,false)`；`-Role enemy|duel` 驱动正常 `RoleManager`，`-RoleDisableAt <游戏秒>` 关闭角色验证快照恢复（详见 `docs/testing.md`）。Passage 自带 sharded + crux 两个核心（Testing Grounds 只有 sharded，角色验收别用它）。
-  - ticket 03 完成：无头跑局底座 `tools/harness/EconHarness.psm1` + `harness-econ.ps1`（`-Ticks` 默认 108000=30 游戏分钟、`-Speed` 同步放大 graphics delta 让 `state.tick` 与 `Time.delta` 同速、`-Parallel`/`-Spec` 并行、独立临时目录+随机空闲端口+独立日志）。`mindustryai.test.*` 属性权威清单、时间机制事实与 `-Seed` 边界都在 `docs/testing.md`「工单 03」小节——改无头计时/加速前先读那里。
-  - ticket 04 完成：5 条死锁/假死一票否决（`server/DeadlockDetector.java`，`DEADLOCK-VIOLATION` 即该局 FAIL；`SimpleBrain` 布线失败/分线失败/无可达矿喂事件）+ Canyon 降级专项 + 验收矩阵 `test-server-matrix.ps1`（`-Suite economy|canyon|custom`，JSON/文本报告，失败保留现场）。判定细节见 `docs/testing.md`「工单 04」。
+- 无头测试：`.\server-test.ps1 -Map Passage -MapFile ".tools/Mindustry-git/core/assets/maps/default/passage.msav" -Seed 42 -Seconds 40`（`-Seconds` 为游戏秒＝×60 tick）会打印 `fair-builders ... ok=true` 与 `vanilla-ai-off ok=true violations=0 teams=sharded(false,false,false) crux(false,false,false)`；`-Role enemy|duel` 驱动正常 `RoleManager`，`-RoleDisableAt <游戏秒>` 关闭角色验证快照恢复。Passage 自带 sharded + crux 两个核心（Testing Grounds 只有 sharded，角色验收别用它）。
+  - ticket 03 完成：无头跑局底座 `tools/harness/EconHarness.psm1` + `harness-econ.ps1`（`-Ticks` 默认 108000=30 游戏分钟、`-Speed` 同步放大 graphics delta 让 `state.tick` 与 `Time.delta` 同速、`-Parallel`/`-Spec` 并行、独立临时目录+随机空闲端口+独立日志）。
+  - ticket 04 完成：5 条死锁/假死一票否决（`server/DeadlockDetector.java` + 纯状态机 `server/DeadlockRules.java`，`DEADLOCK-VIOLATION` 即该局 FAIL；`SimpleBrain` 布线失败/分线失败/无可达矿喂事件）+ Canyon 降级专项 + 验收矩阵 `test-server-matrix.ps1`（`-Suite economy|canyon|custom`，JSON/文本报告，失败保留现场）。
+  - **无头底座的单一事实来源是 `docs/headless-harness.md`**（`mindustryai.test.*` 属性表、时间机制、死锁判定细节、`-Seed` 边界）——改无头计时/加速/判定前先读那里，本文件不再复述参数。
 

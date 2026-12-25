@@ -1,0 +1,52 @@
+# CODING_STANDARDS — 评审 agent 用的仓库规则
+
+> 实现阶段不读本文件；评审阶段（code-review）以本文件为准。
+> 机械可检的规则已做成 `test-ai.ps1` 里的静态守卫（FAIR GUARD / PS PARSE GUARD），
+> 这里只放守卫替代不了的判断题与守卫本身的出处。
+
+## 静态守卫（已自动化，评审时不必重复人查）
+
+| 守卫 | 位置 | 拦截内容 |
+|---|---|---|
+| `FAIR GUARD` | `test-ai.ps1` | 正式路径（`act/ai/role/observe/order/llm/nn/freebuild/sim/server`）出现 `.spawn(`（白名单：`Actuator.spawnDebugBuilder` 内部一行）、`ensureBuilders(`、`rtsAi/buildAi/aiCoreSpawn = true` |
+| `PS PARSE GUARD` | `test-ai.ps1` | 任意 `*.ps1`/`*.psm1` 在 PowerShell 5.1 解析失败（含中文无 BOM） |
+| `String.format` 守卫 | `test-ai.ps1`（FAIR GUARD 内） | 正式路径 `String.format(...)` 格式串里混 arc `@` 占位符（会抛 `IllegalFormatConversionException`，工单 04 实录） |
+
+## 判断题（评审时逐条过）
+
+### 1. 一票否决判定器必须先有离线测试（工单 04 硬规矩）
+任何"判定器/守门员"类逻辑（死锁检测、验收门禁、三态返回判定）在接上无头跑局**之前**，
+窗口/阈值状态机必须抽成无游戏类型依赖的纯类（参照 `server/DeadlockRules.java`），
+输入全部为基本类型、可注入 tick 与快照，并在 `tools/ai-test/AiBrainTest.java` 覆盖：
+每个规则的触发路径 + 豁免路径 + "前一帧正常/本帧异常"的窗口语义。
+反例（工单 04 实录）：规则①每帧清窗变成死代码、规则③ format 串混 `@` 命中即抛异常——
+4/5 条规则首次提交时是坏的，靠整轮无头矩阵才能发现，代价极高。
+
+### 2. 并行 runner 脚本的 per-run 判定取自完成对象
+runner 脚本（`harness-econ.ps1`、`test-server-matrix.ps1`）里，完成回调/逐局判定/上报
+必须取自完成的 handle 或结果对象（`$h.Tag` / `$res`），不得引用外层枚举变量 `$r`
+——`$r` 在并行等待循环里是最后一次 dequeue 的残留值（工单 04 实录：Canyon 门禁
+误挂到所有局）。
+
+### 3. 测试钩子的每帧工作必须有节拍
+无头测试钩子（`server/` 包，`Trigger.update` 每帧被调）里的扫描类工作
+（全建筑遍历等）必须节流到固定节拍（60 tick）或 Interval；每帧全量扫描
+是性能回归也是"窗口被每帧清零"类 bug 的温床。
+
+### 4. 日志格式是 Java ↔ PowerShell 的隐式契约
+`[aimining]` 采样/done 行的格式串（Java）与解析正则（`test-server-matrix.ps1`、
+`EconHarness.psm1`）必须同步改；评审看到任何一边改动而另一边没动时必须标记。
+解析正则禁止对精确时刻（如 `t=600s`）硬编码——加速下采样触发点会过冲，用区间。
+
+### 5. 门禁与报告字段要分层
+跑批报告（`test-server-matrix.ps1`）里，"该局 FAIL" 只能由**已实现的门**触发；
+未实现/部分近似口径（如 Canyon 石墨"累计产出"用 final 库存近似）必须在
+`docs/headless-harness.md` 标注为已知近似，不得在报告里伪装成完整口径。
+
+### 6. 文档优先级：spec 原文 > 票面 > docs
+工单完成后，对 spec 原文逐条 diff 票面与 docs 措辞（工单 04 实录：docs 把
+spec 的"铜/铅/煤"丢成了"铜/煤"）。口径近似必须在两处都显式标注。
+
+### 7. 测试布景的放置与门控（AGENTS.md 同款，评审复核）
+布景只允许在 `src/mindustryai/server/`（无头）或 `src/mindustryai/debug/`（调试面板），
+须系统属性门控并注明"测试布景"；正式包不得直接 `create`/`add` 单位。

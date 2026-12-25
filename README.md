@@ -94,6 +94,7 @@ Mindustry v8（build 160.8，桌面端）Java mod。把 AI 真正接到游戏里
 | [docs/architecture.md](docs/architecture.md) | 技术架构与数据流 |
 | [docs/building.md](docs/building.md) | 构建、安装、多版本管理与版本号规则 |
 | [docs/testing.md](docs/testing.md) | 离线测试与游戏内冒烟检查清单 |
+| [docs/headless-harness.md](docs/headless-harness.md) | 无头跑局底座：时间机制、死锁判定、验收矩阵（单一事实来源） |
 | [docs/hud.md](docs/hud.md) | M0 调试面板与 M1/M3 主面板 |
 | [docs/limitations.md](docs/limitations.md) | 边界与已知限制 |
 | [docs/player-parity.md](docs/player-parity.md) | AI 能做什么、不能做什么，命令与参考项目取舍 |

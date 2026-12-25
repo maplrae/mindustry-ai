@@ -55,6 +55,11 @@ function Invoke-FairGuard {
                 if($line -match '(rtsAi|buildAi|aiCoreSpawn)\s*=\s*true\b'){
                     $bad += "${rel}:$($i + 1): $($line.Trim())"
                 }
+                # 工单 04 复盘：String.format 里混 arc Log 的 @ 占位符会让 %d 吃到 String
+                # 参数，命中判定时抛 IllegalFormatConversionException 炸掉无头局。
+                if($line -match 'String\.format\(' -and $line -match '"[^"]*\b@\b[^"]*"'){
+                    $bad += "${rel}:$($i + 1): $($line.Trim())"
+                }
             }
         }
     }
@@ -107,6 +112,8 @@ $sources += @(Get-ChildItem -Path (Join-Path $root 'src\mindustryai\order') -Fil
 $sources += Join-Path $root 'src\mindustryai\act\BuilderPoolRules.java'
 # 接管队伍的原版 AI 规则不变量（不含游戏类型依赖）
 $sources += Join-Path $root 'src\mindustryai\role\VanillaAiRules.java'
+# 死锁判定纯状态机（不含游戏类型依赖）
+$sources += Join-Path $root 'src\mindustryai\server\DeadlockRules.java'
 # LLM 意图解析（Json / LlmIntent）是纯 Java，同样离线覆盖。
 $sources += @(Get-ChildItem -Path (Join-Path $root 'src\mindustryai\llm') -Filter *.java |
     ForEach-Object { $_.FullName })

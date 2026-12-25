@@ -12,6 +12,7 @@ import mindustryai.brain.TinyNetwork;
 import mindustryai.brain.UnitPathfinder;
 import mindustryai.act.BuilderPoolRules;
 import mindustryai.role.VanillaAiRules;
+import mindustryai.server.DeadlockRules;
 import mindustryai.brain.WorldModel;
 import mindustryai.brain.WorldView;
 
@@ -82,6 +83,7 @@ public final class AiBrainTest {
         testWorldModel();
         testBuilderPoolRules();
         testVanillaAiRules();
+        testDeadlockRules();
 
         long millis = (System.nanoTime() - start) / 1_000_000;
         System.out.println();
@@ -1038,6 +1040,127 @@ public final class AiBrainTest {
                 VanillaAiRules.isDisabled(VanillaAiRules.restoreRtsAi(off),
                         VanillaAiRules.restoreBuildAi(off),
                         VanillaAiRules.restoreAiCoreSpawn(off)));
+    }
+
+    /** 工单 04：死锁判定纯状态机——窗口语义、空签名守卫、拆了再建记账、入流节拍。 */
+    private static void testDeadlockRules() {
+        section("死锁判定状态机（工单 04）");
+
+        // —— ORE_STARVED：窗口不再被每帧清零（评审 H1），豁免窗口与触发 ——
+        DeadlockRules rules = new DeadlockRules();
+        List<DeadlockRules.Violation> none = rules.feed(
+                DeadlockRules.ORE_STARVE_AFTER - 60, // 10 分钟前 1 秒：豁免窗口内
+                new int[]{0, 0, 0, 0}, new int[]{4, 2, 4, 2}, "", 0, "-",
+                new java.util.ArrayList<>(), 0, new java.util.ArrayList<>(), 22);
+        check("豁免窗口内铜贴 0 不触发", none.isEmpty());
+
+        // 10 分钟后：库存 <5、有钻机、入流 0 —— 持续喂 91 秒应触发 ORE_STARVED
+        int[] stocks = {0, 30, 30, 30};
+        int[] drills = {4, 2, 4, 2};
+        double tick = DeadlockRules.ORE_STARVE_AFTER;
+        boolean fired = false;
+        for (int i = 0; i < 95; i++) {
+            List<DeadlockRules.Violation> r = rules.feed(tick, stocks, drills, "", 0, "-",
+                    new java.util.ArrayList<>(), 0, new java.util.ArrayList<>(), 22);
+            if (!r.isEmpty()) {
+                fired = r.stream().anyMatch(v -> "ORE_STARVED".equals(v.rule));
+                break;
+            }
+            tick += 60; // 每次喂 1 游戏秒
+        }
+        check("铜枯竭（库存 0 有钻机入流 0）90 秒后触发 ORE_STARVED", fired);
+
+        // 恢复入流（库存回升）后不继续触发
+        int[] recovered = {50, 30, 30, 30};
+        List<DeadlockRules.Violation> after = rules.feed(tick + 60, recovered, drills, "", 0, "-",
+                new java.util.ArrayList<>(), 0, new java.util.ArrayList<>(), 22);
+        check("库存恢复后不再触发 ORE_STARVED", after.isEmpty());
+
+        // —— PLAN_STALLED：空签名不开窗（评审 H 边界）——
+        DeadlockRules rules2 = new DeadlockRules();
+        for (double t = 60; t <= DeadlockRules.PLAN_STALL_TICKS + 120; t += 60) {
+            rules2.feed(t, new int[]{30, 30, 30, 30}, new int[]{4, 2, 4, 2}, "", 0, "-",
+                    new java.util.ArrayList<>(), 0, new java.util.ArrayList<>(), 22);
+        }
+        check("空签名（无计划）不开 PLAN_STALLED 窗口", rules2.violations().stream()
+                .noneMatch(v -> "PLAN_STALLED".equals(v.rule)));
+
+        // 签名不变 181 秒 → 触发；签名一变就重置
+        DeadlockRules rules3 = new DeadlockRules();
+        String sig = DeadlockRules.planSignature(java.util.Arrays.asList("10,20:5"));
+        boolean planFired = false;
+        double t3 = 60;
+        for (int i = 0; i < 185; i++) {
+            List<DeadlockRules.Violation> r = rules3.feed(t3, new int[]{30, 30, 30, 30},
+                    new int[]{4, 2, 4, 2}, sig, 1, "conveyor@10,20",
+                    new java.util.ArrayList<>(), 0, new java.util.ArrayList<>(), 22);
+            if (r.stream().anyMatch(v -> "PLAN_STALLED".equals(v.rule))) {
+                planFired = true;
+                break;
+            }
+            t3 += 60;
+        }
+        check("计划签名不变 180 秒触发 PLAN_STALLED", planFired);
+        List<DeadlockRules.Violation> reset = rules3.feed(t3 + 60, new int[]{30, 30, 30, 30},
+                new int[]{4, 2, 4, 2},
+                DeadlockRules.planSignature(java.util.Arrays.asList("10,20:5", "11,20:5")),
+                2, "conveyor@10,20", new java.util.ArrayList<>(), 0,
+                new java.util.ArrayList<>(), 22);
+        check("签名一变 PLAN_STALLED 计时重置", reset.isEmpty());
+
+        // —— PRESS_FULL：满仓 91 秒触发（含格式参数类型正确性——此前混 arc @ 会抛异常）——
+        DeadlockRules rules4 = new DeadlockRules();
+        List<long[]> presses = new java.util.ArrayList<>();
+        presses.add(new long[]{12345L, 10}); // 石墨满仓 10
+        boolean pressFired = false;
+        double t4 = 60;
+        for (int i = 0; i < 95; i++) {
+            List<DeadlockRules.Violation> r = rules4.feed(t4, new int[]{30, 30, 30, 30},
+                    new int[]{4, 2, 4, 2}, "", 0, "-", presses, 10,
+                    new java.util.ArrayList<>(), 22);
+            if (r.stream().anyMatch(v -> "PRESS_FULL".equals(v.rule))) {
+                pressFired = true;
+                break;
+            }
+            t4 += 60;
+        }
+        check("压机满仓且核心石墨<50 持续 90 秒触发 PRESS_FULL", pressFired);
+
+        // —— BUILD_LOOP：拆了再建同类型也记账（评审 H6）——
+        DeadlockRules rules5 = new DeadlockRules();
+        java.util.List<double[]> withBelt = new java.util.ArrayList<>();
+        withBelt.add(new double[]{777L, 22, 2}); // pos=777 传送带 rot=2
+        java.util.List<double[]> empty = new java.util.ArrayList<>();
+        java.util.List<double[]> withBeltAgain = new java.util.ArrayList<>();
+        withBeltAgain.add(new double[]{777L, 22, 2});
+        double t5 = 60;
+        // 反复：有带 → 拆（消失）→ 再建同类型，共 7 个来回
+        for (int i = 0; i < 7; i++) {
+            rules5.feed(t5, new int[]{30, 30, 30, 30}, new int[]{4, 2, 4, 2}, "", 0, "-",
+                    new java.util.ArrayList<>(), 0, withBelt, 22);
+            t5 += 60;
+            rules5.feed(t5, new int[]{30, 30, 30, 30}, new int[]{4, 2, 4, 2}, "", 0, "-",
+                    new java.util.ArrayList<>(), 0, empty, 22);
+            t5 += 60;
+            rules5.feed(t5, new int[]{30, 30, 30, 30}, new int[]{4, 2, 4, 2}, "", 0, "-",
+                    new java.util.ArrayList<>(), 0, withBeltAgain, 22);
+            t5 += 60;
+        }
+        check("同格拆了再建传送带 6 次触发 BUILD_LOOP（>5 次方向/拆建限制）",
+                rules5.violations().stream().anyMatch(v -> "BUILD_LOOP".equals(v.rule)));
+
+        // —— ROUTE_STORM：同坐标同原因 30 秒内 >4 次 ——
+        DeadlockRules rules6 = new DeadlockRules();
+        DeadlockRules.Violation storm = null;
+        for (int i = 0; i < 6; i++) {
+            DeadlockRules.Violation v = rules6.noteRouteFail(60 * i + 1, 100, 200, "压机", "没有可行路线");
+            if (v != null) {
+                storm = v;
+            }
+        }
+        check("同坐标同原因 30 秒内 >4 次布线失败触发 ROUTE_STORM",
+                storm != null && "ROUTE_STORM".equals(storm.rule));
+        check("不同坐标不汇入同一计数", rules6.noteRouteFail(400, 300, 400, "压机", "没有可行路线") == null);
     }
 
     private static void section(String title) {

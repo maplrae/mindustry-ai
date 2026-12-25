@@ -1,0 +1,63 @@
+# 无头跑局底座（harness）
+
+> 无头经济跑局、时间机制、死锁判定与验收矩阵的单一事实来源。改无头计时/加速/判定前先读这里。
+
+[← 返回 README](../README.md) · 测试冒烟清单见 [testing.md](testing.md)
+
+## 跑局底座与时间机制（工单 03）
+
+- **入口**：`.\harness-econ.ps1`（单局或多实例并行）。模块在 `tools/harness/EconHarness.psm1`：`Start-EconRunAsync` / `Wait-EconRun` / `Invoke-EconRun`。
+  ```powershell
+  # 单局：30 游戏分钟（108,000 tick），加速 8x（约 4 分钟墙钟）
+  .\harness-econ.ps1 -Map Passage -MapFile ".tools/Mindustry-git/core/assets/maps/default/passage.msav" -Seed 42 -Ticks 108000 -Speed 8
+  # 快速冒烟
+  .\harness-econ.ps1 -Map Passage -MapFile ".tools/Mindustry-git/core/assets/maps/default/passage.msav" -Seed 42 -Ticks 1800 -Speed 4
+  # 4 个实例并行（Spec: Map|MapFile|Seed[|Role][|Speed]），各自独立 config/端口/日志
+  .\harness-econ.ps1 -Spec "Passage|.tools/.../passage.msav|42","Maze|.tools/.../maze.msav|42","Fork|.tools/.../fork.msav|42","Fortress|.tools/.../fortress.msav|42" -Ticks 108000 -Speed 8 -Parallel 4
+  ```
+- **计时**：`ServerMiningTest` 不再用墙钟秒。`mindustryai.test.*` 系统属性权威清单（代码里只核对这张表）：
+  | 属性 | 含义 | 默认 | 设置入口 |
+  |---|---|---|---|
+  | `mindustryai.serverTest` | 测试钩子总开关 | false | `install()` 门控 |
+  | `mindustryai.test.ticks` | 局时长（tick）；缺省回落 `seconds×60` | 10800（180 游戏秒） | harness `-Ticks` / server-test `-Seconds` |
+  | `mindustryai.test.seconds` | 旧口径：游戏秒 ×60 换算 tick | 180 | server-test `-Seconds` |
+  | `mindustryai.test.sampleTicks` | 采样间隔（tick） | 1800（30 游戏秒） | 暂无 CLI |
+  | `mindustryai.test.speed` | 加速倍率（同步放大 graphics delta） | 1 | harness `-Speed` |
+  | `mindustryai.test.team` | 受测队伍名 | sharded | `-Team` |
+  | `mindustryai.test.buildSpeed` | `buildSpeedMultiplier`（真实扣料，只是施工快） | 8 | `-BuildSpeed` |
+  | `mindustryai.test.seed` | 固定 `Mathf.rand`（仅随机矿脉图有效，见下） | - | `-Seed` |
+  | `mindustryai.test.coreUnit` | 是否预置核心原生 Beta 布景 | true | `-NoCoreUnit` 关 |
+  | `mindustryai.test.role` | enemy/duel 角色验收模式 | - | `-Role` |
+  | `mindustryai.test.roleDisableAt` | N 游戏秒后关角色（验证快照恢复） | 0 | `-RoleDisableAt` |
+  | `mindustryai.test.dump` | final 时 dump 传送带 | false | `-Dump` |
+  采样 `t=` 表示游戏秒（`tick/60`），同时打印 `tick=`；`done` 行为 `done ticks=… gameSeconds=… wallSeconds=… speed=… tps=…`。
+- **加速**：`-Speed N` → `-Dmindustryai.test.speed=N`。每帧（Trigger.update，早于 Logic 的 state.tick 累加）把（MockGraphics 的）`deltaTime` 放大 N 倍（上限 50ms 防大帧跳秒），并把 `Vars.maxDeltaServer` 抬到 `max(4, 4N)`，使 `state.tick` 与 `Time.delta` 同步前进；`firstFrameAfterStart` 重置起始 tick，避免把地图加载帧的超大 delta 计入。实测 `-Ticks 1200 -Speed 4`：ticks≈1200、gameSeconds=20、wall≈5–8s。
+- **隔离**：每次运行独立临时目录（`%TEMP%\mindustry-ai-harness-<Map>-<guid>`，含 `config/mods`、`config/maps` 副本）、随机空闲端口（`config port N,host Map survival`，不用 6567）、独立 `server.log`/`server.err.log` 与独立数据目录；`-LogDir` 归档 `server.log`（和 `.err`）到该目录。默认保留现场目录，`-Clean` 成功时清理；失败一律保留。实测 4 实例并行：4/4 `ok=True done=True exit=0`，端口/日志互不干扰。
+- **`server-test.ps1`**：保留旧单局入口，改为 `-Seconds` 游戏秒（`ticks=Seconds*60`）+ 自动避开 6567 端口。
+- 全程官方 `server-release.jar`，无图形窗口；测试代码只在 `ServerMiningTest`（`-Dmindustryai.serverTest=true` 门控）内生效。
+- **单测**：`tools/harness/EconHarness.Tests.ps1`（由 `test-ai.ps1` 调用，13 项）覆盖 done 正则解析、ANSI 剥离、违规标记识别、缺 done/缺日志兜底、端口探测——纯函数，不启动 java。
+- **时间机制权威事实**（改无头计时/加速前先读这里，不要再反编译）：
+  1. `Logic.update`（`.tools/Mindustry-git/core/src/mindustry/core/Logic.java:509/527-528`）：每帧先 `Events.fire(Trigger.update)`（本 mod 测试钩子在这里跑，早于计时累加），再 `state.tick += Core.graphics.getDeltaTime() * 60f`（`state.tick` 是 double，tick 口径 = 60/游戏秒）。
+  2. `ServerControl.java:197`：`Time.setDeltaProvider(() -> min(graphics.getDeltaTime()*60, Vars.maxDeltaServer))` —— 游戏实体/`Interval` 用 `Time.delta`，与 `state.tick` 读同一个 `MockGraphics.deltaTime` 字段（包可见，只能反射改；`HeadlessApplication.mainLoop` 顺序为 `listeners.update()` → `graphics.updateTime()`，所以本帧改的 delta 本帧生效、下帧被 updateTime 重置，不会叠加）。
+  3. `HeadlessApplication` 有 `renderInterval`（默认 16.6ms sleep）；**缩小它不加速 tick**（tick 仍按真实墙钟 ×60），要加速只能放大 deltaTime（`Vars.maxDeltaServer` 是 public static，需要同步抬到 `max(4, 4N)`）。
+  4. 地图加载那一帧 delta 很大（几百毫秒），会把 tick 一次推远 —— `firstFrameAfterStart` 在下一帧重置 `startTick` 基准。
+  5. 实测锚点：speed 1 → ~60–80 tps；speed 4 → ~150–240 tps；speed 8 → ~440 tps（多实例争抢 CPU 时略低）。
+- **`-Seed` 边界**：种子只影响带随机过滤器的地图（Maze/Fork/Fortress 等 `randomize()` 会重置 `Mathf.rand`）；Passage/Triad 等固定矿脉图忽略 `-Seed`。多种子矩阵请选随机图。
+
+## 死锁判定与验收矩阵（工单 04）
+
+- **5 条死锁/假死一票否决**（`src/mindustryai/server/DeadlockDetector.java`，仅 `-Dmindustryai.serverTest=true` 时记账；`SimpleBrain` 布线失败/分线失败/无可达矿三处喂事件，正式路径零开销）：每采样打 `[aimining] deadlock ok=… rules=…`，命中即打 `DEADLOCK-VIOLATION rule=…`（harness/matrix 解析为该局 FAIL）：
+  1. `ORE_STARVED`：tick≥36,000（10 游戏分钟）后某四矿核心库存 <5 且入流 <0.05/s 持续 5,400 tick（90 游戏秒），且该矿钻机 ≥1；前 3 分钟铜贴 0 豁免（窗口本身在 10 分钟后才启动）。
+  2. `PLAN_STALLED`：`TeamData.plans` 非空且排序签名（x,y:block 去序）连续 10,800 tick（180 游戏秒）不变。
+  3. `PRESS_FULL`：任一压机石墨 ≥9/10 且核心石墨 <50 持续 5,400 tick。
+  4. `ROUTE_STORM`：同 team+坐标+失败原因 1,800 tick（30 游戏秒）内 >4 次。
+  5. `BUILD_LOOP`：同格建筑类型 10 游戏分钟窗口变更 >3 次（传送带方向变更 >5 次）。
+  判定精度依赖采样/扫描间隔：矩阵跑批用 `-SampleTicks 300`（5 游戏秒）；检测器内部扫描每 60 tick 一次。
+- **Canyon 降级专项**：`.\test-server-matrix.ps1 -Suite canyon`。判定 = 不卡队列（PLAN_STALLED 不命中）+ 有 `no-reachable-ore` 告警（Canyon 全图无沙，实测命中 `item=sand`）+ 第 10 分钟铜/煤钻机 ≥1 + 累计石墨 ≥20（或窑炉落成兜底口径）。
+- **验收矩阵**：`.\test-server-matrix.ps1 -Suite economy`（Passage/Maze/Fork/Fortress/Triad × 种子 42/7/2026 = 15 局 **+ Canyon 1 局**，共 16 局；`-NoCanyonInEconomy` 可去掉 Canyon）；`-Suite custom -Maps Passage,Maze -SeedSet 42` 自选子集。参数：`-Ticks 108000`、`-Speed 8`（约 4.5 分钟墙钟/局）、`-BuildSpeed 8|1`（发布前必须 1x 全跑）、`-Parallel 4`、`-SampleTicks 300`（接线到 `-Dmindustryai.test.sampleTicks`，死锁窗口判定精度 5 游戏秒）、`-ReportDir`。输出 `reports/matrix/<ts>/report.json`（逐局 PASS/FAIL、失败原因、死锁规则、日志/现场路径、第 10 分钟钻机、final 库存）与 `summary.txt`。
+- **Canyon 门槛口径**：铜/**铅**/煤第 10 分钟钻机 ≥1（锚定 `drills(...)` 组，避免匹配核心库存）；「累计石墨 ≥20」在无头局没有累计产出口径，近似为 final 核心库存 ≥20 或窑炉落成兜底（已知近似，评审记录）。
+- **实现备忘（评审修复）**：死锁判定统一在 60-tick 节拍跑（ORE_STARVED 的入流按相邻扫描库存差，不在每帧清窗）；PLAN_STALLED 空签名（plans 全 null-block）不开窗；PRESS_FULL 格式串不再混 arc `@` 占位符；BUILD_LOOP 快照含「拆毁空格」标记，拆了再建同类型也记账；每局 JVM `-Xmx1g`（规格 §无头驱动器）。
+- **失败现场**：harness 默认保留 `%TEMP%\mindustry-ai-harness-*` 目录，报告 `Dir` 字段即路径；矩阵汇总列出失败原因与现场路径。
+- 实测：`-Suite custom -Maps Passage,Maze -SeedSet 42 -Ticks 1800 -Speed 8 -Parallel 2` 2/2 PASS（`deadlock ok=true rules=-`）；Canyon 专项 5 游戏秒冒烟按预期 FAIL 在「未到 10 分钟钻机门槛 + 石墨未累计」（机制正确，正式验收用 108,000 tick 跑满）。
+
+---
