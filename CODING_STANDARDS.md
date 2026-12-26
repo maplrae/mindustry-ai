@@ -62,3 +62,16 @@ spec 的"铜/铅/煤"丢成了"铜/煤"）。口径近似必须在两处都显�
 ### 7. 测试布景的放置与门控（AGENTS.md 同款，评审复核）
 布景只允许在 `src/mindustryai/server/`（无头）或 `src/mindustryai/debug/`（调试面板），
 须系统属性门控并注明"测试布景"；正式包不得直接 `create`/`add` 单位。
+
+### 8. 新增 public 符号必须有生产调用点或明确删除标记
+工单内新增的 public 方法/字段/常量，必须在同一张票内有生产调用点，或注释写明
+"票 N 使用、何时删除"。只有测试在用的模型是死模型——离线测试会覆盖与生产并行的
+另一份实现，给出虚假的覆盖信心（工单 06 实录：`BuildPreset.State` 曾只被测试使用，
+`ModSettings` 自己重写了一套；`EconomyModules.componentEnabled/entries`、`legacyPipeline()`
+曾零调用）。评审时 grep 新 public 符号的调用点。
+
+### 9. 阶段表这类"编号 ↔ 语义"的映射必须同表存放
+阶段编号（如 0..60）与它的名字/组件归属分处两个文件时，调整顺序不会让编译失败，
+只会悄悄错位（工单 06 实录：stage 47/48 被误归 `UNIT_FACTORY`，注释写成 26 个
+实际 24 个军事阶段）。做法：把名字与归属放在同一张纯 Java 表（`StageGates.NAMES`
++ `componentFor`），数量从表长派生，并加一条离线断言核对长度与空项。

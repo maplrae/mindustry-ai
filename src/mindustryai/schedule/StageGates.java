@@ -3,18 +3,45 @@ package mindustryai.schedule;
 import java.util.function.Predicate;
 
 /**
- * 工单 06：旧 61 阶段表（SimpleBrain.STAGE_NAMES）→ 建造组件的映射（纯 Java，可离线测试）。
+ * 工单 06：旧 61 阶段表（阶段名 + 所属建造组件）的单一事实来源（纯 Java，可离线测试）。
  *
+ * 阶段名与组件归属写在同一张表里：改阶段表必须同步改这里（两张表分处两文件曾错位过：
+ * 票 06 评审抓到 stage 47/48 被误归 UNIT_FACTORY、注释写成 26 个军事阶段）。
  * 用途：关闭某个组件时，阶段表跳过对应阶段（等同返回 IDLE 让位），继续跑其余阶段；
  * 24 个军事阶段按 DEFENSE / UNIT_FACTORY 细分（旧 stage 10..60 的 24 个军事阶段已核对无遗漏）。
  * 票 07 会把非军事旧阶段包进 LegacyStageAdapter；票 24 删除整个阶段表。
  */
 public final class StageGates {
 
-    /** STAGE_NAMES 的长度（61）。 */
-    public static final int STAGE_COUNT = 61;
+    /** 阶段名表（索引 = stage）。改这里必须同步改下面的 componentFor。 */
+    public static final String[] NAMES = {
+            "铜矿线", "铅矿线", "石墨压机", "压机煤线",
+            "硅熔炉", "熔炉沙线", "熔炉煤线", "燃烧发电机",
+            "发电机煤线", "电网节点", "地面工厂", "工厂铅线", "工厂硅线",
+            "散射炮+双管", "炮塔弹药线",
+            "第二发电机", "电网扩展", "维修器", "分矿", "扩建核心", "分矿矿线",
+            "电力扩容", "空军工厂", "空军硅线",
+            "T2 重构器", "重构器硅线", "重构器石墨线", "电弧炮",
+            "第二铜线", "第二铅线", "第二石墨压机", "压机煤线2",
+            "第二硅熔炉", "熔炉沙线2", "熔炉煤线2",
+            "玻璃窑炉", "窑炉沙线", "窑炉铅线", "窑炉出料",
+            "水泵", "蒸汽发电机", "蒸汽发电机煤线", "水管",
+            "电池组", "前推电网", "前线电弧炮群", "钛矿线",
+            "双管炮", "双管弹药线", "第二地面工厂", "地面工厂补给",
+            "第二空军工厂", "空军工厂补给", "多钻头（铜铅）", "多钻头（煤沙）",
+            "气动钻机", "第二 T2 重构器", "第二重构器补给",
+            "太阳能", "Lancer 炮塔", "前线防御墙"
+    };
+
+    /** 阶段数（从 NAMES 派生，避免两处数字漂移）。 */
+    public static final int STAGE_COUNT = NAMES.length;
 
     private StageGates() {
+    }
+
+    /** 阶段名（越界返回「维护」，与 SimpleBrain.stageName 一致）。 */
+    public static String name(int stage) {
+        return stage >= 0 && stage < NAMES.length ? NAMES[stage] : "维护";
     }
 
     /**

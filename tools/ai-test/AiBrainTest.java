@@ -1469,6 +1469,21 @@ public final class AiBrainTest {
         check("load/export 保留其他组件默认", restored.enabled(BuildPreset.ComponentId.DEFENSE)
                 && !restored.enabled(BuildPreset.ComponentId.UNIT_FACTORY));
 
+        // —— 阶段名表与组件映射同表（StageGates.NAMES 单一事实来源）——
+        check("StageGates 阶段数 = 61 且名字表长度一致",
+                mindustryai.schedule.StageGates.STAGE_COUNT == 61
+                        && mindustryai.schedule.StageGates.NAMES.length == 61);
+        int unnamed = 0;
+        for (String n : mindustryai.schedule.StageGates.NAMES) {
+            if (n == null || n.isBlank()) {
+                unnamed++;
+            }
+        }
+        check("阶段名表无空项", unnamed == 0);
+        check("越界阶段名回落到「维护」",
+                "维护".equals(mindustryai.schedule.StageGates.name(
+                        mindustryai.schedule.StageGates.STAGE_COUNT)));
+
         // —— 旧编译期行为等价性：默认 full-military 比 economy-only 多工厂/防御 ——
         check("full-military 的军事组件多于 economy-only",
                 BuildPreset.components(BuildPreset.Preset.FULL_MILITARY).size()

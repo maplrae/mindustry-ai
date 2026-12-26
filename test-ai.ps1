@@ -60,6 +60,11 @@ function Invoke-FairGuard {
                 if($line -match 'String\.format\(' -and $line -match '"[^"]*\b@\b[^"]*"'){
                     $bad += "${rel}:$($i + 1): $($line.Trim())"
                 }
+                # 工单 06 复盘：建造行为只看运行时开关/预设，不能再读编译期常量
+                # （ModSettings 里只留 @Deprecated 只读兼容字段；热路径引用即 FAIL）。
+                if($line -match 'ModSettings\.(MINING_ONLY|MILITARY_ENABLED|PROCESSING_ENABLED|POWER_ENABLED|KILN_ENABLED)\b'){
+                    $bad += "${rel}:$($i + 1): $($line.Trim())"
+                }
             }
         }
     }
@@ -68,7 +73,7 @@ function Invoke-FairGuard {
         $bad | ForEach-Object { [Console]::WriteLine("  $_") }
         exit 1
     }
-    [Console]::WriteLine("FAIR GUARD PASS：正式路径无 UnitType.spawn / ensureBuilders / 打开原版 AI 调用")
+    [Console]::WriteLine("FAIR GUARD PASS：正式路径无 UnitType.spawn / ensureBuilders / 打开原版 AI / 读编译期老开关")
 }
 
 # PowerShell 5.1 兼容守卫：仓库所有 *.ps1/*.psm1 必须能在 powershell.exe 5.1 下被解析。
@@ -149,7 +154,8 @@ $sources += Join-Path $root 'tools\ai-test\AiBrainTest.java'
 $sources += Join-Path $root 'tools\ai-test\NnV2Test.java'
 
 [Console]::WriteLine("Compile $($sources.Count) sources -> build/ai-test")
-& $javac -encoding UTF-8 -d $outputDir $sources
+# 固定英文诊断：中文 locale 下 javac 的错误输出在管道里会乱码，抓错误更费往返。
+& $javac "-J-Duser.language=en" -encoding UTF-8 -d $outputDir $sources
 if($LASTEXITCODE -ne 0){
     [Console]::WriteLine("Compile failed, exit code $LASTEXITCODE")
     exit $LASTEXITCODE

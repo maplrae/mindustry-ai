@@ -39,10 +39,10 @@
 - **指挥页**：编队 1–4、四种姿态、队形（横线/楔形/纵队/无）、集结/进攻/防守/跟随/移动/采矿/维修/取消；快捷键 `1–4` 选编队。
 - **LLM 页**：开关、endpoint/model/key 设置（也可用环境变量 `MINDUSTRY_AI_LLM_KEY`）、自动建议开关、采纳/拒绝按钮。
 - **动作指令**：`/ai attack|defend|follow|mine|repair|rally|retreat|cancel|status`，`/ai stance <激进|均衡|保守|经济>`，`/ai formation <横线|楔形|纵队|无>`，均有中文别名。
-- **配置指令**：`/ai miners N`、`/ai army N`、`/ai builders N`、`/ai build on|off`、`/ai attack on|off`、`/ai expand on|off`、`/ai mode output|efficiency`（也接受中文键与 `开|关`、`产量|效率`）。
+- **配置指令**（完整表见 [player-parity.md](player-parity.md)）：`/ai build on|off`、`/ai attack on|off`、`/ai expand on|off`、`/ai miners N`、`/ai army N`、`/ai builders N`、`/ai mode output|efficiency`、`/ai preset <economy-only|industrial|full-military|legacy-0.6>`、`/ai component <id> on|off`、`/ai nn on|off`（也接受中文键与 `开|关`）。
 - **LLM 对话**：`/llm 自然语言`、`/llm history`、`/llm reject`、`/llm reset`。
 
-> 0.6.4 起为纯挖矿阶段：面板仍保留四个页签，但军队/防御逻辑暂停，状态行会显示“军队/防御：已暂停（专注挖矿）”。
+> 0.6.4 起曾为纯挖矿阶段（军队/防御暂停）。票 06 起改为运行时预设：设置页可切换 `economy-only` / `industrial` / `full-military` / `legacy-0.6`，逐个开关 7 个建造组件，并在状态行显示预设；命令见 [player-parity.md](player-parity.md)（命令清单的唯一事实来源）。
 
 完整的能做什么/不能做什么见 [player-parity.md](player-parity.md)。
 

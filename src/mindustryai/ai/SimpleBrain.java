@@ -227,24 +227,8 @@ public final class SimpleBrain {
     /** 前线防御墙目标数量，中段留门给己方地面单位出入。 */
     private static final int WALL_TARGET = 10;
 
-    private static final String[] STAGE_NAMES = {
-            "铜矿线", "铅矿线", "石墨压机", "压机煤线",
-            "硅熔炉", "熔炉沙线", "熔炉煤线", "燃烧发电机",
-            "发电机煤线", "电网节点", "地面工厂", "工厂铅线", "工厂硅线",
-            "散射炮+双管", "炮塔弹药线",
-            "第二发电机", "电网扩展", "维修器", "分矿", "扩建核心", "分矿矿线",
-            "电力扩容", "空军工厂", "空军硅线",
-            "T2 重构器", "重构器硅线", "重构器石墨线", "电弧炮",
-            "第二铜线", "第二铅线", "第二石墨压机", "压机煤线2",
-            "第二硅熔炉", "熔炉沙线2", "熔炉煤线2",
-            "玻璃窑炉", "窑炉沙线", "窑炉铅线", "窑炉出料",
-            "水泵", "蒸汽发电机", "蒸汽发电机煤线", "水管",
-            "电池组", "前推电网", "前线电弧炮群", "钛矿线",
-            "双管炮", "双管弹药线", "第二地面工厂", "地面工厂补给",
-            "第二空军工厂", "空军工厂补给", "多钻头（铜铅）", "多钻头（煤沙）",
-            "气动钻机", "第二 T2 重构器", "第二重构器补给",
-            "太阳能", "Lancer 炮塔", "前线防御墙"
-    };
+    /** 阶段名表与组件归属的单一事实来源在 StageGates（纯 Java，可离线测试）。 */
+    private static final String[] STAGE_NAMES = mindustryai.schedule.StageGates.NAMES;
 
     // 静态工作区：update() 时由当前队伍的状态换入，所有建造逻辑仍然只写这些字段。
     private static int stage;
@@ -400,7 +384,7 @@ public final class SimpleBrain {
     public static String stageName(Team team) {
         TeamState state = states.get(team);
         int index = state == null ? 0 : state.stage;
-        return index >= STAGE_NAMES.length ? "维护" : STAGE_NAMES[index];
+        return index >= mindustryai.schedule.StageGates.STAGE_COUNT ? "维护" : STAGE_NAMES[index];
     }
 
     /** 当前经济状态机阶段（启动/经济/工业/军事/扩张/维持）。 */
@@ -427,7 +411,7 @@ public final class SimpleBrain {
 
     public static boolean completed(Team team) {
         TeamState state = states.get(team);
-        return state != null && state.stage >= STAGE_NAMES.length;
+        return state != null && state.stage >= mindustryai.schedule.StageGates.STAGE_COUNT;
     }
 
     /** 每 20 tick 推进一次建造阶段，允许一次批量下单，不再“建一个停一下”。 */
@@ -468,7 +452,7 @@ public final class SimpleBrain {
         peakCores = Math.max(peakCores, team.cores().size);
 
         // 显式状态机：阶段表每推进一格就重新算一次大阶段，切换时记日志。
-        Phase nextPhase = Phase.of(stage, STAGE_NAMES.length);
+        Phase nextPhase = Phase.of(stage, mindustryai.schedule.StageGates.STAGE_COUNT);
         if(nextPhase != phase){
             Log.info("[mindustry-ai] @ 经济状态：@ -> @", team.name, phase.title, nextPhase.title);
             JsonlLog.event("phase-change", "team", team.name, "from", phase.title,
@@ -533,7 +517,7 @@ public final class SimpleBrain {
             }
         }
 
-        if(stage >= STAGE_NAMES.length){
+        if(stage >= mindustryai.schedule.StageGates.STAGE_COUNT){
             // 维护期经济交给组件（挖矿/加工/发电/窑炉），阶段表只管军事和扩张。
             // 这样 MINING_ONLY=false 时也是同一套经济逻辑，不再是两套代码。
             EconomyModules.update(team, snapshot.core);

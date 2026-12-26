@@ -78,8 +78,8 @@ if (-not $ReportDir) {
 }
 New-Item -ItemType Directory -Force -Path $ReportDir | Out-Null
 
-Write-Host ("矩阵：{0} 局（{1}），tick={2} speed={3}x buildSpeed={4} sampleTicks={5}" -f `
-        $runs.Count, $Suite, $Ticks, $Speed, $BuildSpeed, $SampleTicks)
+Write-Host ("矩阵：{0} 局（{1}），preset={2} tick={3} speed={4}x buildSpeed={5} sampleTicks={6}" -f `
+        $runs.Count, $Suite, $(if($Preset){$Preset}else{'默认'}), $Ticks, $Speed, $BuildSpeed, $SampleTicks)
 Write-Host ("报告目录：{0}" -f $ReportDir)
 
 # 从日志提取关键行（ANSI 已剥离）
@@ -221,6 +221,7 @@ $results | Format-Table -AutoSize Map, Seed, Ok, Done, Ticks, GameSeconds, WallS
 # 结构化 JSON 报告（含失败原因、日志路径、tick、库存摘要）
 $report = [pscustomobject]@{
     Suite = $Suite
+    Preset = $Preset
     GeneratedAt = (Get-Date -Format 'yyyy-MM-dd HH:mm:ss')
     Ticks = $Ticks
     Speed = $Speed
@@ -239,8 +240,8 @@ $summaryLines = @()
 foreach ($r in $results) {
     $verdict = 'FAIL'
     if ($r.Ok) { $verdict = 'PASS' }
-    $summaryLines += ("{0} seed={1} {2} done={3} ticks={4} game={5}s drills10={6} final=[{7}] reasons=[{8}] log={9}" -f `
-            $r.Map, $r.Seed, $verdict, $r.Done, $r.Ticks, $r.GameSeconds,
+    $summaryLines += ("{0} seed={1} preset={2} {3} done={4} ticks={5} game={6}s drills10={7} final=[{8}] reasons=[{9}] log={10}" -f `
+            $r.Map, $r.Seed, $Preset, $verdict, $r.Done, $r.Ticks, $r.GameSeconds,
             $r.Drills10min, $r.FinalResources, $r.Reasons, $r.Log)
 }
 $summaryLines | Set-Content -Path (Join-Path $ReportDir 'summary.txt') -Encoding UTF8
