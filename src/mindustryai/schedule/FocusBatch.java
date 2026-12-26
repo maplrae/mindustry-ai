@@ -17,10 +17,10 @@ public final class FocusBatch {
     public static final double FOCUS_DONE_RATIO = 0.70;
     /**
      * 工单 08：单批规模上限，单位是**建筑数**（不含传送带计划）。
-     * 命名里的 PLANS 指"批次"而非队列计划：一条 40 格矿线 = 1 建筑 + 40 传送带计划，
-     * 按队列计划数算会把整条线截断；带长由 affordableLine 与回本判断约束（见上）。
+     * 一条 40 格矿线 = 1 建筑 + 40 传送带计划，按队列计划数算会把整条线截断；
+     * 带长由 affordableLine 与回本判断约束（见上）。
      */
-    public static final int FOCUS_MAX_BATCH_PLANS = 6;
+    public static final int FOCUS_MAX_BATCH_BUILDINGS = 6;
 
     /** 当前焦点归属组件（null = 无焦点批次）。 */
     private ComponentPriority.Kind owner;
@@ -266,6 +266,6 @@ public final class FocusBatch {
             // 焦点组件继续补齐自己批次内的断点：不受单批上限限制。
             return true;
         }
-        return batchBuilds <= FOCUS_MAX_BATCH_PLANS;
+        return batchBuilds <= FOCUS_MAX_BATCH_BUILDINGS;
     }
 }

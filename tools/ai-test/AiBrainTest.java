@@ -96,6 +96,7 @@ public final class AiBrainTest {
         testLegacyStagePlan();
 
         long millis = (System.nanoTime() - start) / 1_000_000;
+        endSection();
         System.out.println();
         System.out.println("结果：通过 " + passed + "，失败 " + failed + "，耗时 " + millis + " ms");
 
@@ -1859,9 +1860,26 @@ public final class AiBrainTest {
         }
     }
 
+    /** 当前分节标题（section 结束时打印该节用例数，票面数字直接可抄——复盘 08）。 */
+    private static String currentSection;
+    /** 当前分节开始的用例序号。 */
+    private static int sectionStartPassed;
+
     private static void section(String title) {
+        endSection();
+        currentSection = title;
+        sectionStartPassed = passed;
         System.out.println();
         System.out.println("[" + title + "]");
+    }
+
+    /** 打印刚结束分节的用例数（格式：`[标题] (N)`，票面写"N 项"时照抄）。 */
+    private static void endSection() {
+        if(currentSection == null){
+            return;
+        }
+        System.out.println("[" + currentSection + "] (" + (passed - sectionStartPassed) + " 项)");
+        currentSection = null;
     }
 
     private static void check(String name, boolean condition) {

@@ -140,9 +140,9 @@ public final class LegacyStageAdapter implements EconomyComponent {
             SimpleBrain.advanceLegacyStage();
             return BuildState.QUEUED;
         }
-        // 本轮没有排上任何计划（阶段在等自己的工地完工）：按契约返回 IDLE 让位，
-        // 不能拿"队列非空"冒充 QUEUED——那会让管线误判"本轮有推进"并清空 stuckTicks。
-        return team.data().plans.isEmpty() ? BuildState.IDLE : BuildState.QUEUED;
+        // 本轮没有排上任何计划（阶段在等自己的工地完工）：按契约返回 IDLE 让位。
+        // "队列非空"不能冒充 QUEUED——那会让管线误判"本轮有推进"并清空 stuckTicks。
+        return BuildState.IDLE;
     }
 
     /**

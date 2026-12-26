@@ -30,6 +30,10 @@ Mindustry v8（build 160.8，桌面端）Java mod，源码在 `src/mindustryai/`
 .\harness-econ.ps1 -Map Passage -MapFile ".tools/Mindustry-git/core/assets/maps/default/passage.msav" -Seed 42 -Ticks 108000 -Speed 8
 .\harness-econ.ps1 -Spec "Map1|path1.msav|42","Map2|path2.msav|42" -Ticks 108000 -Speed 8 -Parallel 4
 
+# 经济基线冒烟（复盘 08）：改 ai/ 管线或 SimpleBrain 采矿路径后必跑（~90s）；
+# 与 docs/baseline-econ.md 对比钻机/传送带/终局队列/死锁判定，回归即 FAIL
+.\smoke-econ.ps1            # -UpdateBaseline 更新基线（提交说明须写明行为变化原因）
+
 # 经济验收矩阵（5 图 × 3 种子 + Canyon 降级专项；死锁一票否决 + JSON/文本报告）
 .\test-server-matrix.ps1 -Suite economy -Speed 8 -Parallel 4
 .\test-server-matrix.ps1 -Suite canyon -Speed 8

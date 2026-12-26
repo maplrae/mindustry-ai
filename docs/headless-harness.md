@@ -70,7 +70,7 @@
   - `mayQueue(kind, pendingPlans, urgent)`：没有在途计划 → 任何组件可开批；焦点组件自己 → 可继续补齐自己批次内的断点；焦点批次剩 ≤6（`FOCUS_MAX_PLANS`）或完成度 ≥70%（`FOCUS_DONE_RATIO`）→ 放行；紧急组件可插队；否则让位。
   - **剩余量口径**：焦点批次登记自己排出的计划坐标（`notePlan`/`countPending`），每轮按"还在队列里的**本批次**计划数"同步 `remaining`（`SimpleBrain.planStillQueued`）——用总队列长度同步会把别人的计划算进来，`remaining` 虚高、永远到不了放行阈值，闸门形同虚设。
   - `noteQueued(kind, before, after)`：同一组件继续排 → 规模并入增量；别的组件排 → 焦点转移，规模 = **本轮新排数量**。
-  - `batchSizeAllowed`：`FOCUS_MAX_BATCH_PLANS`(6) 是**建筑数**上限（一条 40 格矿线 = 1 钻机 + 40 传送带计划，按计划数算会截断整条线）；超限时整批回滚（`Actuator.remove` 同步清传送带台账，不留孤带/幽灵台账）。注意本上限约束"一次开几个建筑"，不约束带子长度——带长由 `affordableLine`（整条一次买得起）与回本判断约束。
+  - `batchSizeAllowed`：`FOCUS_MAX_BATCH_BUILDINGS`(6) 是**建筑数**上限（一条 40 格矿线 = 1 钻机 + 40 传送带计划，按计划数算会截断整条线）；超限时整批回滚（`Actuator.remove` 同步清传送带台账，不留孤带/幽灵台账）。注意本上限约束"一次开几个建筑"，不约束带子长度——带长由 `affordableLine`（整条一次买得起）与回本判断约束。
   - 每队一个焦点批次（`SimpleBrain.TeamState.focusBatch`），无头采样行报告 `focus=owner:remaining/total`（remaining ≤ total）。
   - **被闸门挡下的组件不计入本轮成果**：管线以 `BUSY` 收尾（spec:104"焦点批次仍在施工"），不会清 `stuckTicks`、也不会走维护兜底。
 - **QUEUED 的判定口径**：组件只看**自己本轮新排的计划数**（对比进入 update 前后的队列长度），不能用"队列非空"冒充——队列里的计划可能是别的组件排的，冒充会让管线在本组件提前收工、后面的组件永远轮不到。

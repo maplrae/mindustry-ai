@@ -157,6 +157,48 @@ function Invoke-SchedulePublicGuard {
     [Console]::WriteLine("SCHEDULE PUBLIC GUARD PASS：schedule/ 的 public static 都有生产调用点")
 }
 
+# 三态契约守卫（复盘 08）：组件不能用"队列非空"冒充 BuildState.QUEUED。
+# spec:103 的 QUEUED = 本组件**本轮新排**的计划；"队列非空"可能是别的组件排的——
+# 冒充会让管线在本组件提前收工、后面的组件永远轮不到（工单 08 评审抓出的 CRITICAL，
+# 438 项离线测试全绿都没抓到，因为 ai/ 包不参与离线编译，只能靠静态句法守卫）。
+# 口径（固定句法模式，确定性判 FAIL）：
+#   a) 同行三元式：plans.isEmpty() ? BuildState.QUEUED ...
+#   b) if 块式：if(...!plans.isEmpty()) 内 return BuildState.QUEUED（跨行，用简化括号配对近似）
+# 正确写法（before/after 快照对比 plans.size）不匹配以上任一模式。
+function Invoke-ComponentStateGuard {
+    $bad = @()
+    $aiDir = Join-Path $root 'src\mindustryai\ai'
+    if(-not (Test-Path $aiDir)){ return }
+    foreach($f in (Get-ChildItem -Path $aiDir -Filter *.java -File)){
+        $text = Get-Content -Path $f.FullName -Raw -Encoding UTF8
+        # a) 同行三元式：queuesEmpty ? QUEUED / : QUEUED（正确写法是 size 对比，不会命中）
+        foreach($m in ([regex]::Matches($text, '(?m)^.*plans\.isEmpty\(\)\s*\?[^;\n]*BuildState\.(QUEUED|IDLE).*$'))){
+            if($m.Value -match 'BuildState\.QUEUED'){
+                $line = ($text.Substring(0, $m.Index) -split "`n").Count
+                $bad += "$($f.Name):$line 三元式用 plans.isEmpty() 判 QUEUED（应为 before/after 快照对比）"
+            }
+        }
+        # b) if 块式：if(!team.data().plans.isEmpty()){ ... return BuildState.QUEUED; }
+        #    简化配对：从 if 行开始 4 行内出现 return BuildState.QUEUED 即命中。
+        $lines = $text -split "`n"
+        for($i = 0; $i -lt $lines.Count; $i++){
+            if($lines[$i] -notmatch 'if\s*\([^)]*!?\s*\w[\w.]*\.plans\.isEmpty\(\)\s*\)'){ continue }
+            for($j = $i; $j -lt [Math]::Min($i + 5, $lines.Count); $j++){
+                if($lines[$j] -match 'return\s+BuildState\.QUEUED'){
+                    $bad += "$($f.Name):$($i + 1) if(!plans.isEmpty()) 块内 return QUEUED（'队列非空'≠本轮排上了计划）"
+                    break
+                }
+            }
+        }
+    }
+    if($bad.Count -gt 0){
+        [Console]::WriteLine("COMPONENT STATE GUARD FAIL：以下组件用'队列非空'冒充 BuildState.QUEUED（spec:103 应为 before/after 快照对比）：")
+        $bad | ForEach-Object { [Console]::WriteLine("  $_") }
+        exit 1
+    }
+    [Console]::WriteLine("COMPONENT STATE GUARD PASS：组件三态无'队列非空冒充 QUEUED'句式")
+}
+
 # 每次用独立输出目录，避免清理旧目录失败（沙箱/文件占用）导致测试跑不起来。
 $outputDir = Join-Path $root ("build\ai-test-" + $PID)
 if(Test-Path $outputDir){
@@ -166,6 +208,7 @@ New-Item -ItemType Directory -Force -Path $outputDir | Out-Null
 Invoke-FairGuard
 Invoke-PsParseGuard
 Invoke-SchedulePublicGuard
+Invoke-ComponentStateGuard
 
 $sources = @(Get-ChildItem -Path (Join-Path $root 'src\mindustryai\brain') -Filter *.java |
     ForEach-Object { $_.FullName })
@@ -202,8 +245,9 @@ $aiBrainOut = & $java "-Dstdout.encoding=$([Console]::OutputEncoding.WebName)" `
     "-Dstderr.encoding=$([Console]::OutputEncoding.WebName)" `
     -cp $outputDir AiBrainTest 2>&1
 # 复盘 07：默认只打段落标题、[FAIL] 与结论（逐条 [PASS] 一次 ~600 行刷屏；-ShowPass 可看全量）。
+# 复盘 08：段落标题行升级为 `[标题] (N 项)`（分节用例数，写票面直接照抄），一并放行。
 foreach($line in $aiBrainOut){
-    if($ShowPass -or $line -match '^\s*\[FAIL\]' -or $line -match '^\[[^\]]+\]$' -or $line -match '^(结果|结论|NN v2|EconHarness)'){
+    if($ShowPass -or $line -match '^\s*\[FAIL\]' -or $line -match '^\[[^\]]+\]( \(\d+ 项\))?$' -or $line -match '^(结果|结论|NN v2|EconHarness)'){
         [Console]::WriteLine($line)
     }
 }
