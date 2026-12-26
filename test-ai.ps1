@@ -1,12 +1,14 @@
 ﻿# 离线 AI 逻辑测试：只用 JDK 编译并运行纯 Java 的 brain 包，不启动 Mindustry 游戏进程。
 #
 # 用法：
-#   .\test-ai.ps1
+#   .\test-ai.ps1                 # 全量（守卫 + AiBrain + NN v2 + EconHarness）
+#   .\test-ai.ps1 -Quick          # 只跑静态守卫 + AiBrainTest（复盘 07：提交前 hook 用，跳过 ~10s 的 NN 训练）
+#   .\test-ai.ps1 -ShowPass       # 逐条打印 [PASS]（默认只打段落标题/FAIL/汇总，复盘 07）
 #
 # 覆盖内容：神经网络输出与训练准确率、战术决策（含规则兜底）、传送带 BFS 寻路、单位 A* 寻路。
 # 任一用例失败时退出码为 1，方便以后接 CI。
 
-param()
+param([switch]$Quick, [switch]$ShowPass)
 
 $ErrorActionPreference = 'Stop'
 
@@ -121,6 +123,40 @@ function Invoke-PsParseGuard {
     [Console]::WriteLine("PS PARSE GUARD PASS：全部 *.ps1/*.psm1 在 PowerShell 5.1 下可解析")
 }
 
+# 规则 8 静态守卫（复盘 07）：schedule/ 的 public static 方法必须有生产（src/）调用点。
+# 只有测试在用的是"死模型"——离线测试会覆盖一份和生产并行的实现，给出虚假覆盖信心。
+# 口径：调用点 = src/ 下任意文件（含同包兄弟类）里除声明外的一次引用；只有测试引用即 FAIL。
+function Invoke-SchedulePublicGuard {
+    $bad = @()
+    $scheduleDir = Join-Path $root 'src\mindustryai\schedule'
+    if(-not (Test-Path $scheduleDir)){ return }
+    $scheduleFiles = Get-ChildItem -Path $scheduleDir -Filter *.java -File
+    $allSrc = Get-ChildItem -Path (Join-Path $root 'src') -Filter *.java -File -Recurse
+    $cache = @{}
+    foreach($f in $allSrc){ $cache[$f.FullName] = Get-Content -Path $f.FullName -Raw -Encoding UTF8 }
+    foreach($sf in $scheduleFiles){
+        $text = $cache[$sf.FullName]
+        foreach($m in ([regex]::Matches($text, '(?m)^\s*public\s+static\s+[\w<>,\[\]\.\s]+?\s(\w+)\s*\('))){
+            $name = $m.Groups[1].Value
+            $pattern = '(?<![\w])' + [regex]::Escape($name) + '\s*\('
+            $total = 0
+            foreach($k in $cache.Keys){
+                $total += ([regex]::Matches($cache[$k], $pattern)).Count
+            }
+            if($total -le 1){
+                # 声明自己算 1 次调用；没有第二次就是没人用（只有测试在调）
+                $bad += "$($sf.Name).$name（src/ 里除声明外没有调用点）"
+            }
+        }
+    }
+    if($bad.Count -gt 0){
+        [Console]::WriteLine("SCHEDULE PUBLIC GUARD FAIL：以下 public static 方法只有测试在调用（规则 8）：")
+        $bad | ForEach-Object { [Console]::WriteLine("  $_") }
+        exit 1
+    }
+    [Console]::WriteLine("SCHEDULE PUBLIC GUARD PASS：schedule/ 的 public static 都有生产调用点")
+}
+
 # 每次用独立输出目录，避免清理旧目录失败（沙箱/文件占用）导致测试跑不起来。
 $outputDir = Join-Path $root ("build\ai-test-" + $PID)
 if(Test-Path $outputDir){
@@ -129,6 +165,7 @@ if(Test-Path $outputDir){
 New-Item -ItemType Directory -Force -Path $outputDir | Out-Null
 Invoke-FairGuard
 Invoke-PsParseGuard
+Invoke-SchedulePublicGuard
 
 $sources = @(Get-ChildItem -Path (Join-Path $root 'src\mindustryai\brain') -Filter *.java |
     ForEach-Object { $_.FullName })
@@ -164,7 +201,12 @@ if($LASTEXITCODE -ne 0){
 $aiBrainOut = & $java "-Dstdout.encoding=$([Console]::OutputEncoding.WebName)" `
     "-Dstderr.encoding=$([Console]::OutputEncoding.WebName)" `
     -cp $outputDir AiBrainTest 2>&1
-$aiBrainOut | ForEach-Object { [Console]::WriteLine($_) }
+# 复盘 07：默认只打段落标题、[FAIL] 与结论（逐条 [PASS] 一次 ~600 行刷屏；-ShowPass 可看全量）。
+foreach($line in $aiBrainOut){
+    if($ShowPass -or $line -match '^\s*\[FAIL\]' -or $line -match '^\[[^\]]+\]$' -or $line -match '^(结果|结论|NN v2|EconHarness)'){
+        [Console]::WriteLine($line)
+    }
+}
 # 解析"结果：通过 N"行，供总用例数汇总。
 $aiTotal = 0
 foreach($line in ($aiBrainOut | Where-Object { $_ -match '结果：通过 (\d+)' })){
@@ -174,32 +216,41 @@ if($LASTEXITCODE -ne 0){
     exit $LASTEXITCODE
 }
 
-& $java "-Dstdout.encoding=$([Console]::OutputEncoding.WebName)" `
-    "-Dstderr.encoding=$([Console]::OutputEncoding.WebName)" `
-    -cp $outputDir NnV2Test | Tee-Object -Variable nnOut | ForEach-Object { [Console]::WriteLine($_) }
-$nnTotal = 0
-foreach($line in ($nnOut | Where-Object { $_ -match '通过 (\d+)，失败' })){
-    $nnTotal += [int]$Matches[1]
-}
-if($LASTEXITCODE -ne 0){
-    exit $LASTEXITCODE
-}
+if(-not $Quick){
+    & $java "-Dstdout.encoding=$([Console]::OutputEncoding.WebName)" `
+        "-Dstderr.encoding=$([Console]::OutputEncoding.WebName)" `
+        -cp $outputDir NnV2Test | Tee-Object -Variable nnOut | ForEach-Object {
+            if($ShowPass -or $_ -match '^\s*\[FAIL\]' -or $_ -match '^\[[^\]]+\]$' -or $_ -match '^(结果|结论|NN v2|EconHarness)'){
+                [Console]::WriteLine($_)
+            }
+        }
+    $nnTotal = 0
+    foreach($line in ($nnOut | Where-Object { $_ -match '通过 (\d+)，失败' })){
+        $nnTotal += [int]$Matches[1]
+    }
+    if($LASTEXITCODE -ne 0){
+        exit $LASTEXITCODE
+    }
 
-# 工单 03 后补：EconHarness 纯函数单测（假对象，不启动 java 服务器）。
-Import-Module (Join-Path $root 'tools\harness\EconHarness.psm1') -Force
-# Write-Host 走信息流，必须用 *>&1 才能捕获并解析计数。
-$harnessOut = & (Join-Path $root 'tools\harness\EconHarness.Tests.ps1') *>&1
-$harnessOut | ForEach-Object { [Console]::WriteLine($_) }
-$harnessTotal = 0
-foreach($line in ($harnessOut | Where-Object { $_ -match '通过 (\d+)，失败' })){
-    $harnessTotal += [int]$Matches[1]
-}
-if($LASTEXITCODE -ne 0){
-    exit $LASTEXITCODE
-}
+    # 工单 03 后补：EconHarness 纯函数单测（假对象，不启动 java 服务器）。
+    Import-Module (Join-Path $root 'tools\harness\EconHarness.psm1') -Force
+    # Write-Host 走信息流，必须用 *>&1 才能捕获并解析计数。
+    $harnessOut = & (Join-Path $root 'tools\harness\EconHarness.Tests.ps1') *>&1
+    $harnessOut | ForEach-Object { [Console]::WriteLine($_) }
+    $harnessTotal = 0
+    foreach($line in ($harnessOut | Where-Object { $_ -match '通过 (\d+)，失败' })){
+        $harnessTotal += [int]$Matches[1]
+    }
+    if($LASTEXITCODE -ne 0){
+        exit $LASTEXITCODE
+    }
 
-# 复盘 05：总用例数汇总行（写工单/docs 时直接抄这一行，别自己数）。
-$grandTotal = $aiTotal + $nnTotal + $harnessTotal
-[Console]::WriteLine("")
-[Console]::WriteLine("测试用例总数：$grandTotal 项（AiBrain $aiTotal + NN v2 $nnTotal + EconHarness $harnessTotal）")
+    # 复盘 05：总用例数汇总行（写工单/docs 时直接抄这一行，别自己数）。
+    $grandTotal = $aiTotal + $nnTotal + $harnessTotal
+    [Console]::WriteLine("")
+    [Console]::WriteLine("测试用例总数：$grandTotal 项（AiBrain $aiTotal + NN v2 $nnTotal + EconHarness $harnessTotal）")
+} else {
+    [Console]::WriteLine("")
+    [Console]::WriteLine("Quick 结果：AiBrain $aiTotal 项（跳过 NN v2 与 EconHarness；写工单数字请跑全量）")
+}
 exit 0

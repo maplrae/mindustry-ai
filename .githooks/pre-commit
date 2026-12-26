@@ -1,0 +1,22 @@
+#!/bin/sh
+# Pre-commit hook (retro 07): run the offline static guards + fast logic tests before every commit.
+# Enable once per clone:  git config core.hooksPath .githooks
+# Skip for a WIP commit with:  git commit --no-verify
+#
+# Only runs when a staged change touches src/ or a test/tool script — a docs-only commit
+# does not need a 20s recompile.
+
+staged=$(git diff --cached --name-only --diff-filter=ACMR)
+if ! printf '%s\n' "$staged" | grep -qE '^(src/|tools/ai-test/|test-ai\.ps1$)'; then
+    exit 0
+fi
+
+echo "[pre-commit] test-ai.ps1 -Quick (guards + AiBrainTest)"
+if command -v pwsh >/dev/null 2>&1; then
+    pwsh -NoProfile -File "$(dirname "$0")/../test-ai.ps1" -Quick
+elif command -v powershell.exe >/dev/null 2>&1; then
+    powershell.exe -NoProfile -ExecutionPolicy Bypass -File "$(dirname "$0")/../test-ai.ps1" -Quick
+else
+    echo "[pre-commit] no PowerShell found; skipping (run .\\test-ai.ps1 -Quick manually)"
+    exit 0
+fi

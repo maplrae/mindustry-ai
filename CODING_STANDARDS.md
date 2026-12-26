@@ -11,6 +11,9 @@
 | `FAIR GUARD` | `test-ai.ps1` | 正式路径（`act/ai/role/observe/order/llm/nn/freebuild/sim/server`）出现 `.spawn(`（白名单：`Actuator.spawnDebugBuilder` 内部一行）、`ensureBuilders(`、`rtsAi/buildAi/aiCoreSpawn = true` |
 | `PS PARSE GUARD` | `test-ai.ps1` | 任意 `*.ps1`/`*.psm1` 在 PowerShell 5.1 解析失败（含中文无 BOM） |
 | `String.format` 守卫 | `test-ai.ps1`（FAIR GUARD 内） | 正式路径 `String.format(...)` 格式串里混 arc `@` 占位符（会抛 `IllegalFormatConversionException`，工单 04 实录） |
+| `SCHEDULE PUBLIC GUARD` | `test-ai.ps1`（复盘 07） | `schedule/` 的 `public static` 方法在 `src/` 里除声明外没有调用点（规则 8 的机械版；只有测试在用的"死模型"直接 FAIL） |
+
+提交前守卫：`git config core.hooksPath .githooks` 一次让每次 commit 先跑 `test-ai.ps1 -Quick`（三条守卫 + AiBrainTest，跳过 NN 训练）；`--no-verify` 可跳过 WIP 提交。
 
 ## 判断题（评审时逐条过）
 
@@ -75,3 +78,15 @@ spec 的"铜/铅/煤"丢成了"铜/煤"）。口径近似必须在两处都显�
 只会悄悄错位（工单 06 实录：stage 47/48 被误归 `UNIT_FACTORY`，注释写成 26 个
 实际 24 个军事阶段）。做法：把名字与归属放在同一张纯 Java 表（`StageGates.NAMES`
 + `componentFor`），数量从表长派生，并加一条离线断言核对长度与空项。
+
+### 10. 查表的默认分支不能静默兜底
+按编号/枚举取值的表（造价、阈值、配置）如果写 `default -> <小值>`，新增的编号会被
+当成那个小值悄悄放行（工单 07 实录：`stageCostCopper` 的 `default -> 12` 把 1000 铜的
+扩建核心当 12 铜预算放行）。做法：默认分支 `throw`（带编号与名字），并写一条
+**遍历全部合法编号**的测试——新增编号忘了登记就会红。
+
+### 11. 评审对象是提交，不是"评审期间还在变的工作区"
+code-review 对着一个固定提交（`git log <base>..HEAD`）跑，并且在评审结束前不要继续改
+工作区：否则评审报的是旧代码，实现已经修掉一半，两份结论对不上（工单 07 实录：
+两个评审各跑 ~30 分钟，期间工作区已修掉它们报的问题，只能逐条对账）。
+要么先提交再评审，要么评审期间只读。

@@ -1323,7 +1323,8 @@ public final class AiBrainTest {
                         && ComponentPriority.compare(ComponentPriority.Kind.MINING,
                         ComponentPriority.Kind.POWER,
                         new ComponentPriority.Dynamics(false, false, true)) < 0);
-        check("静态基准序共 7 档", ComponentPriority.baseOrder().size() == 7);
+        check("静态基准序共 7 档",
+                ComponentPriority.Kind.values().length == 7);
 
         // —— 电力滞回：<85% 触发；≥95% 保持 30 游戏秒解除；85-95 间重计 ——
         PowerHysteresis hyst = new PowerHysteresis();

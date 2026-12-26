@@ -63,7 +63,7 @@
 
 ## 旧阶段适配器（工单 07）
 
-`ai/LegacyStageAdapter` 是 `EconomyModules` 注册表的**最末位**组件（`COMPONENTS` 末尾），把还没迁移的非军事旧阶段包成组件，只有前面四个经济组件都 IDLE 时才推进。纯 Java 判定在 `schedule/LegacyStagePlan`（`AiBrainTest.testLegacyStagePlan` 39 项）。
+`ai/LegacyStageAdapter` 是 `EconomyModules` 注册表的**最末位**组件（`COMPONENTS` 末尾），把还没迁移的非军事旧阶段包成组件，只有前面四个经济组件都 IDLE 时才推进。纯 Java 判定在 `schedule/LegacyStagePlan`（`AiBrainTest.testLegacyStagePlan` 37 项断言）。
 
 - **跳过**：24 个军事阶段 + 已迁移的旧分矿阶段 18/20/28/29（规则 9 单一表在 `StageGates.adapterSkips` / `isMigratedMiningStage`）；61 阶段里适配器覆盖 33 个。运行时组件开关关掉的阶段由 `LegacyStagePlan.nextRunnableStage` 一并跳过（不卡在禁用阶段等铜）。
 - **预算**：`LegacyStagePlan.budgetAllows` 走 `CopperBudget` 的 `CORE_CHAIN` 档但**固定不放宽**（`copperRising=false`，spec:110 的 3/4 放宽只给基础加工/电力组件）；成本来自 `LegacyStagePlan.stageCostCopper`（按 `Blocks.java` 官方造价逐阶段上界，核 19 = 1000 铜、第二压机 30 = 150、第二熔炉 32 = 60 等）。
@@ -71,7 +71,7 @@
 - **legacy-0.6 对照档**：`EconomyModules.update` 在该预设下只跑最末位的适配器（四个新经济组件不参与），保持 A/B 对照语义（Contract 阶段整条丢弃）。
 - **已知近似（评审登记）**：`heldCu` 口径 = 核心以外建筑（钻机/带子/工厂）里积压的铜，与无头报告 `ServerMiningTest` 同一近似（spec:109 字面"工程单位已领未用"，Java 侧只能量到建筑积压；保守方向）；`stageCostCopper` 的传送带按固定 12 铜/段估，不是逐条真实长度。
 - **与旧实现的语义差异（评审登记）**：单管线化后删掉了旧 `miningTargetsMet` 入场门槛（"四种矿目标未满就先跑 0/1 阶段、stage<2 跳 2"），`legacy-0.6` 对照档也因此不再有这道门槛——旧阶段 0/1 直接由适配器跑；`ensureKeyStructures` 仍只在 `!economyOnly() && !militaryEnabled()` 时生效（票 08/24 处理）。
-- **迁移清单**写在 `LegacyStageAdapter` 类 javadoc：Contract（票 24）要删的 `runStage` 61 case、`STAGE_NAMES`/`StageGates`、`stage`/`stageAttempts`/`nextStage`、`mineDistant`、`ensureKeyStructures`、`maintain` 已迁移补建、`updateActive` 旧阶段推进与 `Phase` 派生、`legacy-0.6` 路径、`LegacyStagePlan` 与 legacy 适配入口块。
+- **迁移清单**写在 `LegacyStageAdapter` 类 javadoc（单一事实来源；票 24 按那份清单删，本文件不复述）。
 
 ## 死锁判定与验收矩阵（工单 04）
 

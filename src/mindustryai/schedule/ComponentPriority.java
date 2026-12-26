@@ -1,7 +1,5 @@
 package mindustryai.schedule;
 
-import java.util.List;
-
 /**
  * 工单 05：静态基准优先级 + 动态提升规则（纯 Java，无游戏依赖）。
  *
@@ -37,11 +35,6 @@ public final class ComponentPriority {
     };
 
     private ComponentPriority() {
-    }
-
-    /** 静态基准序副本（高优先在前）。 */
-    public static List<Kind> baseOrder() {
-        return List.of(BASE_ORDER);
     }
 
     /** 静态 rank（越小越优先）。 */
