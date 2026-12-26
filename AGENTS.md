@@ -9,6 +9,7 @@ Mindustry v8（build 160.8，桌面端）Java mod，源码在 `src/mindustryai/`
 - `docs/building.md`：构建/安装/多版本命令；`docs/testing.md`：测试清单；`docs/headless-harness.md`：无头跑局底座（时间机制/死锁判定/矩阵，改无头计时前先读）。
 - `docs/player-parity.md`：AI 能力边界、`/ai` 配置指令与参考项目取舍。
 - `docs/roles.md`：五种角色的目标与边界（工单 02 后双方托管是否关闭原版 AI 看这里）；`docs/hud.md`：主面板/调试面板（`Crux RTS AI` 按钮已改为只读状态）。
+- `CODING_STANDARDS.md`：仓库评审规则（11 条判断题 + 已自动化的静态守卫清单）——做 code-review 前必读；写代码时至少守其红线（规则 1/6/7/8）。
 - `CHANGELOG.md`：每个版本实际改了什么。
 
 ## 构建
