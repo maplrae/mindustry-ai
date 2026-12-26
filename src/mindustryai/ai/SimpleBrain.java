@@ -123,8 +123,6 @@ public final class SimpleBrain {
     private static final int EXTREME_SEARCH_RADIUS = 130;
     private static final int MAX_PATH = 160;
     private static final int MAX_CHAIN_ATTEMPTS = 256;
-    /** 远距离分矿每次只尝试这么多候选钻机位置，避免每秒重复跑完所有 BFS。 */
-    private static final int MAX_DISTANT_ATTEMPTS = 24;
     /**
      * 一次建造更新里最多做多少次 A* 布线。
      *
@@ -251,6 +249,9 @@ public final class SimpleBrain {
     private static int attemptRound;
     /** 本轮还剩多少次布线额度。 */
     private static int routeBudget;
+    /** 工单 08：当前队伍的焦点批次（由 TeamState 换入换出）。 */
+    private static mindustryai.schedule.FocusBatch focusBatch =
+            new mindustryai.schedule.FocusBatch();
     /** 钻机位置 -> 可以重试的轮次；短时间内在同一处反复失败不再重撞。 */
     private static HashMap<Long, Integer> chainFailures = new HashMap<>();
     /** 最近一次布局网络决策，给 HUD 显示。 */
@@ -288,6 +289,8 @@ public final class SimpleBrain {
         BuildSituation.Need situation = BuildSituation.Need.NONE;
         int attemptRound;
         int routeBudget;
+        /** 工单 08：每队一个焦点批次（管谁可以开新批次，替代 plans 非空硬闸）。 */
+        mindustryai.schedule.FocusBatch focusBatch = new mindustryai.schedule.FocusBatch();
         int[] miningStalls = new int[256];
         boolean[] miningStallLogged = new boolean[256];
         HashMap<Integer, Boolean> oreNearCore = new HashMap<>();
@@ -319,6 +322,7 @@ public final class SimpleBrain {
             SimpleBrain.situation = situation;
             SimpleBrain.attemptRound = attemptRound;
             SimpleBrain.routeBudget = routeBudget;
+            SimpleBrain.focusBatch = focusBatch;
             SimpleBrain.chainFailures = chainFailures;
             SimpleBrain.miningStalls = miningStalls;
             SimpleBrain.miningStallLogged = miningStallLogged;
@@ -347,6 +351,7 @@ public final class SimpleBrain {
             this.situation = SimpleBrain.situation;
             this.attemptRound = SimpleBrain.attemptRound;
             this.routeBudget = SimpleBrain.routeBudget;
+            this.focusBatch = SimpleBrain.focusBatch;
             this.chainFailures = SimpleBrain.chainFailures;
             this.miningStalls = SimpleBrain.miningStalls;
             this.miningStallLogged = SimpleBrain.miningStallLogged;
@@ -491,19 +496,14 @@ public final class SimpleBrain {
             return;
         }
 
-        // 一次只推进一个阶段：当前工地没建完就不再开新工地。
-        // 否则工程单位会去抢后面的压机/熔炉，把前面矿线的传送带永远拖住。
-        if(!team.data().plans.isEmpty()){
-            stuckTicks = 0; // 队列非空时重置连续空转计数（与旧实现一致）
-            return;
-        }
-
-        // 工单 07：新组件管线（挖矿/加工/发电/窑炉）先跑；LegacyStageAdapter 排在
-        // EconomyModules 的最末位，只有前面组件都 IDLE（没排上计划）时才会推进旧阶段，
+        // 工单 08：废除"plans 非空即整轮 return"的全局硬闸。
+        // 谁可以开新批次由 EconomyModules 的焦点批次闸门决定（FocusBatch.mayQueue）：
+        // 没有在途计划 → 任何组件可开批；焦点批次剩 ≤6 或完成度 ≥70% → 放行；
+        // 否则只有焦点组件自己能继续补齐、紧急组件可插队。
+        // LegacyStageAdapter 排在注册表最末位，只有前面组件都 IDLE 时才推进旧阶段，
         // 并跳过 18/20/28/29 与 24 个军事阶段——新管线与旧阶段表互不双轨抢料。
-        // 管线本轮有推进（排了计划或阶段前进）就结束本轮，不再走下面的旧兜底。
-        boolean progressed = EconomyModules.update(team, snapshot.core);
-        if(progressed || !team.data().plans.isEmpty()){
+        mindustryai.schedule.BuildState pipeline = EconomyModules.update(team, snapshot.core);
+        if(pipeline != mindustryai.schedule.BuildState.IDLE || !team.data().plans.isEmpty()){
             stuckTicks = 0;
             return;
         }
@@ -567,6 +567,68 @@ public final class SimpleBrain {
         return stage;
     }
 
+    /** 工单 08：当前队伍的焦点批次（EconomyModules 用它决定谁可以开新批次）。 */
+    static mindustryai.schedule.FocusBatch focusBatch() {
+        return focusBatch;
+    }
+
+    /**
+     * 工单 08：焦点批次摘要（无头采样/调试用）：{@code owner:remaining/total}；无焦点返回 null。
+     */
+    public static @Nullable String focusSummary(Team team) {
+        mindustryai.schedule.FocusBatch batch = state(team).focusBatch;
+        if(!batch.active()){
+            return null;
+        }
+        mindustryai.schedule.ComponentPriority.Kind owner = batch.owner();
+        return (owner == null ? "-" : owner.name().toLowerCase())
+                + ":" + batch.remaining() + "/" + batch.submittedTotal();
+    }
+
+    /**
+     * 工单 08：把本轮新排的计划撤回，超出单批规模上限的那部分不要。
+     *
+     * 队列是 FIFO：撤回时从尾部撤（最后排的先撤），保留最早排的那几个——
+     * 矿线是从钻机往外铺的，尾部是传送带末段，撤掉它不会让钻机变成孤岛。
+     *
+     * @param team       队伍
+     * @param keepTarget 本轮开始时的队列长度（要保留到这个位置为止）
+     * @param limit      本批允许的最大计划数
+     */
+    /**
+     * 工单 08：撤回本轮新排的全部计划（整批回滚）。
+     *
+     * 单批规模超上限时用：建筑和它的供料传送带一起撤，不能只撤建筑——
+     * 只撤钻机会留下一串没有产出的传送带（孤带）。
+     *
+     * @param team        队伍
+     * @param plansBefore 本轮开始时的队列长度（该位置之前的计划保留）
+     */
+    static void rollbackPlansFrom(Team team, int plansBefore) {
+        while(team.data().plans.size > plansBefore){
+            int last = team.data().plans.size - 1;
+            Actuator.remove(team, team.data().plans.get(last));
+        }
+    }
+
+    /**
+     * 本轮新排的**建筑**数量（不含传送带）：单批规模上限按建筑数算——
+     * 一条 40 格矿线是 1 台钻机 + 40 个传送带计划，按计划数算会把整条线截断。
+     */
+    static int countNewBuildings(Team team, int plansBefore) {
+        int buildings = 0;
+        int index = 0;
+        for(BlockPlan plan : team.data().plans){
+            if(index++ < plansBefore){
+                continue;
+            }
+            if(plan.block == null || plan.block.group == BlockGroup.transportation){
+                continue;
+            }
+            buildings++;
+        }
+        return buildings;
+    }
     /** 直接设置旧阶段号（适配器跳过已迁移/禁用阶段用）。 */
     static void setLegacyStage(int value) {
         stage = Math.max(0, value);
@@ -662,12 +724,13 @@ public final class SimpleBrain {
             // 散射炮要铅，双管要铜；两条弹药线一起接。
             case 14 -> mineInputLine(team, Blocks.scatter, Items.lead)
                     && feedTurrets(team, Blocks.duo, Items.copper);
-            // M3：电力扩容 -> 电网扩展 -> 维修覆盖 -> 远距离分矿 -> 第二核心 -> 分矿矿线
+            // M3：电力扩容 -> 电网扩展 -> 维修覆盖 -> 远距离分矿（票 08：远矿由基础采矿
+            // 组件在 130 格内统一处理，旧 mineDistant 双轨已删除）-> 第二核心 -> 分矿矿线
             case 15 -> ensureGenerators(team, core, GENERATOR_TARGET);
             case 16 -> ensurePowerNodes(team, core);
             case 17 -> ensureStructureCount(team, Blocks.mender, MENDER_TARGET,
                     fallback(structureBox(team, Blocks.powerNode), core), true, 2, 5);
-            case 18 -> mineDistant(team, Items.copper, core);
+            case 18 -> true; // 旧远距离分矿阶段：票 08 起由基础采矿组件接管，适配器也跳过它
             case 19 -> ensureSpareCore(team, core);
             case 20 -> mineSpareCore(team, core);
             // M3 补丁：扩电 -> 空军 -> T2 重构 -> 电弧炮
@@ -1379,72 +1442,6 @@ public final class SimpleBrain {
             }
         }
         return count;
-    }
-
-    /**
-     * M3 分矿：在离核心较远的矿区铺一条完整的钻机 + 传送带回路。
-     * 近处矿区已经被前几个阶段吃掉，这里从 22 格开始向外找，避免重复下单。
-     */
-    private static boolean mineDistant(Team team, Item item, CoreBuild core) {
-        Box target = box(core.tile.x, core.tile.y, core.block);
-        int cx = centerX(target);
-        int cy = centerY(target);
-        int attempts = 0;
-
-        for(int radius = 22; radius <= 55; radius++){
-            for(int dx = -radius; dx <= radius; dx++){
-                for(int dy = -radius; dy <= radius; dy++){
-                    if(Math.max(Math.abs(dx), Math.abs(dy)) != radius){
-                        continue;
-                    }
-
-                    Tile tile = Vars.world.tile(cx + dx, cy + dy);
-                    if(tile == null || tile.drop() != item){
-                        continue;
-                    }
-
-                    for(int ox = 0; ox < 2; ox++){
-                        for(int oy = 0; oy < 2; oy++){
-                            // 远距离 BFS 更贵，单轮只试有限个钻机位置，失败留给下一轮继续。
-                            if(attempts++ >= MAX_DISTANT_ATTEMPTS){
-                                return false;
-                            }
-
-                            int px = tile.x - ox, py = tile.y - oy;
-                            if(chainFailedRecently(item, px, py)){
-                                continue;
-                            }
-                            if(!Build.validPlaceIgnoreUnits(Blocks.mechanicalDrill, team, px, py, 0, true, true)){
-                                continue;
-                            }
-                            if(areaOccupied(px, py, Blocks.mechanicalDrill)){
-                                continue;
-                            }
-                            if(Actuator.overlapsPlanned(team, Blocks.mechanicalDrill, px, py)){
-                                continue;
-                            }
-                            if(countOre(px, py, Blocks.mechanicalDrill, item) < 2){
-                                continue;
-                            }
-
-                            Box source = box(px, py, Blocks.mechanicalDrill);
-                            LayoutPlanner.Result plan = planConveyor(team, item, target, source);
-                            if(plan == null || !plan.ok){
-                                markChainFailed(item, px, py);
-                                continue;
-                            }
-                            if(queueChain(team, item, px, py, plan, Blocks.mechanicalDrill)){
-                                JsonlLog.event("expansion", "team", team.name, "item", item.name,
-                                        "x", px, "y", py);
-                                return true;
-                            }
-                        }
-                    }
-                }
-            }
-        }
-
-        return false;
     }
 
     /** 电力扩容：保证地图上有足够多的发电机，并给缺煤的发电机接上煤线。 */
@@ -5505,6 +5502,8 @@ public final class SimpleBrain {
         float drillCost = drill == Blocks.pneumaticDrill
                 ? BeltFlow.PNEUMATIC_COST : BeltFlow.MECH_COST;
         float cost = drillCost + BeltFlow.BELT_COST * Math.max(0, lineLength);
+        // 基础采矿是收入来源：spec:109 的 30 铜底线只约束"非基础采矿组件"，
+        // 这里只要求整条线一次买得起（不能铺一半没钱，线接不通、钻机也停摆）。
         return core.items.get(Items.copper) >= cost;
     }
 

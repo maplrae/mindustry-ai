@@ -6,13 +6,18 @@ import mindustry.type.Item;
 import mindustry.world.blocks.storage.CoreBlock.CoreBuild;
 import mindustryai.ModSettings;
 import mindustryai.schedule.BuildPreset;
+import mindustryai.schedule.BuildState;
+import mindustryai.schedule.ComponentPriority;
 
 /**
- * 挖矿组件：只负责“钻机 + 传送带把矿送回核心”。
+ * 挖矿组件：只负责“钻机 + 传送带把矿送回核心”（工单 08 接入三态契约与焦点批次）。
  *
  * 一次只排一条矿线：排上一条就收工，等它彻底建完再排下一条。
  * 同时排几条（Fork 上排到 99 格铜线 + 三条别的线）会把核心铜一次花光，
  * 线铺到一半没钱、铜也运不回来，整局直接卡死。
+ *
+ * 远端矿（60–130 格）与近矿走同一套选点评分、{@code joinBelt} 并线、
+ * {@code affordableLine} 预算与回本判断——没有远矿特设参数（spec:95）。
  *
  * 下游组件（发电/加工/窑炉）都用 {@link #satisfied} 判断“矿够了没有”。
  */
@@ -27,12 +32,17 @@ public final class MiningComponent implements EconomyComponent {
     }
 
     @Override
+    public ComponentPriority.Kind kind() {
+        return ComponentPriority.Kind.MINING;
+    }
+
+    @Override
     public boolean enabled() {
         return ModSettings.buildComponentEnabled(BuildPreset.ComponentId.BASIC_MINING);
     }
 
     @Override
-    public boolean update(Team team, CoreBuild core) {
+    public BuildState update(Team team, CoreBuild core) {
         SimpleBrain.Box coreBox = SimpleBrain.box(core.tile.x, core.tile.y, core.block);
         for(Item item : new Item[]{Items.copper, Items.lead, Items.coal, Items.sand}){
             if(!SimpleBrain.hasOreNearCore(team, item)){
@@ -40,10 +50,10 @@ public final class MiningComponent implements EconomyComponent {
             }
             SimpleBrain.ensureMining(team, item, SimpleBrain.miningNeed(team, item), coreBox);
             if(!team.data().plans.isEmpty()){
-                return true;
+                return BuildState.QUEUED;
             }
         }
-        return false;
+        return BuildState.IDLE;
     }
 
     /**

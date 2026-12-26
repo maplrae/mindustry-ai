@@ -15,6 +15,11 @@ public final class FocusBatch {
     public static final int FOCUS_MAX_PLANS = 6;
     /** 焦点批次放行阈值：完成度 ≥70%。 */
     public static final double FOCUS_DONE_RATIO = 0.70;
+    /**
+     * 工单 08：单批规模上限（spec:106「新批次提交前限制单批规模，避免单次 30–50 格带子
+     * 抽干核心铜」）。一次最多排这么多计划。
+     */
+    public static final int FOCUS_MAX_BATCH_PLANS = 6;
 
     /** 当前焦点归属组件（null = 无焦点批次）。 */
     private ComponentPriority.Kind owner;
@@ -132,5 +137,97 @@ public final class FocusBatch {
     /** 焦点批次被清空/计划被外部清掉（Actuator.clear 等）。 */
     public void onCleared() {
         reset();
+    }
+
+    /**
+     * 工单 08：管线级派发闸门——`team.data().plans` 非空不再整轮挡住所有组件。
+     *
+     * 规则（spec:106）：
+     * - 没有在途计划（pendingPlans ≤ 0）：任何组件都可以开新批次；
+     * - 焦点组件自己：可以继续补齐自己批次内的断点（不受放行阈值限制）；
+     * - 焦点批次已放行（剩余 ≤6 或完成度 ≥70%）或紧急组件：可以开新批次；
+     * - 其余情况：让位（等焦点批次消化到放行阈值）。
+     * - 有在途计划却没有登记焦点（旧阶段表/适配器排的计划）：只按零散阈值放行。
+     *
+     * @param kind         申请组件的类别
+     * @param pendingPlans 当前队列里的计划数（TeamData.plans.size）
+     * @param urgent       是否高优先级紧急组件
+     */
+    public boolean mayQueue(ComponentPriority.Kind kind, int pendingPlans, boolean urgent) {
+        if (pendingPlans <= 0) {
+            return true;
+        }
+        if (ownerMayContinue(kind)) {
+            // 焦点组件自己继续补齐批次内的断点（spec:106「焦点组件自身可继续补齐」）。
+            return true;
+        }
+        if (!active()) {
+            return pendingPlans <= FOCUS_MAX_PLANS;
+        }
+        return canOpenNewBatch(kind, urgent);
+    }
+
+    /**
+     * 工单 08：组件排上计划后登记/更新焦点批次归属与规模。
+     *
+     * - 同一个组件继续排：批次规模并入（增量）；
+     * - 别的组件（放行后或紧急）排：焦点转移，批次规模 = **本轮新排的数量**
+     *   （不是队列总数——把别人的旧计划算进自己的批次会让 remaining 虚高，
+     *   永远到不了放行阈值，护栏反而更严）；
+     * - 没有归属的组件（{@code kind == null}，如旧阶段适配器）：清空焦点，
+     *   让 {@link #mayQueue} 按"有在途计划但无焦点"处理。
+     */
+    public void noteQueued(ComponentPriority.Kind kind, int beforePlans, int afterPlans) {
+        if (kind == null) {
+            reset();
+            return;
+        }
+        int delta = Math.max(0, afterPlans - beforePlans);
+        if (delta <= 0) {
+            return;
+        }
+        if (active() && owner == kind) {
+            onBatchQueued(kind, delta);
+            return;
+        }
+        onBatchQueued(kind, delta);
+    }
+
+    /**
+     * 每轮采样：用当前在途计划总数同步焦点批次的剩余量（纯 Java，无游戏依赖）。
+     * 没有焦点批次时为空操作。
+     */
+    public void syncPending(int pendingPlans) {
+        if (active()) {
+            onProgress(owner, pendingPlans);
+        }
+    }
+
+    /**
+     * 工单 08：单批规模上限（spec:106「新批次提交前限制单批规模，避免单次 30–50 格
+     * 带子抽干核心铜」）。
+     *
+     * 焦点组件自己的批次可以继续追加（补齐断点），但**新开**批次时规模不得超过本上限；
+     * 紧急组件不受限（抢修优先）。
+     *
+     * @param kind       申请组件
+     * @param batchPlans 本次要排的计划数
+     * @param urgent     是否紧急组件
+     * @return true = 规模允许；false = 超过上限（调用方应缩小批次或让位）
+     */
+    public boolean batchSizeAllowed(ComponentPriority.Kind kind, int batchPlans, boolean urgent) {
+        if (urgent) {
+            return true;
+        }
+        if (ownerMayContinue(kind)) {
+            // 焦点组件继续补齐自己批次内的断点：不受单批上限限制。
+            return true;
+        }
+        return batchPlans <= FOCUS_MAX_BATCH_PLANS;
+    }
+
+    /** 单批规模上限（供调用方撤回超额计划时使用）。 */
+    public int batchLimit() {
+        return FOCUS_MAX_BATCH_PLANS;
     }
 }

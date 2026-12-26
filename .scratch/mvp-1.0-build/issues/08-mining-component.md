@@ -4,10 +4,10 @@
 
 **Blocked by:** 01, 05, 06, 07
 
-**Status:** ready-for-agent
+**Status:** done
 
-- [ ] 基础采矿组件通过新调度器驱动建造，`team.data().plans` 非空不再整轮阻止其它组件申请下一批机会
-- [ ] 四矿钻机按 `miningNeed` 缺口在 130 格内逐级放宽搜索部署，远端矿复用同一候选评分/`joinBelt` 并线/预算/回本判断，无远矿特设双轨参数
-- [ ] 钻机升级（气动）、主干吞吐上限、并入点上限等既有正确行为保留
-- [ ] 冷启动不在单批中排过多传送带抽干核心铜（受焦点批次与 30 铜底线约束）
-- [ ] 无头经济单局可观察到四矿钻机按缺口稳定部署；`test-ai.ps1` 全绿
+- [x] 基础采矿组件通过新调度器驱动建造，`team.data().plans` 非空不再整轮阻止其它组件申请下一批机会：`EconomyComponent.update` 改三态（`BuildState`），`EconomyModules.update` 用 `FocusBatch.mayQueue` 逐组件裁决；`SimpleBrain.updateActive` 删掉全局 `plans` 硬闸，组件内部的 `plans.isEmpty()` 前置检查也一并删除
+- [x] 四矿钻机按 `miningNeed` 缺口在 130 格内逐级放宽搜索部署，远端矿复用同一候选评分/`joinBelt` 并线/预算/回本判断，无远矿特设双轨参数：`mineField` 的 30→60→90→130 逐级放宽不变；旧 `mineDistant` 双轨已删除（唯一调用点阶段 18 自票 07 起被适配器跳过）
+- [x] 钻机升级（气动）、主干吞吐上限、并入点上限等既有正确行为保留：`maybeUpgradeDrills`、`BeltFlow.drillsPerLane`、`BELT_JOIN_DRILLS`/`BELT_JOIN_MAX` 均未改动
+- [x] 冷启动不在单批中排过多传送带抽干核心铜（受焦点批次与 30 铜底线约束）：`FocusBatch.FOCUS_MAX_BATCH_PLANS`(6) 按**建筑数**限制单批规模，超限整批回滚（建筑与供料带一起撤）；矿线预算口径按 spec:109——基础采矿是收入来源不受 30 底线强制约束，只要求整条线一次买得起
+- [x] 无头经济单局可观察到四矿钻机按缺口稳定部署；`test-ai.ps1` 全绿：新增无头采样字段 `focus=owner:remaining/total`；`AiBrainTest.testFocusBatchDispatch` 24 项（派发闸门各分支 + 单批规模上限）+ `testBeltFlow` 5 项（矿线预算口径）；无头 Passage 种子 42 与票 07 基线同档（10 台钻机 cu=4/pb=2/coal=4），无回归

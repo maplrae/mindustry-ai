@@ -61,6 +61,20 @@
   - "大规模新批次"限定：实现一律挡任何新批次（比 spec 字面更严，安全方向）。
   - 同级组无轮转接缝：POWER/PROCESSING 静态 rank 固定（电力 0.5 介于 0 与 1 之间），"轮转尝试"由未来调用方实现。
 
+## 焦点批次派发与基础采矿接入（工单 08）
+
+工单 08 废除"`team.data().plans` 非空即整轮 return"的全局硬闸：组件自己按三态契约报告，管线用焦点批次闸门决定谁可以开新批次。
+
+- **三态契约**（`EconomyComponent.update` 返回 `BuildState`）：`QUEUED`（本轮排上计划/推进阶段，结束本轮遍历）/ `BUSY`（焦点批次仍在施工，不开新批次并结束本轮）/ `IDLE`（无需求、缺前置、买不起或本轮无成果，让位后续组件）。组件顺序不再手写，由 `EconomyModules.orderByPriority` 按 `ComponentPriority` 静态基准序派生（旧阶段适配器无类别，恒排最末位）。
+- **派发闸门**（`schedule/FocusBatch`，纯 Java，可离线测试）：
+  - `mayQueue(kind, pendingPlans, urgent)`：没有在途计划 → 任何组件可开批；焦点组件自己 → 可继续补齐自己批次内的断点；焦点批次剩 ≤6（`FOCUS_MAX_PLANS`）或完成度 ≥70%（`FOCUS_DONE_RATIO`）→ 放行；紧急组件可插队；否则让位。
+  - `noteQueued(kind, before, after)`：同一组件继续排 → 规模并入增量；别的组件排 → 焦点转移，规模 = **本轮新排数量**（把别人的旧计划算进来会让 `remaining` 虚高、永远到不了放行阈值）。
+  - `batchSizeAllowed`：`FOCUS_MAX_BATCH_PLANS`(6) 是**建筑数**上限（一条 40 格矿线 = 1 钻机 + 40 传送带计划，按计划数算会截断整条线）；超限时整批回滚（建筑与供料带一起撤，不留孤带）。
+  - 每队一个焦点批次（`SimpleBrain.TeamState.focusBatch`），无头采样行报告 `focus=owner:remaining/total`。
+- **基础采矿组件**（`ai/MiningComponent`）：按 `miningNeed` 缺口逐级放宽 30→60→90→130 格选点；远端矿复用同一套 `DrillSites`/`MiningField` 评分、`joinBelt` 并线、`affordableLine` 预算与回本判断——**无远矿特设双轨**（旧 `SimpleBrain.mineDistant` 已删除，其唯一调用点阶段 18 自票 07 起被适配器跳过）。
+- **预算口径**：基础采矿是收入来源，spec:109 的 30 铜底线**不**强制约束它（只要求整条线一次买得起——不能铺一半没钱、线接不通）。非基础采矿组件仍走 `CopperBudget` 的底线与 heldCu 扣减。
+- **已知问题（票 08 未修，基线同样存在）**：Passage 种子 42 上煤/沙钻机在 130 格内有矿但连续多轮放不下（"附近无可达矿"告警），四矿齐备需后续工单处理选点/布线。
+
 ## 旧阶段适配器（工单 07）
 
 `ai/LegacyStageAdapter` 是 `EconomyModules` 注册表的**最末位**组件（`COMPONENTS` 末尾），把还没迁移的非军事旧阶段包成组件，只有前面四个经济组件都 IDLE 时才推进。纯 Java 判定在 `schedule/LegacyStagePlan`（`AiBrainTest.testLegacyStagePlan` 37 项断言）。

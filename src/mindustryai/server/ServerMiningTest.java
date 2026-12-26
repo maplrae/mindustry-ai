@@ -388,6 +388,18 @@ public final class ServerMiningTest {
                 near[0], near[1], near[2], near[3], total[0], total[1], total[2], total[3]);
     }
 
+    /**
+     * 工单 08：焦点批次状态摘要（无头采样行用）。
+     * 形如 {@code mining:12/10} = 归属 mining、剩余 12、批次规模 10；无焦点时是 "-"。
+     */
+    private static String focusSummary(mindustry.game.Team target) {
+        var focus = SimpleBrain.focusSummary(target);
+        if (focus == null) {
+            return "-";
+        }
+        return focus;
+    }
+
     private static void sample(String tag) {
         if (team == null || team.core() == null) {
             return;
@@ -485,6 +497,7 @@ public final class ServerMiningTest {
                         + " (cu=@ pb=@ coal=@ sand=@)"
                         + " plans=@ (belt=@ drill=@ other=@ first=@)"
                         + " belts=@ heldCu=@"
+                        + " focus=@"
                         + " builders=@ [@] stage=@",
                 tag, Math.round(elapsedTicks / 60.0), Math.round(elapsedTicks),
                 copper, lead, coal, sand, snapshot.item(Items.silicon),
@@ -498,6 +511,7 @@ public final class ServerMiningTest {
                 team.data().plans.size,
                 beltPlans, drillPlans, otherPlans, firstPlan,
                 belts, heldCopper,
+                focusSummary(team),
                 Actuator.countBuilders(team), builders.toString().trim(),
                 SimpleBrain.stageName(team));
 

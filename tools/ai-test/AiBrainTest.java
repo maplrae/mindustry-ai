@@ -91,6 +91,7 @@ public final class AiBrainTest {
         testVanillaAiRules();
         testDeadlockRules();
         testSchedulerCore();
+        testFocusBatchDispatch();
         testRuntimeSwitchesPresets();
         testLegacyStagePlan();
 
@@ -1361,6 +1362,103 @@ public final class AiBrainTest {
         BuildState otherState = fb.canOpenNewBatch(ComponentPriority.Kind.FACTORY, false)
                 ? BuildState.QUEUED : BuildState.IDLE;
         check("未放行时其他组件只能 IDLE 让位", otherState == BuildState.IDLE);
+    }
+
+    /**
+     * 工单 08：焦点批次派发闸门（废除"plans 非空即整轮 return"的全局硬闸）。
+     *
+     * spec:106 "焦点批次（Focus Batch）替代全局 plans 硬闸"：
+     * 废除"team.data().plans 非空即整轮 return"；焦点批次剩余 ≤6 或完成度 ≥70% 前，
+     * 其他组件不另开新批次（焦点组件自身可补齐自己批次内的断点）；队列仅剩零散收尾时，
+     * 高优先级紧急组件允许插队。
+     */
+    private static void testFocusBatchDispatch() {
+        section("焦点批次派发闸门（工单 08）");
+
+        // —— 没有在途计划：任何组件都可以开新批次 ——
+        FocusBatch fb = new FocusBatch();
+        check("没有在途计划时任何组件都可开批（plans 非空不再整轮挡住）",
+                fb.mayQueue(ComponentPriority.Kind.MINING, 0, false)
+                        && fb.mayQueue(ComponentPriority.Kind.FACTORY, 0, false));
+
+        // —— 登记焦点批次：MINING 排了 10 个计划，其余组件被挡住 ——
+        fb.noteQueued(ComponentPriority.Kind.MINING, 0, 10);
+        check("登记焦点：归属是 MINING", fb.owner() == ComponentPriority.Kind.MINING);
+        checkInt("登记焦点：批次规模 = 10", 10, fb.submittedTotal());
+        check("焦点未放行时别的组件不能开批",
+                !fb.mayQueue(ComponentPriority.Kind.PROCESSING, 10, false));
+        check("焦点组件自己可以继续补齐批次（不受放行阈值限制）",
+                fb.ownerMayContinue(ComponentPriority.Kind.MINING)
+                        && fb.mayQueue(ComponentPriority.Kind.MINING, 10, false));
+
+        // —— 焦点批次消化到零散收尾（剩余 ≤6）后放行 ——
+        fb.syncPending(6);
+        checkInt("同步在途计划：剩余 = 6", 6, fb.remaining());
+        check("剩余 ≤6（零散收尾）后放行其它组件",
+                fb.mayQueue(ComponentPriority.Kind.PROCESSING, 6, false));
+
+        // —— 完成度 ≥70% 也放行（10 批里建好 7 个）——
+        FocusBatch fb2 = new FocusBatch();
+        fb2.noteQueued(ComponentPriority.Kind.MINING, 0, 10);
+        fb2.syncPending(3); // 10 → 3，完成度 70%
+        check("完成度 ≥70% 放行其它组件",
+                fb2.mayQueue(ComponentPriority.Kind.PROCESSING, 3, false));
+
+        // —— 未放行时紧急组件可以插队 ——
+        FocusBatch fb3 = new FocusBatch();
+        fb3.noteQueued(ComponentPriority.Kind.MINING, 0, 10);
+        check("未放行时紧急组件可插队（抢修电力/核心防御）",
+                fb3.mayQueue(ComponentPriority.Kind.POWER, 10, true));
+        check("未放行时非紧急组件仍被挡住",
+                !fb3.mayQueue(ComponentPriority.Kind.DEFENSE, 10, false));
+
+        // —— 有在途计划但没有登记焦点（外部排的计划）：只按零散阈值放行 ——
+        FocusBatch fb4 = new FocusBatch();
+        check("无焦点但有 6 个在途计划：放行（零散收尾）",
+                fb4.mayQueue(ComponentPriority.Kind.MINING, 6, false));
+        check("无焦点但有 10 个在途计划：挡住",
+                !fb4.mayQueue(ComponentPriority.Kind.MINING, 10, false));
+
+        // —— noteQueued 的规模口径 ——
+        FocusBatch fb5 = new FocusBatch();
+        fb5.noteQueued(ComponentPriority.Kind.MINING, 0, 10);
+        fb5.noteQueued(ComponentPriority.Kind.MINING, 10, 14); // 同一组件继续排：并入增量
+        checkInt("同一组件继续排：规模并入增量（10 + 4）", 14, fb5.submittedTotal());
+        checkInt("同一组件继续排：剩余同步抬高", 14, fb5.remaining());
+        fb5.noteQueued(ComponentPriority.Kind.POWER, 14, 18); // 别的组件排：焦点转移
+        check("别的组件排计划后焦点转移", fb5.owner() == ComponentPriority.Kind.POWER);
+        checkInt("焦点转移时规模 = 本轮新排的数量（不把别人的旧计划算进来）", 4, fb5.submittedTotal());
+        checkInt("焦点转移后 remaining = 本轮新排数量", 4, fb5.remaining());
+        check("转移后 4 个计划属于零散收尾（≤6），其它组件可开批",
+                fb5.mayQueue(ComponentPriority.Kind.PROCESSING, 4, false));
+
+        // —— 无归属组件（旧阶段适配器）排计划：清空焦点 ——
+        FocusBatch fb6 = new FocusBatch();
+        fb6.noteQueued(ComponentPriority.Kind.MINING, 0, 10);
+        fb6.noteQueued(null, 10, 12);
+        check("无归属组件排计划后焦点清空", !fb6.active());
+
+        // —— 计划全部建成：焦点复位 ——
+        FocusBatch fb7 = new FocusBatch();
+        fb7.noteQueued(ComponentPriority.Kind.MINING, 0, 10);
+        fb7.syncPending(0);
+        check("计划建完焦点复位", !fb7.active());
+        check("复位后没有在途计划也能开批",
+                fb7.mayQueue(ComponentPriority.Kind.PROCESSING, 0, false));
+
+        // —— 单批规模上限（spec:106「新批次提交前限制单批规模」）——
+        FocusBatch fb8 = new FocusBatch();
+        check("新批次规模 ≤6 允许",
+                fb8.batchSizeAllowed(ComponentPriority.Kind.MINING, 6, false));
+        check("新批次规模 >6 拒绝（避免一次 30–50 格带子抽干核心铜）",
+                !fb8.batchSizeAllowed(ComponentPriority.Kind.MINING, 7, false));
+        check("紧急组件不受单批上限限制",
+                fb8.batchSizeAllowed(ComponentPriority.Kind.DEFENSE, 12, true));
+        fb8.noteQueued(ComponentPriority.Kind.MINING, 0, 6);
+        check("焦点组件继续补齐自己的批次不受上限限制",
+                fb8.batchSizeAllowed(ComponentPriority.Kind.MINING, 9, false));
+        check("别的组件开新批次仍受上限限制",
+                !fb8.batchSizeAllowed(ComponentPriority.Kind.POWER, 9, false));
     }
 
     /** 工单 06：组件级运行时开关与预设档位（纯 Java 内核）。 */

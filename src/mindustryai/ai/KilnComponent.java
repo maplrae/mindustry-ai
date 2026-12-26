@@ -6,6 +6,8 @@ import mindustry.game.Team;
 import mindustry.type.Item;
 import mindustry.world.blocks.storage.CoreBlock.CoreBuild;
 import mindustryai.ModSettings;
+import mindustryai.schedule.BuildState;
+import mindustryai.schedule.ComponentPriority;
 
 /**
  * 窑炉组件：玻璃窑炉（沙 + 铅 -> 玻璃）。
@@ -33,25 +35,31 @@ public final class KilnComponent implements EconomyComponent {
     }
 
     @Override
+    public ComponentPriority.Kind kind() {
+        return ComponentPriority.Kind.ADVANCED;
+    }
+
+    @Override
     public boolean enabled() {
         return ModSettings.buildComponentEnabled(mindustryai.schedule.BuildPreset.ComponentId.ADVANCED_PROCESSING);
     }
 
     @Override
-    public boolean update(Team team, CoreBuild core) {
-        if(!team.data().plans.isEmpty()
-                || !MiningComponent.satisfied(team)
+    public BuildState update(Team team, CoreBuild core) {
+        // 工单 08：不再自己判"队列非空就整轮让位"——能不能开新批次由管线的
+        // 焦点批次闸门（FocusBatch.mayQueue）统一决定；这里只管自己的前置条件。
+        if(!MiningComponent.satisfied(team)
                 || !SimpleBrain.canAfford(team, BUDGET_COPPER)
                 // 保留一倍安全库存：压机石墨刚攒到 30 就被窑炉一次花光，石墨会长期归零。
                 || SimpleBrain.coreStock(team, Items.graphite) < BUDGET_GRAPHITE * 2
                 || SimpleBrain.coreStock(team, Items.lead) < BUDGET_LEAD){
-            return false;
+            return BuildState.IDLE;
         }
 
         // 没有发电机就没有电，窑炉建了也停着。
         SimpleBrain.Box generator = SimpleBrain.structureBox(team, Blocks.combustionGenerator);
         if(generator == null){
-            return false;
+            return BuildState.IDLE;
         }
 
         SimpleBrain.Box coreBox = SimpleBrain.box(core.tile.x, core.tile.y, core.block);
@@ -61,19 +69,19 @@ public final class KilnComponent implements EconomyComponent {
         if(SimpleBrain.structureBox(team, Blocks.kiln) == null){
             SimpleBrain.placePoweredStructure(team, Blocks.kiln, coreBox, CORE_GAP,
                     Items.sand, Items.lead);
-            return !team.data().plans.isEmpty();
+            return team.data().plans.isEmpty() ? BuildState.IDLE : BuildState.QUEUED;
         }
 
         if(!SimpleBrain.hasInput(team, coreBox, Items.metaglass)){
             SimpleBrain.connectStructures(team, Blocks.kiln, coreBox);
-            return !team.data().plans.isEmpty();
+            return team.data().plans.isEmpty() ? BuildState.IDLE : BuildState.QUEUED;
         }
         for(Item item : new Item[]{Items.sand, Items.lead}){
             SimpleBrain.feedStructure(team, Blocks.kiln, item);
             if(!team.data().plans.isEmpty()){
-                return true;
+                return BuildState.QUEUED;
             }
         }
-        return false;
+        return BuildState.IDLE;
     }
 }

@@ -5,6 +5,8 @@ import mindustry.content.Items;
 import mindustry.game.Team;
 import mindustry.world.blocks.storage.CoreBlock.CoreBuild;
 import mindustryai.ModSettings;
+import mindustryai.schedule.BuildState;
+import mindustryai.schedule.ComponentPriority;
 
 /**
  * 加工组件：把矿变成石墨和硅。
@@ -49,14 +51,21 @@ public final class ProcessingComponent implements EconomyComponent {
     }
 
     @Override
+    public ComponentPriority.Kind kind() {
+        return ComponentPriority.Kind.PROCESSING;
+    }
+
+    @Override
     public boolean enabled() {
         return ModSettings.buildComponentEnabled(mindustryai.schedule.BuildPreset.ComponentId.BASIC_PROCESSING);
     }
 
     @Override
-    public boolean update(Team team, CoreBuild core) {
-        if(!team.data().plans.isEmpty() || !MiningComponent.satisfied(team)){
-            return false;
+    public BuildState update(Team team, CoreBuild core) {
+        // 工单 08：不再自己判"队列非空就整轮让位"——能不能开新批次由管线的
+        // 焦点批次闸门（FocusBatch.mayQueue）统一决定；这里只管自己的前置条件。
+        if(!MiningComponent.satisfied(team)){
+            return BuildState.IDLE;
         }
 
         SimpleBrain.Box coreBox = SimpleBrain.box(core.tile.x, core.tile.y, core.block);
@@ -76,7 +85,7 @@ public final class ProcessingComponent implements EconomyComponent {
                     pressLinkTimes.put(key, nowSec);
                 }
                 if(!team.data().plans.isEmpty()){
-                    return true;
+                    return BuildState.QUEUED;
                 }
             }
             if(SimpleBrain.feedStructureNearby(team, Blocks.graphitePress, Items.coal)){
@@ -86,7 +95,7 @@ public final class ProcessingComponent implements EconomyComponent {
                 SimpleBrain.feedStructure(team, Blocks.graphitePress, Items.coal);
             }
             if(!team.data().plans.isEmpty()){
-                return true;
+                return BuildState.QUEUED;
             }
         }
 
@@ -112,7 +121,7 @@ public final class ProcessingComponent implements EconomyComponent {
                     }
                     if(SimpleBrain.placeStructureNear(team, lane, coreBox, Blocks.graphitePress,
                             CORE_GAP, 1, BELT_GAP, true, Items.coal)){
-                        return true;
+                        return BuildState.QUEUED;
                     }
                 }
             }
@@ -125,24 +134,24 @@ public final class ProcessingComponent implements EconomyComponent {
             smelterCoalStall = 0;
             if(!SimpleBrain.canAfford(team, SMELTER_BUDGET_COPPER)
                     || SimpleBrain.coreStock(team, Items.lead) < SMELTER_BUDGET_LEAD){
-                return false;
+                return BuildState.IDLE;
             }
             if(SimpleBrain.placePoweredStructure(team, Blocks.siliconSmelter, coreBox,
                     CORE_GAP, Items.sand, Items.coal)){
-                return true;
+                return BuildState.QUEUED;
             }
-            return false;
+            return BuildState.IDLE;
         }
         if(!SimpleBrain.hasInput(team, coreBox, Items.silicon)){
             SimpleBrain.connectStructures(team, Blocks.siliconSmelter, coreBox);
             if(!team.data().plans.isEmpty()){
-                return true;
+                return BuildState.QUEUED;
             }
         }
         // 沙线是熔炉专属：分不到就开新线；煤是共用料，优先从附近矿线分。
         SimpleBrain.feedStructure(team, Blocks.siliconSmelter, Items.sand);
         if(!team.data().plans.isEmpty()){
-            return true;
+            return BuildState.QUEUED;
         }
         // 附近煤矿线可能就在 12 格内却走不通（Maze 实测煤带贴着核心，被核心/别的矿线
         // 围住，扫描到 2 格煤带但“没有可行路线”），只分线的话熔炉永远缺煤、硅 0。
@@ -154,9 +163,9 @@ public final class ProcessingComponent implements EconomyComponent {
             SimpleBrain.feedStructure(team, Blocks.siliconSmelter, Items.coal);
         }
         if(!team.data().plans.isEmpty()){
-            return true;
+            return BuildState.QUEUED;
         }
-        return false;
+        return BuildState.IDLE;
     }
 
     /** 这条煤线参考格离所有已建好的压机都至少隔 6 格（保证第 2 台压机去另一段煤线安家）。 */

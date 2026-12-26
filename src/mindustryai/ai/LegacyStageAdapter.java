@@ -5,6 +5,7 @@ import mindustry.game.Team;
 import mindustry.world.blocks.storage.CoreBlock.CoreBuild;
 import mindustryai.ModSettings;
 import mindustryai.log.JsonlLog;
+import mindustryai.schedule.BuildState;
 import mindustryai.schedule.LegacyStagePlan;
 import mindustryai.schedule.StageGates;
 
@@ -57,7 +58,7 @@ public final class LegacyStageAdapter implements EconomyComponent {
      * @return true 表示本轮有在建/刚排的计划（让位语义：后面的组件不再排）
      */
     @Override
-    public boolean update(Team team, CoreBuild core) {
+    public BuildState update(Team team, CoreBuild core) {
         int stage = SimpleBrain.legacyStage();
 
         // 军事阶段/18/20/28/29/被组件开关关掉的阶段：直接跳过（不执行、不耗预算）。
@@ -69,12 +70,12 @@ public final class LegacyStageAdapter implements EconomyComponent {
         if(next >= StageGates.STAGE_COUNT && stage < StageGates.STAGE_COUNT){
             // 剩下的旧阶段全被跳过：把阶段号推到表尾，让 updateActive 进入维护期分支。
             SimpleBrain.setLegacyStage(StageGates.STAGE_COUNT);
-            return false;
+            return BuildState.IDLE;
         }
 
         // 重阶段（46 钛矿线）扫描重：与旧实现一样按 heavyTimer 60 tick 节流。
         if(LegacyStagePlan.isHeavyAdapterStage(stage) && !SimpleBrain.legacyHeavyReady()){
-            return false;
+            return BuildState.IDLE;
         }
 
         // 严格预算：本阶段预估铜耗 + 30 底线（不享受"铜在涨放宽 3/4"）。
@@ -86,17 +87,17 @@ public final class LegacyStageAdapter implements EconomyComponent {
                 !team.data().plans.isEmpty(), stage, budgetOk);
         switch(outcome){
             case YIELD_PIPELINE_BUSY -> {
-                return true; // 有别的计划在建：按 EconomyComponent 契约“等自己的计划建完”让位
+                return BuildState.QUEUED; // 有别的计划在建：按 EconomyComponent 契约“等自己的计划建完”让位
             }
             case YIELD_BUDGET -> {
-                return false;
+                return BuildState.IDLE;
             }
             case EXHAUSTED -> {
                 // 没有可跑的旧阶段了：把阶段号推到表尾，让 updateActive 进入维护期分支。
                 if(stage < StageGates.STAGE_COUNT){
                     SimpleBrain.setLegacyStage(StageGates.STAGE_COUNT);
                 }
-                return false;
+                return BuildState.IDLE;
             }
             default -> {
                 // RUN
@@ -115,12 +116,12 @@ public final class LegacyStageAdapter implements EconomyComponent {
         if(done){
             aiLog("阶段完成：" + SimpleBrain.legacyStageName(stage), "stage-done", team, stage);
             SimpleBrain.advanceLegacyStage();
-            return true; // 阶段推进了，本轮不再排新计划（也挡住后面的组件）
+            return BuildState.QUEUED; // 阶段推进了，本轮不再排新计划（也挡住后面的组件）
         }
         if(SimpleBrain.legacyNoOre()){
             aiLog("阶段缺矿跳过：" + SimpleBrain.legacyStageName(stage), "stage-skip", team, stage);
             SimpleBrain.advanceLegacyStage();
-            return true;
+            return BuildState.QUEUED;
         }
         if(failed){
             // 旧实现：异常也算一次失败尝试，累计到 MAX_STAGE_ATTEMPTS 后跳过该阶段。
@@ -129,15 +130,15 @@ public final class LegacyStageAdapter implements EconomyComponent {
                 aiLog("阶段连续失败跳过：" + SimpleBrain.legacyStageName(stage), "stage-skip", team, stage);
                 SimpleBrain.advanceLegacyStage();
             }
-            return true;
+            return BuildState.QUEUED;
         }
         SimpleBrain.bumpLegacyStageAttempts();
         if(SimpleBrain.legacyStageAttempts() > SimpleBrain.legacyMaxStageAttempts()){
             aiLog("阶段连续失败跳过：" + SimpleBrain.legacyStageName(stage), "stage-skip", team, stage);
             SimpleBrain.advanceLegacyStage();
-            return true;
+            return BuildState.QUEUED;
         }
-        return !team.data().plans.isEmpty();
+        return team.data().plans.isEmpty() ? BuildState.IDLE : BuildState.QUEUED;
     }
 
     /**
