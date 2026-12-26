@@ -230,12 +230,13 @@ public final class ModSettings {
 
     // ---------------- 工单 06：组件级运行时开关与预设（Core.settings 持久化） ----------------
 
-    /** 当前建造预设（持久化；缺失或非法时回落到 1.0 默认 full-military）。 */
+    /**
+     * 当前建造预设（持久化；缺失或非法时回落到 1.0 默认 full-military）。
+     * 组件开关的权威读写走 {@link #buildSwitchesState()}（同一份 {@code BuildPreset.State} 模型，
+     * 离线测试覆盖的就是这套语义）。
+     */
     public static mindustryai.schedule.BuildPreset.Preset buildPreset() {
-        String saved = Core.settings.getString(BUILD_PRESET, "");
-        mindustryai.schedule.BuildPreset.Preset preset =
-                mindustryai.schedule.BuildPreset.parse(saved);
-        return preset != null ? preset : mindustryai.schedule.BuildPreset.DEFAULT_PRESET;
+        return buildSwitchesState().preset();
     }
 
     /** 切换建造预设：把全部组件开关重写为该预设默认值（清除单组件覆盖），并持久化。 */
@@ -244,21 +245,18 @@ public final class ModSettings {
             return;
         }
         Core.settings.put(BUILD_PRESET, preset.id);
+        var state = new mindustryai.schedule.BuildPreset.State();
+        state.applyPreset(preset);
         for (mindustryai.schedule.BuildPreset.ComponentId id
                 : mindustryai.schedule.BuildPreset.ComponentId.values()) {
-            Core.settings.put(componentKey(id),
-                    mindustryai.schedule.BuildPreset.defaultEnabled(preset, id));
+            Core.settings.put(componentKey(id), state.enabled(id));
         }
+        invalidateSwitches();
     }
 
     /** 某建造组件当前是否启用（热路径入口；未显式保存时用当前预设默认值）。 */
     public static boolean buildComponentEnabled(mindustryai.schedule.BuildPreset.ComponentId id) {
-        if (id == null) {
-            return false;
-        }
-        mindustryai.schedule.BuildPreset.Preset preset = buildPreset();
-        return Core.settings.getBool(componentKey(id),
-                mindustryai.schedule.BuildPreset.defaultEnabled(preset, id));
+        return buildSwitchesState().enabled(id);
     }
 
     /** 单独开关某建造组件（不影响其他组件与预设 id）；持久化。 */
@@ -268,35 +266,63 @@ public final class ModSettings {
             return;
         }
         Core.settings.put(componentKey(id), value);
+        invalidateSwitches();
+    }
+
+    /**
+     * 从 Core.settings 读出当前预设与全部组件开关（每次重建 State：设置可通过 /ai、
+     * HUD 或外部修改改动，不能缓存）。
+     */
+    private static mindustryai.schedule.BuildPreset.State buildSwitchesState() {
+        var cached = cachedSwitches;
+        if (cached != null) {
+            return cached;
+        }
+        java.util.Map<mindustryai.schedule.BuildPreset.ComponentId, Boolean> saved =
+                new java.util.EnumMap<>(mindustryai.schedule.BuildPreset.ComponentId.class);
+        var preset = mindustryai.schedule.BuildPreset.parse(
+                Core.settings.getString(BUILD_PRESET, ""));
+        if (preset == null) {
+            preset = mindustryai.schedule.BuildPreset.DEFAULT_PRESET;
+        }
+        for (mindustryai.schedule.BuildPreset.ComponentId id
+                : mindustryai.schedule.BuildPreset.ComponentId.values()) {
+            String key = componentKey(id);
+            if (Core.settings.has(key)) {
+                saved.put(id, Core.settings.getBool(key, false));
+            }
+        }
+        var state = new mindustryai.schedule.BuildPreset.State();
+        state.load(preset, saved);
+        cachedSwitches = state;
+        return state;
+    }
+
+    /** 热路径用的状态缓存；任何写入都经 ModSettings 的 setter，所以写后置空即可。 */
+    private static volatile mindustryai.schedule.BuildPreset.State cachedSwitches;
+
+    private static void invalidateSwitches() {
+        cachedSwitches = null;
     }
 
     /** 当前预设是否有单组件覆盖（HUD/日志展示为自定义）。 */
     public static boolean buildPresetCustomized() {
-        mindustryai.schedule.BuildPreset.Preset preset = buildPreset();
-        for (mindustryai.schedule.BuildPreset.ComponentId id
-                : mindustryai.schedule.BuildPreset.ComponentId.values()) {
-            if (buildComponentEnabled(id)
-                    != mindustryai.schedule.BuildPreset.defaultEnabled(preset, id)) {
-                return true;
-            }
-        }
-        return false;
+        return buildSwitchesState().customized();
     }
 
     /**
      * 经济组件管线（替代旧 {@code MINING_ONLY} 热路径）：
-     * economy-only 与迁移期 legacy-0.6（0.6.12 编译期默认就是纯经济）都走 EconomyModules 经济组件管线；
-     * industrial / full-military 走旧阶段表（直到票 07/08 逐个组件接入）。
+     * economy-only 只跑 EconomyModules 经济组件；
+     * industrial / full-military / legacy-0.6 走旧阶段表（组件开关按 StageGates 裁剪；
+     * legacy-0.6 是迁移期旧路径对照档，见 {@link #legacyPipeline()}）。
      */
     public static boolean economyOnly() {
-        var preset = buildPreset();
-        return preset == mindustryai.schedule.BuildPreset.Preset.ECONOMY_ONLY
-                || preset == mindustryai.schedule.BuildPreset.Preset.LEGACY_0_6;
+        return buildPreset() == mindustryai.schedule.BuildPreset.Preset.ECONOMY_ONLY;
     }
 
     /** 迁移期对照档：旧阶段表路径（legacy-0.6；Contract 阶段删除）。 */
     public static boolean legacyPipeline() {
-        return buildPreset() == mindustryai.schedule.BuildPreset.Preset.LEGACY_0_6;
+        return buildSwitchesState().legacyPipeline();
     }
 
     /** 任一军事建造组件（单位工厂或防御维修）启用。 */

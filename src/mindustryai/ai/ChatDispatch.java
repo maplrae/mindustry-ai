@@ -103,6 +103,7 @@ public final class ChatDispatch {
                 if (preset != null) {
                     ModSettings.setBuildPreset(preset);
                     toast("建造预设：" + mindustryai.schedule.BuildPreset.title(preset));
+                    return;
                 }
             }
             case "nn" -> {

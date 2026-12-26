@@ -136,10 +136,10 @@ public final class ChatCommand {
 
         if (key.equals("preset")) {
             // /ai preset full-military 或 /ai 预设 纯经济
-            String value = parts[1].toLowerCase();
             if (parts.length != 2) {
                 return null;
             }
+            String value = parts[1].toLowerCase(java.util.Locale.ROOT);
             return mindustryai.schedule.BuildPreset.parse(value) == null
                     ? null : new Setting("preset", value);
         }
@@ -148,8 +148,8 @@ public final class ChatCommand {
             if (parts.length != 3) {
                 return null;
             }
-            String id = parts[1].toLowerCase();
-            String value = parts[2].toLowerCase();
+            String id = parts[1].toLowerCase(java.util.Locale.ROOT);
+            String value = parts[2].toLowerCase(java.util.Locale.ROOT);
             if (mindustryai.schedule.BuildPreset.parseComponent(id) == null) {
                 return null;
             }

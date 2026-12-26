@@ -2,7 +2,6 @@ package mindustryai.ai;
 
 import mindustry.game.Team;
 import mindustry.world.blocks.storage.CoreBlock.CoreBuild;
-import mindustryai.ModSettings;
 import mindustryai.schedule.BuildPreset;
 
 /**
@@ -16,39 +15,26 @@ import mindustryai.schedule.BuildPreset;
  */
 public final class EconomyModules {
 
-    /** 组件注册项：组件实现 + 对应的运行时开关 id。 */
-    public record Entry(EconomyComponent component, BuildPreset.ComponentId id) {
-    }
-
-    private static final Entry[] COMPONENTS = {
-            new Entry(new MiningComponent(), BuildPreset.ComponentId.BASIC_MINING),
-            new Entry(new ProcessingComponent(), BuildPreset.ComponentId.BASIC_PROCESSING),
-            new Entry(new PowerComponent(), BuildPreset.ComponentId.POWER),
-            new Entry(new KilnComponent(), BuildPreset.ComponentId.ADVANCED_PROCESSING)
+    /** 按优先级排列的经济组件（组件自身的 {@code enabled()} 读运行时开关）。 */
+    private static final EconomyComponent[] COMPONENTS = {
+            new MiningComponent(),
+            new ProcessingComponent(),
+            new PowerComponent(),
+            new KilnComponent()
     };
 
     private EconomyModules() {
     }
 
-    /** 按运行时开关顺序推进组件；关闭的组件跳过（返回 IDLE 语义），继续跑其余组件。 */
+    /**
+     * 按顺序推进组件：关闭的组件由 {@code enabled()} 返回 false 跳过（等同返回 IDLE），
+     * 继续跑其余组件；任一组件排上了计划就结束本轮（一次只推进一件事）。
+     */
     public static void update(Team team, CoreBuild core) {
-        for(Entry entry : COMPONENTS){
-            if(!ModSettings.buildComponentEnabled(entry.id())){
-                continue;
-            }
-            if(entry.component().enabled() && entry.component().update(team, core)){
+        for(EconomyComponent component : COMPONENTS){
+            if(component.enabled() && component.update(team, core)){
                 return;
             }
         }
-    }
-
-    /** 组件开关 id 是否启用（供测试/日志复用）。 */
-    public static boolean componentEnabled(BuildPreset.ComponentId id) {
-        return ModSettings.buildComponentEnabled(id);
-    }
-
-    /** 当前注册的组件（含 id），供日志/测试遍历。 */
-    public static Entry[] entries() {
-        return COMPONENTS.clone();
     }
 }

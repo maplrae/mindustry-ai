@@ -1473,6 +1473,59 @@ public final class AiBrainTest {
         check("full-military 的军事组件多于 economy-only",
                 BuildPreset.components(BuildPreset.Preset.FULL_MILITARY).size()
                         > BuildPreset.components(BuildPreset.Preset.ECONOMY_ONLY).size());
+
+        // —— 阶段→组件映射（旧 61 阶段表；关闭组件时跳过对应阶段）——
+        check("stage 10/12 归单位工厂，13/14 归防御维修，47/48（双管+弹药）归防御维修",
+                mindustryai.schedule.StageGates.componentFor(10) == BuildPreset.ComponentId.UNIT_FACTORY
+                        && mindustryai.schedule.StageGates.componentFor(12) == BuildPreset.ComponentId.UNIT_FACTORY
+                        && mindustryai.schedule.StageGates.componentFor(13) == BuildPreset.ComponentId.DEFENSE
+                        && mindustryai.schedule.StageGates.componentFor(14) == BuildPreset.ComponentId.DEFENSE
+                        && mindustryai.schedule.StageGates.componentFor(47) == BuildPreset.ComponentId.DEFENSE
+                        && mindustryai.schedule.StageGates.componentFor(48) == BuildPreset.ComponentId.DEFENSE);
+        check("stage 46 归高级挖矿，stage 7/9 归电力，stage 35 归高级加工",
+                mindustryai.schedule.StageGates.componentFor(46) == BuildPreset.ComponentId.ADVANCED_MINING
+                        && mindustryai.schedule.StageGates.componentFor(7) == BuildPreset.ComponentId.POWER
+                        && mindustryai.schedule.StageGates.componentFor(9) == BuildPreset.ComponentId.POWER
+                        && mindustryai.schedule.StageGates.componentFor(35) == BuildPreset.ComponentId.ADVANCED_PROCESSING);
+        int mappedMilitary = 0;
+        int unmapped = 0;
+        for (int stage = 0; stage < mindustryai.schedule.StageGates.STAGE_COUNT; stage++) {
+            var id = mindustryai.schedule.StageGates.componentFor(stage);
+            if (id == null) {
+                unmapped++;
+            } else if (id == BuildPreset.ComponentId.UNIT_FACTORY
+                    || id == BuildPreset.ComponentId.DEFENSE) {
+                mappedMilitary++;
+            }
+        }
+        check("24 个军事阶段全部映射（旧 24 个军事阶段编号无遗漏）", mappedMilitary == 24);
+        check("仅「扩建核心」阶段 19 无组件归属（始终允许）", unmapped == 1
+                && mindustryai.schedule.StageGates.componentFor(19) == null);
+
+        // —— allowed()：按组件开关裁剪阶段 ——
+        BuildPreset.State industrialState = new BuildPreset.State();
+        industrialState.applyPreset(BuildPreset.Preset.INDUSTRIAL);
+        check("industrial（防御开、工厂关）允许 13/14/47/48、拒绝 10/12",
+                mindustryai.schedule.StageGates.allowed(13, industrialState::enabled)
+                        && mindustryai.schedule.StageGates.allowed(47, industrialState::enabled)
+                        && mindustryai.schedule.StageGates.allowed(48, industrialState::enabled)
+                        && !mindustryai.schedule.StageGates.allowed(10, industrialState::enabled)
+                        && !mindustryai.schedule.StageGates.allowed(12, industrialState::enabled));
+        BuildPreset.State fullState = new BuildPreset.State();
+        fullState.applyPreset(BuildPreset.Preset.FULL_MILITARY);
+        check("full-military 默认关闭高级挖矿（stage 46 被跳过）",
+                !mindustryai.schedule.StageGates.allowed(46, fullState::enabled));
+        check("无归属阶段 19 始终允许", mindustryai.schedule.StageGates.allowed(19, id -> false));
+        check("关闭 BASIC_MINING 时,矿业阶段 0/1 被跳过",
+                !mindustryai.schedule.StageGates.allowed(0, id -> false)
+                        && !mindustryai.schedule.StageGates.allowed(1, id -> false));
+
+        // —— 预设语义：legacy-0.6 组件集 = economy-only 集（但走旧阶段表路径）——
+        check("legacy-0.6 与经济预设组件集相同但标记为旧管线",
+                BuildPreset.components(BuildPreset.Preset.LEGACY_0_6)
+                        .equals(BuildPreset.components(BuildPreset.Preset.ECONOMY_ONLY))
+                        && legacy.legacyPipeline()
+                        && !new BuildPreset.State().legacyPipeline());
     }
 
     private static void section(String title) {

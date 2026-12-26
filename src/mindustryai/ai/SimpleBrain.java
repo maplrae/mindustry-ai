@@ -521,7 +521,9 @@ public final class SimpleBrain {
 
         // 纯挖矿模式：先把铜/铅/煤/沙的钻机补到目标数量，再进入压机/熔炉阶段。
         // 否则只有 1 台铅钻时，压机要等 20 铅，会卡住整条建造链。
-        if(!ModSettings.factoryEnabled()){
+        // 工单 06：economy-only 已在上面提前返回；这里只对走阶段表的档位生效，
+        // 用"是否有军工组件"判断是否仍处在纯经济/纯挖矿阶段（与旧 MILITARY_ENABLED 语义一致）。
+        if(!ModSettings.militaryEnabled()){
             if(!miningTargetsMet(team, snapshot.core)){
                 return;
             }
@@ -627,45 +629,16 @@ public final class SimpleBrain {
     }
 
     /**
-     * 0.6.4 临时：这些阶段只造兵/炮塔/维修器，纯挖矿模式下直接跳过。
-     * 阶段仍会被标记为完成，状态机会继续往后推进。
-     *
-     * 工单 06：军事阶段按组件开关细分——
-     * 防御类阶段（炮塔/维修器/墙）需要 DEFENSE 组件；工厂/进攻类需要 UNIT_FACTORY 组件。
+     * 该阶段对应的组件开关是否允许运行（无归属阶段始终允许）。
+     * 工单 06：阶段→组件的归属在纯 Java {@link mindustryai.schedule.StageGates} 里（可离线测试）；
+     * 关闭对应组件时该阶段跳过（等同返回 IDLE 让位）。
      */
-    private static boolean isMilitaryStage(int value) {
-        return isDefenseStage(value) || isFactoryStage(value);
-    }
-
-    /** 防御类阶段：双管/散射/弹药线/维修器/电弧/Lancer/前线墙。 */
-    private static boolean isDefenseStage(int value) {
-        return switch(value){
-            case 13, 14, 17, 27, 44, 45, 59, 60 -> true;
-            default -> false;
-        };
-    }
-
-    /** 工厂/进攻类阶段：地面/空军工厂、重构器、第二工厂与补给。 */
-    private static boolean isFactoryStage(int value) {
-        return switch(value){
-            case 10, 11, 12, 22, 23, 24, 25, 26, 47, 48, 49, 50, 51, 52, 56, 57 -> true;
-            default -> false;
-        };
-    }
-
-    /** 该军事阶段对应的组件是否启用（防御阶段看 DEFENSE，工厂/进攻阶段看 UNIT_FACTORY）。 */
-    private static boolean militaryStageAllowed(int value) {
-        if(isDefenseStage(value)){
-            return ModSettings.defenseEnabled();
-        }
-        if(isFactoryStage(value)){
-            return ModSettings.factoryEnabled();
-        }
-        return true;
+    private static boolean stageAllowedBySwitches(int value) {
+        return mindustryai.schedule.StageGates.allowed(value, ModSettings::buildComponentEnabled);
     }
 
     private static boolean runStage(Team team, CoreBuild core) {
-        if(isMilitaryStage(stage) && !militaryStageAllowed(stage)){
+        if(!stageAllowedBySwitches(stage)){
             return true;
         }
 
@@ -2487,7 +2460,9 @@ public final class SimpleBrain {
         }
 
         // 0.6.4 纯挖矿：维护期继续把钻机补到目标数量，挖矿不会停在阶段表结束的那一刻。
-        if(!ModSettings.factoryEnabled()){
+        // 工单 06：这属于基础采矿组件，按该组件开关决定（不再绑在军工/工厂开关上）。
+        if(ModSettings.buildComponentEnabled(
+                mindustryai.schedule.BuildPreset.ComponentId.BASIC_MINING)){
             Box miningBox = box(core.tile.x, core.tile.y, core.block);
             ensureDrillCount(team, Items.copper, minerTarget(MINING_COPPER_TARGET), miningBox);
             ensureDrillCount(team, Items.lead, minerTarget(MINING_LEAD_TARGET), miningBox);
@@ -4866,9 +4841,17 @@ public final class SimpleBrain {
         Box coreBox = box(core.tile.x, core.tile.y, core.block);
 
         switch(situation){
-            case ANTI_AIR -> placeStructures(team, coreBox, Blocks.scatter, false, 3, 7, 2);
-            case GROUND_DEFENSE -> placeStructures(team, coreBox, Blocks.duo, false, 2, 6,
-                    Math.min(2, Math.max(1, DUO_TARGET - countStructures(team, Blocks.duo))));
+            case ANTI_AIR -> {
+                if(ModSettings.defenseEnabled()){
+                    placeStructures(team, coreBox, Blocks.scatter, false, 3, 7, 2);
+                }
+            }
+            case GROUND_DEFENSE -> {
+                if(ModSettings.defenseEnabled()){
+                    placeStructures(team, coreBox, Blocks.duo, false, 2, 6,
+                            Math.min(2, Math.max(1, DUO_TARGET - countStructures(team, Blocks.duo))));
+                }
+            }
             case POWER -> {
                 ensureGenerators(team, core,
                         Math.min(countStructures(team, Blocks.combustionGenerator) + 2, POWER_CAP));

@@ -410,6 +410,9 @@ public final class MainHud {
                 page.row();
             }
         }
+        if (mindustryai.schedule.BuildPreset.ComponentId.values().length % 2 == 1) {
+            page.row();
+        }
 
         page.add(new Label("对局设置", Styles.defaultLabel)).left().colspan(2).padTop(6f).row();
 

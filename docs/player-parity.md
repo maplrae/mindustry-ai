@@ -41,12 +41,12 @@
 | `/ai expand on\|off` | 是否允许从集结主动转进攻 | on |
 | `/ai miners N` | 铜/铅/煤/沙的目标钻机数，0 = 阶段表默认 | 0 |
 | `/ai army N` | 发起进攻的最少兵力（不低于 6），0 = 默认 | 0 |
-| `/ai builders N` | 工程单位并发数，0 = 难度默认（**MVP 1.0 已知缺口**：票 01 移除免费 Poly 后该设置暂不影响施工池；等票 06 运行时开关重做，见 `.scratch/mvp-1.0-build/issues/06-runtime-switches-presets.md`） | 0 |
+| `/ai builders N` | 工程单位并发数，0 = 难度默认（**MVP 1.0 已知缺口**：票 01 移除免费 Poly 后该设置暂不影响施工池，等 `Actuator` 施工池接线工单） | 0 |
 | `/ai mode output\|efficiency` | 钻机选点：产量优先 / 材料效率（至少盖住一半矿、更偏向就近） | output |
 | `/ai preset <name>` | 切换建造预设：`economy-only` / `industrial` / `full-military` / `legacy-0.6`（迁移期对照档，Contract 删除）；切换即重写全部组件开关并持久化 | full-military |
 | `/ai component <id> on\|off` | 单独开关一个建造组件（id 或中文名：mining/processing/power/advanced-processing/unit-factory/defense/advanced-mining） | 预设默认 |
 
-**预设档位**：`economy-only`（基础采矿+基础加工+电力+高级加工）、`industrial`（+防御维修）、`full-military`（1.0 默认：再加单位工厂；高级挖矿默认关）、`legacy-0.6`（迁移期 A/B 对照，沿用 0.6.12 经济行为，票 24 删除）。关闭单个组件时管线跳过它（等同返回 IDLE）继续跑其余组件；`/ai build off` 仍是建造急停。
+**预设档位**：`economy-only`（基础采矿+基础加工+电力+高级加工）、`industrial`（+防御维修）、`full-military`（1.0 默认：再加单位工厂；高级挖矿默认关）、`legacy-0.6`（迁移期 A/B 对照：走旧 61 阶段表路径，票 24 删除）。关闭单个组件时管线跳过它（等同返回 IDLE，旧阶段表按 `StageGates` 阶段→组件映射跳过对应阶段）继续跑其余组件；`/ai build off` 仍是建造急停。
 
 开关只约束 AI 的自动决策；玩家/LLM 的明确指令仍然优先。
 
