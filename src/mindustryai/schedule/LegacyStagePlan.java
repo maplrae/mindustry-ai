@@ -100,6 +100,10 @@ public final class LegacyStagePlan {
      * 适配器本阶段预估铜耗（按官方造价逐阶段取上界；30 铜底线由
      * {@link #budgetAllows} 再加）。
      *
+     * 查表没有默认兜底：未登记的编号直接抛错（复盘 07——曾用 {@code default -> 12}
+     * 把 1000 铜的扩建核心当 12 铜放行过）。新增阶段必须在本表显式登记，
+     * 测试遍历全部适配器阶段断言不抛错。
+     *
      * 已知近似（工单 07 评审登记）：传送带按固定 12 铜/段估算，不是逐条线路真实长度；
      * 单阶段多个建筑时取"目标台数 × 单台造价"上界。Contract 阶段整张表删除。
      * 对应官方造价见 `.tools/Mindustry-git/core/src/mindustry/content/Blocks.java`。
@@ -127,12 +131,12 @@ public final class LegacyStagePlan {
             case 40 -> 35;          // 蒸汽发电机（35 铜）
             case 41, 42 -> 12;      // 蒸汽机煤线/水管
             case 43 -> 40;          // 电池组（8 台 × 5，取上界）
-            case 44, 45 -> 20;      // 前线电网/电弧炮群（已有建筑补电为主）
             case 46 -> 12;          // 钛矿线（钻机 + 带子）
             case 53, 54 -> 48;      // 多钻头（4 台 × 12）
             case 55 -> 36;          // 气动钻机（2 台 × 18）
             case 58 -> 30;          // 太阳能（lead 为主，铜耗小）
-            default -> 12;
+            default -> throw new IllegalArgumentException(
+                    "旧阶段成本未登记：" + stage + "（" + StageGates.name(stage) + "）");
         };
     }
 }

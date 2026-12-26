@@ -1573,7 +1573,7 @@ public final class AiBrainTest {
                 militarySkipped++;
             }
         }
-        check("61 阶段里军事阶段正好 24 个（票 07 要求全部不进适配器）", militarySkipped == 24);
+        checkInt("军事阶段数（票 07 要求全部不进适配器）", 24, militarySkipped);
         check("高级挖矿阶段 46 非军事，属适配器（由组件开关门控）",
                 mindustryai.schedule.LegacyStagePlan.isAdapterStage(46)
                         && !mindustryai.schedule.StageGates.allowed(46, id -> false));
@@ -1591,8 +1591,7 @@ public final class AiBrainTest {
                 adapterStages++;
             }
         }
-        check("61 阶段里适配器覆盖 33 个（61 − 24 军事 − 4 分矿）",
-                adapterStages == 33);
+        checkInt("适配器阶段数（61 − 24 军事 − 4 分矿）", 33, adapterStages);
         check("越界阶段不是适配器阶段",
                 !mindustryai.schedule.LegacyStagePlan.isAdapterStage(-1)
                         && !mindustryai.schedule.LegacyStagePlan.isAdapterStage(
@@ -1668,8 +1667,8 @@ public final class AiBrainTest {
 
         // —— 成本估算表：官方造价下界（评审抓到 19 核心 1000 铜只按 12 算）——
         // 参照 .tools/Mindustry-git/core/src/mindustry/content/Blocks.java 的 requirements。
-        check("扩建核心 19 按 core-shard 真实造价 1000 铜估算（不能放行 12 铜就排核心）",
-                mindustryai.schedule.LegacyStagePlan.stageCostCopper(19) == 1000);
+        checkInt("扩建核心 19 按 core-shard 真实造价 1000 铜估算（不能放行 12 铜就排核心）",
+                1000, mindustryai.schedule.LegacyStagePlan.stageCostCopper(19));
         check("19 的预算：核心铜 1030 放行（1000+30）、1029 拒绝",
                 mindustryai.schedule.LegacyStagePlan.budgetAllows(
                         mindustryai.schedule.LegacyStagePlan.stageCostCopper(19), 1030, 0)
@@ -1685,6 +1684,33 @@ public final class AiBrainTest {
         check("所有适配器阶段成本都 ≥ 0 且预算必查（null 安全：0 成本只要 ≥30 铜）",
                 mindustryai.schedule.LegacyStagePlan.budgetAllows(0, 30, 0)
                         && !mindustryai.schedule.LegacyStagePlan.budgetAllows(0, 29, 0));
+        // 复盘 07：成本表原来的 default -> 12 会把没登记的阶段（含 1000 铜的扩建核心）当 12 铜。
+        // 现在默认分支抛错——遍历全部适配器阶段必须都能查到成本，新加阶段忘了登记就会红。
+        int unregistered = 0;
+        try {
+            for (int s = 0; s < mindustryai.schedule.StageGates.STAGE_COUNT; s++) {
+                if (mindustryai.schedule.LegacyStagePlan.isAdapterStage(s)) {
+                    if (mindustryai.schedule.LegacyStagePlan.stageCostCopper(s) < 0) {
+                        unregistered++;
+                    }
+                }
+            }
+        } catch (IllegalArgumentException e) {
+            unregistered++;
+        }
+        check("33 个适配器阶段的成本全部登记（没有 default 兜底掩盖新阶段）",
+                unregistered == 0);
+        check("未登记阶段直接抛错而不是静默按默认值放行",
+                throwsIllegalArgument(() -> mindustryai.schedule.LegacyStagePlan.stageCostCopper(99)));
+    }
+
+    private static boolean throwsIllegalArgument(Runnable body) {
+        try {
+            body.run();
+            return false;
+        } catch (IllegalArgumentException e) {
+            return true;
+        }
     }
 
     private static void section(String title) {
@@ -1699,6 +1725,20 @@ public final class AiBrainTest {
         }else{
             failed++;
             System.out.println("  [FAIL] " + name);
+        }
+    }
+
+    /**
+     * 数值断言：失败时把实际值与期望值一起打出来（复盘 07——本轮 3 次「断言写错」）
+     * 只看到 [FAIL] 时还得回去读实现/手算；带实际值能秒判是写错了期望还是实现错。
+     */
+    private static void checkInt(String name, int expected, int actual) {
+        if(expected == actual){
+            passed++;
+            System.out.println("  [PASS] " + name);
+        }else{
+            failed++;
+            System.out.println("  [FAIL] " + name + " 期望 " + expected + " 实际 " + actual);
         }
     }
 }
