@@ -50,7 +50,7 @@ public final class ProcessingComponent implements EconomyComponent {
 
     @Override
     public boolean enabled() {
-        return ModSettings.PROCESSING_ENABLED;
+        return ModSettings.buildComponentEnabled(mindustryai.schedule.BuildPreset.ComponentId.BASIC_PROCESSING);
     }
 
     @Override

@@ -71,6 +71,7 @@ function Start-EconRunAsync {
         [long]$Seed = -1,
         [string]$Role = '',
         [double]$RoleDisableAt = 0,
+        [string]$Preset = '',
         [switch]$NoCoreUnit,
         [switch]$Dump,
         [string]$ServerJar = 'D:\Downloads\server-release.jar',
@@ -120,6 +121,7 @@ function Start-EconRunAsync {
     if ($Seed -ge 0) { $jvmArgs += "-Dmindustryai.test.seed=$Seed" }
     if ($Role) { $jvmArgs += "-Dmindustryai.test.role=$Role" }
     if ($RoleDisableAt -gt 0) { $jvmArgs += "-Dmindustryai.test.roleDisableAt=$RoleDisableAt" }
+    if ($Preset) { $jvmArgs += "-Dmindustryai.test.preset=$Preset" }
 
     # 服务器启动命令：config port N,host Map survival —— 独立端口。
     $serverArgs = @("config port $port,host $Map survival")
@@ -156,6 +158,7 @@ function Start-EconRunAsync {
         LogDir = $LogDir
         Clean = [bool]$Clean
         Role = $Role
+        Preset = $Preset
         Tag = ''
     }
 }

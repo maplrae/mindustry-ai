@@ -100,7 +100,8 @@ public final class ChatCommand {
      * 解析配置类命令；不是配置命令时返回 null。
      *
      * 支持：miners/钻机 N、army/军队 N、builders/工程 N、build/建造 on|off、
-     * attack/进攻 on|off、expand/扩张 on|off、mode/模式 output|efficiency。
+     * attack/进攻 on|off、expand/扩张 on|off、mode/模式 output|efficiency、
+     * nn/神经网络 on|off、preset/预设 <name>、component/组件 <id> on|off。
      */
     public static Setting parseSetting(String message) {
         if (message == null) {
@@ -125,10 +126,38 @@ public final class ChatCommand {
             case "expand", "扩张" -> "expand";
             case "mode", "模式" -> "mode";
             case "nn", "神经网络" -> "nn";
+            case "preset", "预设" -> "preset";
+            case "component", "组件" -> "component";
             default -> null;
         };
         if (key == null) {
             return null;
+        }
+
+        if (key.equals("preset")) {
+            // /ai preset full-military 或 /ai 预设 纯经济
+            String value = parts[1].toLowerCase();
+            if (parts.length != 2) {
+                return null;
+            }
+            return mindustryai.schedule.BuildPreset.parse(value) == null
+                    ? null : new Setting("preset", value);
+        }
+        if (key.equals("component")) {
+            // /ai component power off / /ai 组件 电力 关
+            if (parts.length != 3) {
+                return null;
+            }
+            String id = parts[1].toLowerCase();
+            String value = parts[2].toLowerCase();
+            if (mindustryai.schedule.BuildPreset.parseComponent(id) == null) {
+                return null;
+            }
+            if (!value.equals("on") && !value.equals("off")
+                    && !value.equals("开") && !value.equals("关")) {
+                return null;
+            }
+            return new Setting("component:" + id, value);
         }
 
         String value = parts[1].toLowerCase();

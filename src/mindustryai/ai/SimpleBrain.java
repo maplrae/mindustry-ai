@@ -483,7 +483,7 @@ public final class SimpleBrain {
             return;
         }
 
-        if(!ModSettings.MINING_ONLY){
+        if(!ModSettings.economyOnly()){
             ensureFactoryProduction(team);
             // 局势反应：被打、被空袭、缺电、缺料时插队补建，不打断主线阶段。
             ensureReactive(team, snapshot.core);
@@ -502,7 +502,7 @@ public final class SimpleBrain {
 
         // 压机/熔炉是整条经济链的咽喉：计划被 reconcilePlans 清掉或被拆后，
         // 阶段表已经走过去了、不会再回头补，这里每轮兜底一次。
-        if(!ModSettings.MINING_ONLY && !ModSettings.MILITARY_ENABLED
+        if(!ModSettings.economyOnly() && !ModSettings.militaryEnabled()
                 && ensureKeyStructures(team, snapshot.core)){
             return;
         }
@@ -514,14 +514,14 @@ public final class SimpleBrain {
         }
 
         // 只做挖矿：补钻机 + 铺传送带，阶段表（压机/熔炉/发电/工厂/第二核心）整套不碰。
-        if(ModSettings.MINING_ONLY){
+        if(ModSettings.economyOnly()){
             miningOnly(team, snapshot.core);
             return;
         }
 
         // 纯挖矿模式：先把铜/铅/煤/沙的钻机补到目标数量，再进入压机/熔炉阶段。
         // 否则只有 1 台铅钻时，压机要等 20 铅，会卡住整条建造链。
-        if(!ModSettings.MILITARY_ENABLED){
+        if(!ModSettings.factoryEnabled()){
             if(!miningTargetsMet(team, snapshot.core)){
                 return;
             }
@@ -629,17 +629,43 @@ public final class SimpleBrain {
     /**
      * 0.6.4 临时：这些阶段只造兵/炮塔/维修器，纯挖矿模式下直接跳过。
      * 阶段仍会被标记为完成，状态机会继续往后推进。
+     *
+     * 工单 06：军事阶段按组件开关细分——
+     * 防御类阶段（炮塔/维修器/墙）需要 DEFENSE 组件；工厂/进攻类需要 UNIT_FACTORY 组件。
      */
     private static boolean isMilitaryStage(int value) {
+        return isDefenseStage(value) || isFactoryStage(value);
+    }
+
+    /** 防御类阶段：双管/散射/弹药线/维修器/电弧/Lancer/前线墙。 */
+    private static boolean isDefenseStage(int value) {
         return switch(value){
-            case 10, 11, 12, 13, 14, 17, 22, 23, 24, 25, 26, 27,
-                    44, 45, 47, 48, 49, 50, 51, 52, 56, 57, 59, 60 -> true;
+            case 13, 14, 17, 27, 44, 45, 59, 60 -> true;
             default -> false;
         };
     }
 
+    /** 工厂/进攻类阶段：地面/空军工厂、重构器、第二工厂与补给。 */
+    private static boolean isFactoryStage(int value) {
+        return switch(value){
+            case 10, 11, 12, 22, 23, 24, 25, 26, 47, 48, 49, 50, 51, 52, 56, 57 -> true;
+            default -> false;
+        };
+    }
+
+    /** 该军事阶段对应的组件是否启用（防御阶段看 DEFENSE，工厂/进攻阶段看 UNIT_FACTORY）。 */
+    private static boolean militaryStageAllowed(int value) {
+        if(isDefenseStage(value)){
+            return ModSettings.defenseEnabled();
+        }
+        if(isFactoryStage(value)){
+            return ModSettings.factoryEnabled();
+        }
+        return true;
+    }
+
     private static boolean runStage(Team team, CoreBuild core) {
-        if(!ModSettings.MILITARY_ENABLED && isMilitaryStage(stage)){
+        if(isMilitaryStage(stage) && !militaryStageAllowed(stage)){
             return true;
         }
 
@@ -1668,7 +1694,7 @@ public final class SimpleBrain {
      * 某些建造路径不会触发 created()，currentPlan 为 -1 时工厂不会接收材料。
      */
     private static void ensureFactoryProduction(Team team) {
-        if(!ModSettings.MILITARY_ENABLED){
+        if(!ModSettings.factoryEnabled()){
             return;
         }
         for(Building building : team.data().buildings){
@@ -2461,7 +2487,7 @@ public final class SimpleBrain {
         }
 
         // 0.6.4 纯挖矿：维护期继续把钻机补到目标数量，挖矿不会停在阶段表结束的那一刻。
-        if(!ModSettings.MILITARY_ENABLED){
+        if(!ModSettings.factoryEnabled()){
             Box miningBox = box(core.tile.x, core.tile.y, core.block);
             ensureDrillCount(team, Items.copper, minerTarget(MINING_COPPER_TARGET), miningBox);
             ensureDrillCount(team, Items.lead, minerTarget(MINING_LEAD_TARGET), miningBox);
@@ -2470,7 +2496,7 @@ public final class SimpleBrain {
         }
 
         // 工厂被拆后重建时，原来的铅线/硅线也会一起没掉，需要按物品重新接。
-        if(ModSettings.MILITARY_ENABLED && structureBox(team, Blocks.groundFactory) != null){
+        if(ModSettings.factoryEnabled() && structureBox(team, Blocks.groundFactory) != null){
             int before = team.data().plans.size;
             feedFactories(team, Blocks.groundFactory, Items.silicon, Items.lead);
             if(team.data().plans.size > before){
@@ -2480,11 +2506,11 @@ public final class SimpleBrain {
 
         // 空军工厂、T2 重构器、电弧炮被拆后补建；重构器需要硅 + 石墨两条输入线。
         Box airFactory = structureBox(team, Blocks.airFactory);
-        if(ModSettings.MILITARY_ENABLED && airFactory == null
+        if(ModSettings.factoryEnabled() && airFactory == null
                 && placeStructure(team, powerReference(team, core), Blocks.airFactory, false, 2, 6)){
             return;
         }
-        if(ModSettings.MILITARY_ENABLED && airFactory != null){
+        if(ModSettings.factoryEnabled() && airFactory != null){
             int before = team.data().plans.size;
             feedFactories(team, Blocks.airFactory, Items.silicon);
             if(team.data().plans.size > before){
@@ -2493,11 +2519,11 @@ public final class SimpleBrain {
         }
 
         Box reconstructor = structureBox(team, Blocks.additiveReconstructor);
-        if(ModSettings.MILITARY_ENABLED && reconstructor == null
+        if(ModSettings.factoryEnabled() && reconstructor == null
                 && placeStructure(team, powerReference(team, core), Blocks.additiveReconstructor, false, 2, 6)){
             return;
         }
-        if(ModSettings.MILITARY_ENABLED && reconstructor != null){
+        if(ModSettings.factoryEnabled() && reconstructor != null){
             int before = team.data().plans.size;
             feedReconstructors(team);
             if(team.data().plans.size > before){
@@ -2505,7 +2531,7 @@ public final class SimpleBrain {
             }
         }
 
-        if(ModSettings.MILITARY_ENABLED && countStructures(team, Blocks.arc) < ARC_TARGET
+        if(ModSettings.defenseEnabled() && countStructures(team, Blocks.arc) < ARC_TARGET
                 && placeStructures(team, frontReference(team, core), Blocks.arc, true, 1, 3,
                 Math.min(ARC_TARGET - countStructures(team, Blocks.arc), BATCH)) > 0){
             return;
@@ -2520,7 +2546,7 @@ public final class SimpleBrain {
                 return;
             }
         }
-        if(ModSettings.MILITARY_ENABLED && structureBox(team, Blocks.groundFactory) == null
+        if(ModSettings.factoryEnabled() && structureBox(team, Blocks.groundFactory) == null
                 && placeStructure(team, coreBox, Blocks.groundFactory, true, 1, 5)){
             return;
         }
@@ -2529,7 +2555,7 @@ public final class SimpleBrain {
             return;
         }
         // 前线电网节点被拆后沿着原方向补回去，别让前线电弧炮失去供电。
-        if(ModSettings.MILITARY_ENABLED){
+        if(ModSettings.defenseEnabled()){
             int beforeFrontPower = team.data().plans.size;
             ensureFrontPower(team, core);
             if(team.data().plans.size > beforeFrontPower){
@@ -2539,11 +2565,11 @@ public final class SimpleBrain {
 
         Box nodeBox = structureBox(team, Blocks.powerNode);
         Box powerRef = nodeBox != null ? nodeBox : coreBox;
-        if(ModSettings.MILITARY_ENABLED && countStructures(team, Blocks.mender) < MENDER_TARGET
+        if(ModSettings.defenseEnabled() && countStructures(team, Blocks.mender) < MENDER_TARGET
                 && placeStructure(team, powerRef, Blocks.mender, true, 2, 5)){
             return;
         }
-        if(ModSettings.MILITARY_ENABLED && structureBox(team, Blocks.scatter) == null
+        if(ModSettings.defenseEnabled() && structureBox(team, Blocks.scatter) == null
                 && placeStructure(team, coreBox, Blocks.scatter, false, 4, 8)){
             return;
         }
@@ -2628,7 +2654,7 @@ public final class SimpleBrain {
             return;
         }
         // 散射炮的铅弹线被拆后补回来。
-        if(ModSettings.MILITARY_ENABLED){
+        if(ModSettings.defenseEnabled()){
             Box scatter = structureMissingInput(team, Blocks.scatter, Items.lead);
             if(scatter != null && feedFromDrill(team, Items.lead, scatter)){
                 return;
@@ -2636,28 +2662,28 @@ public final class SimpleBrain {
         }
 
         // 0.4.6：双管炮、第二工厂、第二重构器被拆后补建，并保证双管一直有铜弹药。
-        if(ModSettings.MILITARY_ENABLED && countStructures(team, Blocks.duo) < DUO_TARGET
+        if(ModSettings.defenseEnabled() && countStructures(team, Blocks.duo) < DUO_TARGET
                 && placeStructures(team, coreBox, Blocks.duo, false, 2, 6, BATCH) > 0){
             return;
         }
-        if(ModSettings.MILITARY_ENABLED){
+        if(ModSettings.defenseEnabled()){
             int beforeDuoFeed = team.data().plans.size;
             feedTurrets(team, Blocks.duo, Items.copper);
             if(team.data().plans.size > beforeDuoFeed){
                 return;
             }
         }
-        if(ModSettings.MILITARY_ENABLED && countStructures(team, Blocks.groundFactory) < FACTORY_TARGET
+        if(ModSettings.factoryEnabled() && countStructures(team, Blocks.groundFactory) < FACTORY_TARGET
                 && placeStructure(team, powerReference(team, core), Blocks.groundFactory,
                 false, 2, 6)){
             return;
         }
-        if(ModSettings.MILITARY_ENABLED && countStructures(team, Blocks.airFactory) < FACTORY_TARGET
+        if(ModSettings.factoryEnabled() && countStructures(team, Blocks.airFactory) < FACTORY_TARGET
                 && placeStructure(team, powerReference(team, core), Blocks.airFactory,
                 false, 2, 6)){
             return;
         }
-        if(ModSettings.MILITARY_ENABLED && countStructures(team, Blocks.additiveReconstructor) < RECONSTRUCTOR_TARGET
+        if(ModSettings.factoryEnabled() && countStructures(team, Blocks.additiveReconstructor) < RECONSTRUCTOR_TARGET
                 && placeStructure(team, powerReference(team, core), Blocks.additiveReconstructor,
                 false, 2, 6)){
             return;
@@ -2668,11 +2694,11 @@ public final class SimpleBrain {
                 && ensureStructuresNearNodes(team, Blocks.solarPanel, SOLAR_TARGET)){
             return;
         }
-        if(ModSettings.MILITARY_ENABLED && countStructures(team, Blocks.lancer) < LANCER_TARGET
+        if(ModSettings.defenseEnabled() && countStructures(team, Blocks.lancer) < LANCER_TARGET
                 && ensureStructuresNearNodes(team, Blocks.lancer, LANCER_TARGET)){
             return;
         }
-        if(ModSettings.MILITARY_ENABLED && wallCount(team) < WALL_TARGET && ensureFrontWalls(team, core)){
+        if(ModSettings.defenseEnabled() && wallCount(team) < WALL_TARGET && ensureFrontWalls(team, core)){
             return;
         }
     }
@@ -4818,7 +4844,7 @@ public final class SimpleBrain {
 
     /** 每 120 tick 采样一次局势，按优先级插队补建，一次只做一个动作。 */
     private static void ensureReactive(Team team, CoreBuild core) {
-        if(!ModSettings.MILITARY_ENABLED){
+        if(!ModSettings.militaryEnabled()){
             return;
         }
         if(stage < REACTIVE_STAGE || !reactionTimer.get(0, 120f)){

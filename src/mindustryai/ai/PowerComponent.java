@@ -34,7 +34,7 @@ public final class PowerComponent implements EconomyComponent {
 
     @Override
     public boolean enabled() {
-        return ModSettings.POWER_ENABLED;
+        return ModSettings.buildComponentEnabled(mindustryai.schedule.BuildPreset.ComponentId.POWER);
     }
 
     @Override

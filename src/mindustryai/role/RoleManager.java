@@ -324,7 +324,7 @@ public final class RoleManager {
         }
 
         SimpleBrain.update(team);
-        if(ModSettings.MILITARY_ENABLED){
+        if(ModSettings.militaryEnabled()){
             ArmyCommander.update(team);
             OrderExecutor.update(team);
         }
@@ -341,7 +341,7 @@ public final class RoleManager {
             applyDuelTeam(player);
             if(player.core() != null){
                 SimpleBrain.update(player);
-                if(ModSettings.MILITARY_ENABLED){
+                if(ModSettings.militaryEnabled()){
                     ArmyCommander.update(player);
                     OrderExecutor.update(player);
                 }
@@ -352,7 +352,7 @@ public final class RoleManager {
             applyDuelTeam(enemy);
             if(enemy.core() != null){
                 SimpleBrain.update(enemy);
-                if(ModSettings.MILITARY_ENABLED){
+                if(ModSettings.militaryEnabled()){
                     ArmyCommander.update(enemy);
                     OrderExecutor.update(enemy);
                 }
@@ -367,7 +367,7 @@ public final class RoleManager {
 
     /** 双方托管开启后接管玩家单位；玩家自己按 WASD 交还后不再抢回。 */
     private static void tryDuelPilot(){
-        if(!ModSettings.MILITARY_ENABLED){
+        if(!ModSettings.militaryEnabled()){
             return;
         }
         if(duelPilotTried || AvatarManager.enabled()){
@@ -401,12 +401,12 @@ public final class RoleManager {
         if(core != null){
             Actuator.adoptBuilders(team);
             // 采矿/维修指令直接翻译成真实建造：补钻机、补维修器。
-            if(ModSettings.MILITARY_ENABLED){
+            if(ModSettings.militaryEnabled()){
                 AllyOrders.update(team, core);
             }
         }
 
-        if(!ModSettings.MILITARY_ENABLED){
+        if(!ModSettings.militaryEnabled()){
             return;
         }
 

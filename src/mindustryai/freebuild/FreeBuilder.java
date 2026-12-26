@@ -65,7 +65,7 @@ public final class FreeBuilder {
         if (solar < SOLAR_TARGET) {
             place(team, ModuleLibrary.SOLAR, core.tile.x, core.tile.y, MAX_SCAN);
         }
-        if (ModSettings.MILITARY_ENABLED && mender < MENDER_TARGET) {
+        if (ModSettings.militaryEnabled() && mender < MENDER_TARGET) {
             place(team, ModuleLibrary.MENDER, core.tile.x, core.tile.y, MAX_SCAN);
         }
     }

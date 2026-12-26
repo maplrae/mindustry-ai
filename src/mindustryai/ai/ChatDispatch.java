@@ -86,6 +86,10 @@ public final class ChatDispatch {
     }
 
     private static void applySetting(ChatCommand.Setting setting) {
+        if (setting.key().startsWith("component:")) {
+            applyComponentSetting(setting);
+            return;
+        }
         switch (setting.key()) {
             case "miners" -> ModSettings.setTargetMiners(Integer.parseInt(setting.value()));
             case "army" -> ModSettings.setTargetArmy(Integer.parseInt(setting.value()));
@@ -94,6 +98,13 @@ public final class ChatDispatch {
             case "attack" -> ModSettings.setAttackEnabled(on(setting.value()));
             case "expand" -> ModSettings.setExpandEnabled(on(setting.value()));
             case "mode" -> ModSettings.setDrillMode(efficiency(setting.value()) ? 1 : 0);
+            case "preset" -> {
+                var preset = mindustryai.schedule.BuildPreset.parse(setting.value());
+                if (preset != null) {
+                    ModSettings.setBuildPreset(preset);
+                    toast("建造预设：" + mindustryai.schedule.BuildPreset.title(preset));
+                }
+            }
             case "nn" -> {
                 boolean enabled = on(setting.value());
                 ModSettings.setNnEnabled(enabled);
@@ -106,6 +117,18 @@ public final class ChatDispatch {
             }
         }
         toast("AI 设置：" + setting.key() + " = " + setting.value());
+    }
+
+    /** /ai component <id> on|off：切换单个建造组件开关（持久化）。 */
+    private static void applyComponentSetting(ChatCommand.Setting setting) {
+        String idText = setting.key().substring("component:".length());
+        var id = mindustryai.schedule.BuildPreset.parseComponent(idText);
+        if (id == null) {
+            return;
+        }
+        boolean enabled = on(setting.value());
+        ModSettings.setBuildComponentEnabled(id, enabled);
+        toast("建造组件：" + id.title + " = " + (enabled ? "开" : "关"));
     }
 
     private static boolean on(String value) {

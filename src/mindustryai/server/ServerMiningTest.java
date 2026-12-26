@@ -119,6 +119,19 @@ public final class ServerMiningTest {
         }
         started = true;
 
+        // 工单 06：无头验收可指定建造预设（-Dmindustryai.test.preset=economy-only 等）。
+        // 缺省保持 Settings 当前值（默认 full-military 由 ModSettings 兜底）。
+        String presetName = System.getProperty("mindustryai.test.preset", "").trim();
+        if (!presetName.isEmpty()) {
+            var preset = mindustryai.schedule.BuildPreset.parse(presetName);
+            if (preset == null) {
+                Log.err("[aimining] 未知预设 @（忽略，用当前设置）", presetName);
+            } else {
+                mindustryai.ModSettings.setBuildPreset(preset);
+                Log.info("[aimining] 建造预设 @（@）", preset.id, mindustryai.schedule.BuildPreset.title(preset));
+            }
+        }
+
         var rules = team.rules();
         rules.rtsAi = false;
         rules.buildAi = false;

@@ -65,6 +65,11 @@ public final class MainHud {
     private static TextButton commandTargetButton;
     private static TextButton llmButton;
     private static TextButton llmAutoButton;
+    /** 工单 06：设置页的预设与组件开关按钮。 */
+    private static final Map<mindustryai.schedule.BuildPreset.Preset, TextButton> presetButtons =
+            new EnumMap<>(mindustryai.schedule.BuildPreset.Preset.class);
+    private static final Map<mindustryai.schedule.BuildPreset.ComponentId, TextButton> componentButtons =
+            new EnumMap<>(mindustryai.schedule.BuildPreset.ComponentId.class);
     private static Label llmSuggestionLabel;
     private static final TextButton[] squadButtons = new TextButton[5];
     private static final Map<Order.Stance, TextButton> stanceButtons =
@@ -367,7 +372,46 @@ public final class MainHud {
         Table page = new Table();
         page.defaults().pad(3f);
 
-        page.add(new Label("对局设置", Styles.defaultLabel)).left().colspan(2).row();
+        page.add(new Label("建造预设（/ai preset <name>）", Styles.defaultLabel)).left().colspan(2).row();
+
+        // 四个预设档位：切换即持久化并重写全部组件开关。
+        mindustryai.schedule.BuildPreset.Preset[] presets = {
+                mindustryai.schedule.BuildPreset.Preset.ECONOMY_ONLY,
+                mindustryai.schedule.BuildPreset.Preset.INDUSTRIAL,
+                mindustryai.schedule.BuildPreset.Preset.FULL_MILITARY,
+                mindustryai.schedule.BuildPreset.Preset.LEGACY_0_6
+        };
+        for (int i = 0; i < presets.length; i++) {
+            mindustryai.schedule.BuildPreset.Preset preset = presets[i];
+            TextButton button = new TextButton("", Styles.defaultt);
+            button.clicked(() -> {
+                ModSettings.setBuildPreset(preset);
+                refreshDialog();
+            });
+            presetButtons.put(preset, button);
+            page.add(button).size(270f, 38f);
+            if (i % 2 == 1) {
+                page.row();
+            }
+        }
+
+        page.add(new Label("组件开关（/ai component <id> on|off）", Styles.defaultLabel))
+                .left().colspan(2).padTop(6f).row();
+        for (mindustryai.schedule.BuildPreset.ComponentId id
+                : mindustryai.schedule.BuildPreset.ComponentId.values()) {
+            TextButton button = new TextButton("", Styles.defaultt);
+            button.clicked(() -> {
+                ModSettings.setBuildComponentEnabled(id, !ModSettings.buildComponentEnabled(id));
+                refreshDialog();
+            });
+            componentButtons.put(id, button);
+            page.add(button).size(270f, 34f);
+            if (id.ordinal() % 2 == 1) {
+                page.row();
+            }
+        }
+
+        page.add(new Label("对局设置", Styles.defaultLabel)).left().colspan(2).padTop(6f).row();
 
         speedButton = new TextButton("", Styles.defaultt);
         speedButton.clicked(() -> {
@@ -536,6 +580,17 @@ public final class MainHud {
             difficultyButton.setText("AI 难度：" + Difficulty.current().title);
         }
 
+        // 工单 06：预设高亮与组件开关文本。
+        mindustryai.schedule.BuildPreset.Preset currentPreset = ModSettings.buildPreset();
+        for (Map.Entry<mindustryai.schedule.BuildPreset.Preset, TextButton> entry : presetButtons.entrySet()) {
+            boolean active = entry.getKey() == currentPreset && !ModSettings.buildPresetCustomized();
+            entry.getValue().setText((active ? "● " : "") + mindustryai.schedule.BuildPreset.title(entry.getKey()));
+        }
+        for (Map.Entry<mindustryai.schedule.BuildPreset.ComponentId, TextButton> entry : componentButtons.entrySet()) {
+            boolean on = ModSettings.buildComponentEnabled(entry.getKey());
+            entry.getValue().setText((on ? "☑ " : "☐ ") + entry.getKey().title);
+        }
+
         if (llmButton != null) {
             String key = ModSettings.llmKey();
             llmButton.setText("LLM：" + (ModSettings.llmEnabled() ? "开" : "关")
@@ -594,7 +649,7 @@ public final class MainHud {
 
     /** 0.6.4：纯挖矿阶段在状态里明确提示军队/防御没有运行。 */
     private static String militaryNote() {
-        return ModSettings.MILITARY_ENABLED ? "" : "\n军队/防御：已暂停（专注挖矿）";
+        return ModSettings.militaryEnabled() ? "" : "\n军队/防御：已暂停（专注挖矿）";
     }
 
     /** 一支队伍在双方托管面板里的简要状态。 */

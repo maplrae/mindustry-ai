@@ -26,6 +26,7 @@ param(
     [long]$Seed = -1,
     [string]$Role = "",
     [double]$RoleDisableAt = 0,
+    [string]$Preset = "",
     [switch]$NoCoreUnit,
     [switch]$Dump,
     [string]$LogDir = "",
@@ -71,7 +72,7 @@ while ($queue.Count -gt 0 -or $started.Count -gt 0) {
         $r = $queue.Dequeue()
         Write-Host ("启动 {0} seed={1} ticks={2} speed={3}x" -f $r.Map, $r.Seed, $Ticks, $r.Speed)
         $handle = Start-EconRunAsync -Map $r.Map -MapFile $r.MapFile -Team $Team -Ticks $Ticks -Speed $r.Speed `
-            -BuildSpeed $BuildSpeed -Seed $r.Seed -Role $r.Role -RoleDisableAt $RoleDisableAt `
+            -BuildSpeed $BuildSpeed -Seed $r.Seed -Role $r.Role -RoleDisableAt $RoleDisableAt -Preset $Preset `
             -NoCoreUnit:$NoCoreUnit -Dump:$Dump -ServerJar $ServerJar -ModJar $ModJar -LogDir $LogDir -Clean:$Clean
         $started += $handle
         Write-Host ("  -> {0} 端口 {1} 目录 {2}" -f $r.Map, $handle.Port, $handle.Dir)

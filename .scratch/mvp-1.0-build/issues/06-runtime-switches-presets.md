@@ -4,10 +4,10 @@
 
 **Blocked by:** 05
 
-**Status:** ready-for-agent
+**Status:** done
 
-- [ ] `ModSettings` 增加按组件 id 的持久化开关接口，热路径不再读编译期 `MINING_ONLY`/`MILITARY_ENABLED` 常量
-- [ ] 四个预设档位可按名切换并即时影响建造决策：`economy-only`、`industrial`、`full-military`（1.0 默认）、`legacy-0.6`（仅迁移期对照，留下删除标记）
-- [ ] `/ai` 命令与 HUD 可切换组件开关或预设，切换后状态持久化生效
-- [ ] 关闭单个组件时管线跳过它（返回 IDLE）继续跑其余组件；`/ai build off` 仍为建造急停
-- [ ] 离线测试覆盖开关持久化与预设行为；`test-ai.ps1` 全绿
+- [x] `ModSettings` 增加按组件 id 的持久化开关接口（`buildPreset()` / `setBuildPreset()` / `buildComponentEnabled(ComponentId)` / `setBuildComponentEnabled()`，键 `mindustryai.build.preset` + `mindustryai.component.<id>`）；热路径不再读编译期 `MINING_ONLY`/`MILITARY_ENABLED`（仅留 `@Deprecated` 只读兼容字段）
+- [x] 四个预设档位可按名切换并即时影响建造决策：`economy-only`、`industrial`、`full-military`（1.0 默认）、`legacy-0.6`（仅迁移期对照，`LEGACY_PRESET_REMOVAL_NOTE` 标记票 24 删除）；纯 Java 内核 `src/mindustryai/schedule/BuildPreset.java`
+- [x] `/ai` 命令（`/ai preset <name>`、`/ai component <id> on|off`，中英文别名）与 HUD 设置页（预设按钮 + 组件开关按钮）可切换，切换后状态持久化生效
+- [x] 关闭单个组件时管线跳过它（`EconomyModules` 按 `BuildPreset.ComponentId` 跳过，等同返回 IDLE）继续跑其余组件；`/ai build off` 仍为建造急停；旧阶段表军事阶段按 DEFENSE/UNIT_FACTORY 细分
+- [x] 离线测试覆盖开关持久化与预设行为（`AiBrainTest.testRuntimeSwitchesPresets` 27 项 + `testChatSetting` 新增 6 项）；`test-ai.ps1` 全绿（295 + 55 + 13 = 363）

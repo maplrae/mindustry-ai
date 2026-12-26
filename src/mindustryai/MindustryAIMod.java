@@ -40,7 +40,7 @@ public class MindustryAIMod extends Mod {
 
             // 0.6.0：世界状态评估网络在后台预训练，完成前不干预决策。
             // 0.6.4 临时：纯挖矿阶段不训练军队网络，省下启动 CPU。
-            if (ModSettings.MILITARY_ENABLED) {
+            if (ModSettings.militaryEnabled()) {
                 Thread worldThread = new Thread(
                         () -> mindustryai.brain.WorldModel.pretrainShared(1200, 250),
                         "mindustry-ai-world");
@@ -55,7 +55,7 @@ public class MindustryAIMod extends Mod {
             Events.on(PlayerChatEvent.class, chat -> ChatDispatch.handle(chat.player, chat.message));
 
             // 神经网络训练是纯 Java 的，放后台预热，避免第一次决策时卡帧。
-            if (ModSettings.MILITARY_ENABLED) {
+            if (ModSettings.militaryEnabled()) {
                 Threads.daemon("mindustry-ai-nn", ArmyTactics::network);
             }
             Threads.daemon("mindustry-ai-layout-nn", LayoutTactics::trainIfNeeded);

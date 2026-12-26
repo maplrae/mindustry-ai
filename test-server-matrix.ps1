@@ -24,6 +24,7 @@ param(
     [int]$Parallel = 4,
     [int]$SampleTicks = 300,
     [switch]$NoCanyonInEconomy,
+    [string]$Preset = '',
     [string]$ReportDir = '',
     [string]$ServerJar = 'D:\Downloads\server-release.jar',
     [string]$ModJar = ''
@@ -148,7 +149,7 @@ while ($queue.Count -gt 0 -or $started.Count -gt 0) {
         Write-Host ("启动 {0} seed={1} ticks={2} speed={3}x" -f $r.Map, $r.Seed, $Ticks, $Speed)
         $handle = Start-EconRunAsync -Map $r.Map -MapFile $r.MapFile -Team 'sharded' -Ticks $Ticks `
             -Speed $Speed -BuildSpeed $BuildSpeed -SampleTicks $SampleTicks -Seed $r.Seed `
-            -LogDir $ReportDir -ServerJar $ServerJar -ModJar $ModJar
+            -Preset $Preset -LogDir $ReportDir -ServerJar $ServerJar -ModJar $ModJar
         $handle.Tag = $r   # 把跑局元数据（Canyon 标记等）挂在句柄上，完成时按句柄判定
         $started += $handle
         Write-Host ("  -> 端口 {0} 目录 {1}" -f $handle.Port, $handle.Dir)

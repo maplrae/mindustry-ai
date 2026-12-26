@@ -4,6 +4,8 @@ import mindustry.content.Items;
 import mindustry.game.Team;
 import mindustry.type.Item;
 import mindustry.world.blocks.storage.CoreBlock.CoreBuild;
+import mindustryai.ModSettings;
+import mindustryai.schedule.BuildPreset;
 
 /**
  * 挖矿组件：只负责“钻机 + 传送带把矿送回核心”。
@@ -26,7 +28,7 @@ public final class MiningComponent implements EconomyComponent {
 
     @Override
     public boolean enabled() {
-        return true;
+        return ModSettings.buildComponentEnabled(BuildPreset.ComponentId.BASIC_MINING);
     }
 
     @Override

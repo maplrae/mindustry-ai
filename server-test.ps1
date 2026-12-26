@@ -9,6 +9,7 @@
     [switch]$NoCoreUnit,
     [string]$Role = "",
     [float]$RoleDisableAt = 0,
+    [string]$Preset = "",
     [string]$ServerJar = "D:\Downloads\server-release.jar"
 )
 
@@ -67,6 +68,7 @@ $jvmArgs += "-Dmindustryai.test.coreUnit=$(( -not $NoCoreUnit).ToString().ToLowe
 # 工单 02：-Role enemy|duel 通过正常 RoleManager 开关驱动对应角色并断言三项原版 AI 规则全程为 false。
 if($Role){ $jvmArgs += "-Dmindustryai.test.role=$Role" }
 if($RoleDisableAt -gt 0){ $jvmArgs += "-Dmindustryai.test.roleDisableAt=$RoleDisableAt" }
+if($Preset){ $jvmArgs += "-Dmindustryai.test.preset=$Preset" }
 
 # 服务器的数据目录固定是「当前工作目录/config」，所以必须在临时目录里启动，
 # 否则它会去读项目根目录下的 config，找不到地图和 mod。

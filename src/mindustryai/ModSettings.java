@@ -31,41 +31,33 @@ public final class ModSettings {
     public static final String LLM_KEY_ENV = "MINDUSTRY_AI_LLM_KEY";
 
     /**
-     * 0.6.4 临时开关：false 时暂停所有“兵/攻击”逻辑（军队、工厂、炮塔、重构器、维修器），
-     * 只保留经济、电力、物流与挖矿，方便单独调好采矿。
-     * 恢复时把它改回 true 即可，相关类仍然保留。
+     * 0.6.4 临时开关（票 06 运行时化后废弃）：只读兼容字段，已不再被热路径读取。
+     * 建造行为改由 {@link #buildPreset()} / {@link #buildComponentEnabled} 决定。
      */
+    @Deprecated
     public static final boolean MILITARY_ENABLED = false;
 
     /**
-     * 0.6.11 临时开关：只做挖矿。
-     *
-     * 打开后只跑经济组件（挖矿 + 加工），压机/熔炉/发电/工厂/炮塔/第二核心
-     * 这些阶段表整套跳过。挖矿组件总是启用，加工组件再看
-     * {@link #PROCESSING_ENABLED}。改回 false 即恢复完整阶段表。
+     * 0.6.11 临时开关（票 06 运行时化后废弃）：只读兼容字段，已不再被热路径读取。
+     * 纯经济行为改由 {@code economy-only} 预设或单组件开关决定。
      */
+    @Deprecated
     public static final boolean MINING_ONLY = true;
 
-    /**
-     * 加工组件开关：压机（铜/煤 → 石墨）和熔炉（沙/煤 → 硅）。
-     *
-     * 由 {@code ProcessingComponent} 负责，开工会检查挖矿是否达标、核心铜够不够预算。
-     */
+    /** 加工组件旧常量（票 06 后改由 {@link #buildComponentEnabled} 决定）。 */
+    @Deprecated
     public static final boolean PROCESSING_ENABLED = true;
 
-    /**
-     * 发电组件开关：燃烧发电机 + 煤线。
-     *
-     * 由 {@code PowerComponent} 负责，发电机离核心至少 3 格。
-     */
+    /** 发电组件旧常量（票 06 后改由 {@link #buildComponentEnabled} 决定）。 */
+    @Deprecated
     public static final boolean POWER_ENABLED = true;
 
-    /**
-     * 窑炉组件开关：玻璃窑炉（沙 + 铅 → 玻璃）。
-     *
-     * 由 {@code KilnComponent} 负责；窑炉要 0.6 电力，所以必须有发电机才开工。
-     */
+    /** 窑炉组件旧常量（票 06 后改由 {@link #buildComponentEnabled} 决定）。 */
+    @Deprecated
     public static final boolean KILN_ENABLED = true;
+
+    private static final String BUILD_PRESET = "mindustryai.build.preset";
+    private static final String BUILD_COMPONENT_PREFIX = "mindustryai.component.";
 
     private ModSettings() {
     }
@@ -234,6 +226,97 @@ public final class ModSettings {
 
     public static void setNnEnabled(boolean value) {
         Core.settings.put(NN_ENABLED, value);
+    }
+
+    // ---------------- 工单 06：组件级运行时开关与预设（Core.settings 持久化） ----------------
+
+    /** 当前建造预设（持久化；缺失或非法时回落到 1.0 默认 full-military）。 */
+    public static mindustryai.schedule.BuildPreset.Preset buildPreset() {
+        String saved = Core.settings.getString(BUILD_PRESET, "");
+        mindustryai.schedule.BuildPreset.Preset preset =
+                mindustryai.schedule.BuildPreset.parse(saved);
+        return preset != null ? preset : mindustryai.schedule.BuildPreset.DEFAULT_PRESET;
+    }
+
+    /** 切换建造预设：把全部组件开关重写为该预设默认值（清除单组件覆盖），并持久化。 */
+    public static void setBuildPreset(mindustryai.schedule.BuildPreset.Preset preset) {
+        if (preset == null) {
+            return;
+        }
+        Core.settings.put(BUILD_PRESET, preset.id);
+        for (mindustryai.schedule.BuildPreset.ComponentId id
+                : mindustryai.schedule.BuildPreset.ComponentId.values()) {
+            Core.settings.put(componentKey(id),
+                    mindustryai.schedule.BuildPreset.defaultEnabled(preset, id));
+        }
+    }
+
+    /** 某建造组件当前是否启用（热路径入口；未显式保存时用当前预设默认值）。 */
+    public static boolean buildComponentEnabled(mindustryai.schedule.BuildPreset.ComponentId id) {
+        if (id == null) {
+            return false;
+        }
+        mindustryai.schedule.BuildPreset.Preset preset = buildPreset();
+        return Core.settings.getBool(componentKey(id),
+                mindustryai.schedule.BuildPreset.defaultEnabled(preset, id));
+    }
+
+    /** 单独开关某建造组件（不影响其他组件与预设 id）；持久化。 */
+    public static void setBuildComponentEnabled(
+            mindustryai.schedule.BuildPreset.ComponentId id, boolean value) {
+        if (id == null) {
+            return;
+        }
+        Core.settings.put(componentKey(id), value);
+    }
+
+    /** 当前预设是否有单组件覆盖（HUD/日志展示为自定义）。 */
+    public static boolean buildPresetCustomized() {
+        mindustryai.schedule.BuildPreset.Preset preset = buildPreset();
+        for (mindustryai.schedule.BuildPreset.ComponentId id
+                : mindustryai.schedule.BuildPreset.ComponentId.values()) {
+            if (buildComponentEnabled(id)
+                    != mindustryai.schedule.BuildPreset.defaultEnabled(preset, id)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /**
+     * 经济组件管线（替代旧 {@code MINING_ONLY} 热路径）：
+     * economy-only 与迁移期 legacy-0.6（0.6.12 编译期默认就是纯经济）都走 EconomyModules 经济组件管线；
+     * industrial / full-military 走旧阶段表（直到票 07/08 逐个组件接入）。
+     */
+    public static boolean economyOnly() {
+        var preset = buildPreset();
+        return preset == mindustryai.schedule.BuildPreset.Preset.ECONOMY_ONLY
+                || preset == mindustryai.schedule.BuildPreset.Preset.LEGACY_0_6;
+    }
+
+    /** 迁移期对照档：旧阶段表路径（legacy-0.6；Contract 阶段删除）。 */
+    public static boolean legacyPipeline() {
+        return buildPreset() == mindustryai.schedule.BuildPreset.Preset.LEGACY_0_6;
+    }
+
+    /** 任一军事建造组件（单位工厂或防御维修）启用。 */
+    public static boolean militaryEnabled() {
+        return buildComponentEnabled(mindustryai.schedule.BuildPreset.ComponentId.UNIT_FACTORY)
+                || buildComponentEnabled(mindustryai.schedule.BuildPreset.ComponentId.DEFENSE);
+    }
+
+    /** 单位工厂组件（军工进攻/工厂/重构器）启用。 */
+    public static boolean factoryEnabled() {
+        return buildComponentEnabled(mindustryai.schedule.BuildPreset.ComponentId.UNIT_FACTORY);
+    }
+
+    /** 防御维修组件（炮塔/维修器/墙）启用。 */
+    public static boolean defenseEnabled() {
+        return buildComponentEnabled(mindustryai.schedule.BuildPreset.ComponentId.DEFENSE);
+    }
+
+    private static String componentKey(mindustryai.schedule.BuildPreset.ComponentId id) {
+        return BUILD_COMPONENT_PREFIX + id.name().toLowerCase(java.util.Locale.ROOT);
     }
 
     /**

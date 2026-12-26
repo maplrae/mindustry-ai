@@ -34,7 +34,7 @@ public final class KilnComponent implements EconomyComponent {
 
     @Override
     public boolean enabled() {
-        return ModSettings.KILN_ENABLED;
+        return ModSettings.buildComponentEnabled(mindustryai.schedule.BuildPreset.ComponentId.ADVANCED_PROCESSING);
     }
 
     @Override

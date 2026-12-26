@@ -14,6 +14,7 @@ import mindustryai.act.BuilderPoolRules;
 import mindustryai.role.VanillaAiRules;
 import mindustryai.server.DeadlockRules;
 import mindustryai.schedule.BuildState;
+import mindustryai.schedule.BuildPreset;
 import mindustryai.schedule.ComponentPriority;
 import mindustryai.schedule.CopperBudget;
 import mindustryai.schedule.FocusBatch;
@@ -90,6 +91,7 @@ public final class AiBrainTest {
         testVanillaAiRules();
         testDeadlockRules();
         testSchedulerCore();
+        testRuntimeSwitchesPresets();
 
         long millis = (System.nanoTime() - start) / 1_000_000;
         System.out.println();
@@ -785,6 +787,22 @@ public final class AiBrainTest {
                 && ChatCommand.parseSetting("/ai mode 随便") == null);
         check("普通聊天不算配置", ChatCommand.parseSetting("hello") == null
                 && ChatCommand.parseSetting(null) == null);
+
+        // 工单 06：预设与组件开关命令
+        ChatCommand.Setting preset = ChatCommand.parseSetting("/ai preset economy-only");
+        check("/ai preset economy-only", preset != null && preset.key().equals("preset")
+                && preset.value().equals("economy-only"));
+        check("/ai 预设 全军工", ChatCommand.parseSetting("/ai 预设 全军工") != null
+                && ChatCommand.parseSetting("/ai preset full-military") != null);
+        check("未知预设被拒", ChatCommand.parseSetting("/ai preset nope") == null);
+        ChatCommand.Setting comp = ChatCommand.parseSetting("/ai component power off");
+        check("/ai component power off", comp != null
+                && comp.key().equals("component:power") && comp.value().equals("off"));
+        check("/ai 组件 电力 关", ChatCommand.parseSetting("/ai 组件 电力 关") != null
+                && ChatCommand.parseSetting("/ai component mining on") != null);
+        check("未知组件/非法开关被拒", ChatCommand.parseSetting("/ai component nope on") == null
+                && ChatCommand.parseSetting("/ai component power maybe") == null
+                && ChatCommand.parseSetting("/ai component power") == null);
     }
 
     /** 极简 JSON：对象、数组、转义、代码块围栏、非法输入。 */
@@ -1341,6 +1359,120 @@ public final class AiBrainTest {
         BuildState otherState = fb.canOpenNewBatch(ComponentPriority.Kind.FACTORY, false)
                 ? BuildState.QUEUED : BuildState.IDLE;
         check("未放行时其他组件只能 IDLE 让位", otherState == BuildState.IDLE);
+    }
+
+    /** 工单 06：组件级运行时开关与预设档位（纯 Java 内核）。 */
+    private static void testRuntimeSwitchesPresets() {
+        section("运行时开关与预设（工单 06）");
+
+        // —— 预设集合：spec:127 的四个档位 ——
+        var economy = BuildPreset.components(BuildPreset.Preset.ECONOMY_ONLY);
+        check("economy-only = 采矿+加工+电力+高级加工",
+                economy.size() == 4
+                        && economy.contains(BuildPreset.ComponentId.BASIC_MINING)
+                        && economy.contains(BuildPreset.ComponentId.BASIC_PROCESSING)
+                        && economy.contains(BuildPreset.ComponentId.POWER)
+                        && economy.contains(BuildPreset.ComponentId.ADVANCED_PROCESSING));
+
+        var industrial = BuildPreset.components(BuildPreset.Preset.INDUSTRIAL);
+        check("industrial = economy + 防御维修",
+                industrial.size() == 5
+                        && industrial.contains(BuildPreset.ComponentId.DEFENSE)
+                        && industrial.containsAll(economy));
+
+        var full = BuildPreset.components(BuildPreset.Preset.FULL_MILITARY);
+        check("full-military = industrial + 单位工厂（高级挖矿默认关）",
+                full.size() == 6
+                        && full.contains(BuildPreset.ComponentId.UNIT_FACTORY)
+                        && full.containsAll(industrial)
+                        && !full.contains(BuildPreset.ComponentId.ADVANCED_MINING));
+
+        check("默认预设是 full-military", BuildPreset.DEFAULT_PRESET == BuildPreset.Preset.FULL_MILITARY);
+
+        // —— 预设名解析（英文/中文/下划线宽松）——
+        check("预设名解析英文", BuildPreset.parse("economy-only") == BuildPreset.Preset.ECONOMY_ONLY
+                && BuildPreset.parse("industrial") == BuildPreset.Preset.INDUSTRIAL
+                && BuildPreset.parse("full-military") == BuildPreset.Preset.FULL_MILITARY
+                && BuildPreset.parse("legacy-0.6") == BuildPreset.Preset.LEGACY_0_6);
+        check("预设名解析宽松格式", BuildPreset.parse("ECONOMY_ONLY") == BuildPreset.Preset.ECONOMY_ONLY
+                && BuildPreset.parse("  full_military ") == BuildPreset.Preset.FULL_MILITARY);
+        check("未知预设名返回 null", BuildPreset.parse("unknown") == null
+                && BuildPreset.parse(null) == null);
+
+        // —— 组件 id 解析 ——
+        check("组件 id 解析英文与中文",
+                BuildPreset.parseComponent("mining") == BuildPreset.ComponentId.BASIC_MINING
+                        && BuildPreset.parseComponent("基础采矿") == BuildPreset.ComponentId.BASIC_MINING
+                        && BuildPreset.parseComponent("factory") == BuildPreset.ComponentId.UNIT_FACTORY
+                        && BuildPreset.parseComponent("防御维修") == BuildPreset.ComponentId.DEFENSE);
+        check("未知组件名返回 null", BuildPreset.parseComponent("nope") == null);
+
+        // —— State：预设默认值 ——
+        BuildPreset.State state = new BuildPreset.State();
+        check("默认预设下采矿/加工/电力/防御/工厂启用",
+                state.enabled(BuildPreset.ComponentId.BASIC_MINING)
+                        && state.enabled(BuildPreset.ComponentId.UNIT_FACTORY)
+                        && state.enabled(BuildPreset.ComponentId.DEFENSE));
+        check("默认预设下高级挖矿关闭",
+                !state.enabled(BuildPreset.ComponentId.ADVANCED_MINING));
+        check("默认预设未自定义", !state.customized());
+
+        // —— 切换预设：全部组件重写为该预设默认 ——
+        state.applyPreset(BuildPreset.Preset.ECONOMY_ONLY);
+        check("切 economy-only 后工厂/防御关闭",
+                !state.enabled(BuildPreset.ComponentId.UNIT_FACTORY)
+                        && !state.enabled(BuildPreset.ComponentId.DEFENSE)
+                        && state.enabled(BuildPreset.ComponentId.POWER));
+        check("切 economy-only 后 militaryEnabled=false", !state.militaryEnabled());
+        check("economy-only 不是 legacy 管线", !state.legacyPipeline());
+
+        state.applyPreset(BuildPreset.Preset.INDUSTRIAL);
+        check("industrial 有防御无工厂",
+                state.enabled(BuildPreset.ComponentId.DEFENSE)
+                        && !state.enabled(BuildPreset.ComponentId.UNIT_FACTORY));
+        check("industrial militaryEnabled=true（防御启用）", state.militaryEnabled());
+
+        // —— 单组件开关：只改一个，不影响其他 ——
+        state.applyPreset(BuildPreset.Preset.FULL_MILITARY);
+        state.setEnabled(BuildPreset.ComponentId.ADVANCED_MINING, true);
+        check("单组件开启高级挖矿", state.enabled(BuildPreset.ComponentId.ADVANCED_MINING));
+        check("单组件覆盖后 customized=true", state.customized());
+        state.setEnabled(BuildPreset.ComponentId.POWER, false);
+        check("单组件关闭电力不影响采矿",
+                !state.enabled(BuildPreset.ComponentId.POWER)
+                        && state.enabled(BuildPreset.ComponentId.BASIC_MINING));
+        // 切预设清掉所有单组件覆盖
+        state.applyPreset(BuildPreset.Preset.ECONOMY_ONLY);
+        check("切换预设清空单组件覆盖（电力回默认开、高级挖矿回默认关）",
+                state.enabled(BuildPreset.ComponentId.POWER)
+                        && !state.enabled(BuildPreset.ComponentId.ADVANCED_MINING));
+
+        // —— legacy-0.6：迁移期对照档 ——
+        BuildPreset.State legacy = new BuildPreset.State();
+        legacy.applyPreset(BuildPreset.Preset.LEGACY_0_6);
+        check("legacy-0.6 走旧管线标记", legacy.legacyPipeline());
+        check("legacy-0.6 沿用 0.6.12 经济行为（采矿/加工/电力/高级加工开）",
+                legacy.enabled(BuildPreset.ComponentId.BASIC_MINING)
+                        && legacy.enabled(BuildPreset.ComponentId.BASIC_PROCESSING)
+                        && legacy.enabled(BuildPreset.ComponentId.POWER)
+                        && legacy.enabled(BuildPreset.ComponentId.ADVANCED_PROCESSING)
+                        && !legacy.enabled(BuildPreset.ComponentId.UNIT_FACTORY));
+
+        // —— 持久化往返：load(export) 保留预设与显式覆盖 ——
+        BuildPreset.State saved = new BuildPreset.State();
+        saved.applyPreset(BuildPreset.Preset.INDUSTRIAL);
+        saved.setEnabled(BuildPreset.ComponentId.ADVANCED_MINING, true);
+        BuildPreset.State restored = new BuildPreset.State();
+        restored.load(saved.preset(), saved.export());
+        check("load/export 保留预设", restored.preset() == BuildPreset.Preset.INDUSTRIAL);
+        check("load/export 保留单组件覆盖", restored.enabled(BuildPreset.ComponentId.ADVANCED_MINING));
+        check("load/export 保留其他组件默认", restored.enabled(BuildPreset.ComponentId.DEFENSE)
+                && !restored.enabled(BuildPreset.ComponentId.UNIT_FACTORY));
+
+        // —— 旧编译期行为等价性：默认 full-military 比 economy-only 多工厂/防御 ——
+        check("full-military 的军事组件多于 economy-only",
+                BuildPreset.components(BuildPreset.Preset.FULL_MILITARY).size()
+                        > BuildPreset.components(BuildPreset.Preset.ECONOMY_ONLY).size());
     }
 
     private static void section(String title) {

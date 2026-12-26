@@ -29,6 +29,7 @@
   | `mindustryai.test.coreUnit` | 是否预置核心原生 Beta 布景 | true | `-NoCoreUnit` 关 |
   | `mindustryai.test.role` | enemy/duel 角色验收模式 | - | `-Role` |
   | `mindustryai.test.roleDisableAt` | N 游戏秒后关角色（验证快照恢复） | 0 | `-RoleDisableAt` |
+  | `mindustryai.test.preset` | 建造预设（economy-only / industrial / full-military / legacy-0.6）；缺省沿用 Settings 当前值 | - | `-Preset` |
   | `mindustryai.test.dump` | final 时 dump 传送带 | false | `-Dump` |
   采样 `t=` 表示游戏秒（`tick/60`），同时打印 `tick=`；`done` 行为 `done ticks=… gameSeconds=… wallSeconds=… speed=… tps=…`。
 - **加速**：`-Speed N` → `-Dmindustryai.test.speed=N`。每帧（Trigger.update，早于 Logic 的 state.tick 累加）把（MockGraphics 的）`deltaTime` 放大 N 倍（上限 50ms 防大帧跳秒），并把 `Vars.maxDeltaServer` 抬到 `max(4, 4N)`，使 `state.tick` 与 `Time.delta` 同步前进；`firstFrameAfterStart` 重置起始 tick，避免把地图加载帧的超大 delta 计入。实测 `-Ticks 1200 -Speed 4`：ticks≈1200、gameSeconds=20、wall≈5–8s。
