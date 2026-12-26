@@ -15,12 +15,16 @@ import mindustryai.schedule.BuildPreset;
  */
 public final class EconomyModules {
 
-    /** 按优先级排列的经济组件（组件自身的 {@code enabled()} 读运行时开关）。 */
+    /**
+     * 按优先级排列的组件：四个经济组件在前，工单 07 的旧阶段适配器排在**最末位**
+     * （只有前面组件都 IDLE 时才会推进旧阶段表；跳过 18/20/28/29 与 24 个军事阶段）。
+     */
     private static final EconomyComponent[] COMPONENTS = {
             new MiningComponent(),
             new ProcessingComponent(),
             new PowerComponent(),
-            new KilnComponent()
+            new KilnComponent(),
+            new LegacyStageAdapter()
     };
 
     private EconomyModules() {

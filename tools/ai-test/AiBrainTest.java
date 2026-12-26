@@ -92,6 +92,7 @@ public final class AiBrainTest {
         testDeadlockRules();
         testSchedulerCore();
         testRuntimeSwitchesPresets();
+        testLegacyStagePlan();
 
         long millis = (System.nanoTime() - start) / 1_000_000;
         System.out.println();
@@ -1541,6 +1542,91 @@ public final class AiBrainTest {
                         .equals(BuildPreset.components(BuildPreset.Preset.ECONOMY_ONLY))
                         && legacy.legacyPipeline()
                         && !new BuildPreset.State().legacyPipeline());
+    }
+
+    /** 工单 07：旧阶段适配器的纯 Java 判定（跳过规则、下一阶段、预算、让位）。 */
+    private static void testLegacyStagePlan() {
+        section("旧阶段适配器（工单 07）");
+
+        // —— 跳过规则：18/20/28/29 由基础采矿组件接管；24 个军事阶段不进适配器 ——
+        check("旧分矿阶段 18/20/28/29 全部标记为跳过",
+                mindustryai.schedule.LegacyStagePlan.isSkippedMiningStage(18)
+                        && mindustryai.schedule.LegacyStagePlan.isSkippedMiningStage(20)
+                        && mindustryai.schedule.LegacyStagePlan.isSkippedMiningStage(28)
+                        && mindustryai.schedule.LegacyStagePlan.isSkippedMiningStage(29));
+        check("非分矿阶段不误判为跳过",
+                !mindustryai.schedule.LegacyStagePlan.isSkippedMiningStage(2)
+                        && !mindustryai.schedule.LegacyStagePlan.isSkippedMiningStage(19)
+                        && !mindustryai.schedule.LegacyStagePlan.isSkippedMiningStage(35));
+        check("军事阶段（工厂/防御 24 个）不进适配器",
+                !mindustryai.schedule.LegacyStagePlan.isAdapterStage(10)
+                        && !mindustryai.schedule.LegacyStagePlan.isAdapterStage(13)
+                        && !mindustryai.schedule.LegacyStagePlan.isAdapterStage(60));
+        check("高级挖矿阶段 46 非军事，属适配器（由组件开关门控）",
+                mindustryai.schedule.LegacyStagePlan.isAdapterStage(46)
+                        && !mindustryai.schedule.StageGates.allowed(46, id -> false));
+        check("经济阶段进适配器（0/2/7/19/35/39/58）",
+                mindustryai.schedule.LegacyStagePlan.isAdapterStage(0)
+                        && mindustryai.schedule.LegacyStagePlan.isAdapterStage(2)
+                        && mindustryai.schedule.LegacyStagePlan.isAdapterStage(7)
+                        && mindustryai.schedule.LegacyStagePlan.isAdapterStage(19)
+                        && mindustryai.schedule.LegacyStagePlan.isAdapterStage(35)
+                        && mindustryai.schedule.LegacyStagePlan.isAdapterStage(39)
+                        && mindustryai.schedule.LegacyStagePlan.isAdapterStage(58));
+        int adapterStages = 0;
+        for (int s = 0; s < mindustryai.schedule.StageGates.STAGE_COUNT; s++) {
+            if (mindustryai.schedule.LegacyStagePlan.isAdapterStage(s)) {
+                adapterStages++;
+            }
+        }
+        check("61 阶段里适配器覆盖 33 个（61 − 24 军事 − 4 分矿）",
+                adapterStages == 33);
+        check("越界阶段不是适配器阶段",
+                !mindustryai.schedule.LegacyStagePlan.isAdapterStage(-1)
+                        && !mindustryai.schedule.LegacyStagePlan.isAdapterStage(
+                                mindustryai.schedule.StageGates.STAGE_COUNT));
+
+        // —— nextAdapterStage：从当前位置找下一个可跑阶段，跳过军事与分矿 ——
+        check("从 0 起下一个可跑阶段是 0",
+                mindustryai.schedule.LegacyStagePlan.nextAdapterStage(0) == 0);
+        check("从 10 起跳到 15（跳过 10-14 的军事阶段）",
+                mindustryai.schedule.LegacyStagePlan.nextAdapterStage(10) == 15);
+        check("从 17 起跳到 19（跳过 17 维修器、18 分矿）",
+                mindustryai.schedule.LegacyStagePlan.nextAdapterStage(17) == 19);
+        check("从 19 起是 19（扩建核心仍由适配器跑）",
+                mindustryai.schedule.LegacyStagePlan.nextAdapterStage(19) == 19);
+        check("从 29 起跳到 30（跳过 29 第二铅线）",
+                mindustryai.schedule.LegacyStagePlan.nextAdapterStage(29) == 30);
+        check("从 60 起返回 STAGE_COUNT（没有可跑阶段）",
+                mindustryai.schedule.LegacyStagePlan.nextAdapterStage(60)
+                        == mindustryai.schedule.StageGates.STAGE_COUNT);
+
+        // —— 预算：适配器走严格预算（不享受"铜在涨放宽 3/4"）+ 30 铜底线 ——
+        check("预算刚好覆盖成本 + 30 底线放行",
+                mindustryai.schedule.LegacyStagePlan.budgetAllows(50, 80, 0, false));
+        check("预算不足（50+30 > 70）拒绝",
+                !mindustryai.schedule.LegacyStagePlan.budgetAllows(50, 70, 0, false));
+        check("铜在涨也不放宽（适配器是兜底，不抢铜）：45+30 > 60 即使 rising 也拒绝",
+                !mindustryai.schedule.LegacyStagePlan.budgetAllows(45, 60, 0, true));
+        check("heldCu 计入占用：80 库存、held 20、成本 40 → 可用 60 < 40+30 拒绝",
+                !mindustryai.schedule.LegacyStagePlan.budgetAllows(40, 80, 20, false));
+        check("heldCu 不阻止刚好达标的情况：库存 90、held 20、成本 40 → 70 ≥ 70 放行",
+                mindustryai.schedule.LegacyStagePlan.budgetAllows(40, 90, 20, false));
+
+        // —— decide：让位顺序 ——
+        check("新管线忙时让位（不抢料）",
+                mindustryai.schedule.LegacyStagePlan.decide(true, 0, true)
+                        == mindustryai.schedule.LegacyStagePlan.Outcome.YIELD_PIPELINE_BUSY);
+        check("新管线空闲但预算不足时让位",
+                mindustryai.schedule.LegacyStagePlan.decide(false, 0, false)
+                        == mindustryai.schedule.LegacyStagePlan.Outcome.YIELD_BUDGET);
+        check("新管线空闲且预算通过时可以推进",
+                mindustryai.schedule.LegacyStagePlan.decide(false, 0, true)
+                        == mindustryai.schedule.LegacyStagePlan.Outcome.RUN);
+        check("没有可跑旧阶段时交给维护期（EXHAUSTED）",
+                mindustryai.schedule.LegacyStagePlan.decide(false,
+                        mindustryai.schedule.StageGates.STAGE_COUNT - 1, true)
+                        == mindustryai.schedule.LegacyStagePlan.Outcome.EXHAUSTED);
     }
 
     private static void section(String title) {

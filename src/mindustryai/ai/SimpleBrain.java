@@ -497,84 +497,27 @@ public final class SimpleBrain {
             return;
         }
 
-        // 只做挖矿：补钻机 + 铺传送带，阶段表（压机/熔炉/发电/工厂/第二核心）整套不碰。
-        if(ModSettings.economyOnly()){
-            miningOnly(team, snapshot.core);
+        // 工单 07：新组件管线（挖矿/加工/发电/窑炉）先跑；LegacyStageAdapter 排在
+        // EconomyModules 的最末位，只有前面组件都 IDLE（没排上计划）时才会推进旧阶段，
+        // 并跳过 18/20/28/29 与 24 个军事阶段——新管线与旧阶段表互不双轨抢料。
+        EconomyModules.update(team, snapshot.core);
+        if(!team.data().plans.isEmpty()){
             return;
         }
 
-        // 纯挖矿模式：先把铜/铅/煤/沙的钻机补到目标数量，再进入压机/熔炉阶段。
-        // 否则只有 1 台铅钻时，压机要等 20 铅，会卡住整条建造链。
-        // 工单 06：economy-only 已在上面提前返回；这里只对走阶段表的档位生效，
-        // 用"是否有军工组件"判断是否仍处在纯经济/纯挖矿阶段（与旧 MILITARY_ENABLED 语义一致）。
-        if(!ModSettings.militaryEnabled()){
-            if(!miningTargetsMet(team, snapshot.core)){
-                return;
-            }
-            if(stage < 2){
-                stage = 2;
-                stageAttempts = 0;
-            }
-        }
-
+        // 维护期：旧阶段全部跑完（或被适配器跳过）后，交给 maintain + FreeBuilder。
         if(stage >= mindustryai.schedule.StageGates.STAGE_COUNT){
-            // 维护期经济交给组件（挖矿/加工/发电/窑炉），阶段表只管军事和扩张。
-            // 这样 MINING_ONLY=false 时也是同一套经济逻辑，不再是两套代码。
-            EconomyModules.update(team, snapshot.core);
-            if(!team.data().plans.isEmpty()){
-                return;
-            }
             maintain(team, snapshot.core);
             // 维护期用通用模块库自由补太阳能/维修器，位置随地图变化。
             FreeBuilder.ensure(team, snapshot.core);
             return;
         }
 
-        if(team.data().plans.size >= PLAN_LIMIT){
-            return;
-        }
-
-        // 物流兜底：队列空了、阶段又没推进时，只用核心材料重新补建造（补矿线），
+        // 物流兜底：队列空了、组件也没排新计划时，只用核心材料补建造（补矿线），
         // 绝不让核心直接出料——核心物资只能用于建造。
-        if(team.data().plans.isEmpty()){
-            if(++stuckTicks > 15){
-                stuckTicks = 0;
-                unstickLogistics(team);
-            }
-        }else{
+        if(++stuckTicks > 15){
             stuckTicks = 0;
-        }
-
-        // 远距离分矿和钛矿扫描较重，维持 60 tick 一次。
-        if(isHeavyStage(stage) && !heavyTimer.get(0, 60f)){
-            return;
-        }
-
-        boolean done;
-        noOreThisRound = false;
-        try{
-            done = runStage(team, snapshot.core);
-        }catch(Throwable error){
-            Log.err("[mindustry-ai] 建造阶段 @ 出错", stage, error);
-            done = false;
-        }
-
-        if(done){
-            Log.info("[mindustry-ai] @ 完成建造阶段：@", team.name, STAGE_NAMES[stage]);
-            JsonlLog.event("stage-done", "team", team.name, "stage", stage,
-                    "name", STAGE_NAMES[stage]);
-            nextStage();
-        }else if(noOreThisRound){
-            // 地图上没有这种矿，重试也不会成功，直接跳到下一阶段。
-            Log.warn("[mindustry-ai] @ 阶段 @（@）缺矿，跳过", team.name, stage, STAGE_NAMES[stage]);
-            JsonlLog.event("stage-skip", "team", team.name, "stage", stage,
-                    "name", STAGE_NAMES[stage], "reason", "no-ore");
-            nextStage();
-        }else if(++stageAttempts > MAX_STAGE_ATTEMPTS){
-            Log.warn("[mindustry-ai] @ 阶段 @（@）连续失败，跳过", team.name, stage, STAGE_NAMES[stage]);
-            JsonlLog.event("stage-skip", "team", team.name, "stage", stage,
-                    "name", STAGE_NAMES[stage]);
-            nextStage();
+            unstickLogistics(team);
         }
     }
 
@@ -610,6 +553,73 @@ public final class SimpleBrain {
 
     private static boolean isHeavyStage(int value) {
         return value == 18 || value == 20 || value == 46;
+    }
+
+    // ---------------- 工单 07：LegacyStageAdapter 的包内适配入口 ----------------
+
+    /** 当前旧阶段号（供 LegacyStageAdapter 读取/推进）。 */
+    static int legacyStage() {
+        return stage;
+    }
+
+    /** 直接设置旧阶段号（适配器跳过已迁移/禁用阶段用）。 */
+    static void setLegacyStage(int value) {
+        stage = Math.max(0, value);
+        stageAttempts = 0;
+        noOreLogged = false;
+        chainFailures.clear();
+    }
+
+    /** 执行当前旧阶段（供 LegacyStageAdapter 调用；不含阶段跳过判定）。 */
+    static boolean runLegacyStage(Team team, CoreBuild core) {
+        return runStage(team, core);
+    }
+
+    /** 阶段失败次数（适配器按 MAX_STAGE_ATTEMPTS 跳过）。 */
+    static int legacyStageAttempts() {
+        return stageAttempts;
+    }
+
+    static void bumpLegacyStageAttempts() {
+        stageAttempts++;
+    }
+
+    static int legacyMaxStageAttempts() {
+        return MAX_STAGE_ATTEMPTS;
+    }
+
+    /** 下一个适配器可跑的阶段（纯 Java 规则见 LegacyStagePlan）。 */
+    static int nextLegacyAdapterStage(int from) {
+        return mindustryai.schedule.LegacyStagePlan.nextAdapterStage(from);
+    }
+
+    /** 旧阶段名（日志/JSONL）。 */
+    static String legacyStageName(int value) {
+        return STAGE_NAMES[value];
+    }
+
+    /** 记录阶段完成（与 runStage 的 nextStage 等价）。 */
+    static void advanceLegacyStage() {
+        nextStage();
+    }
+
+    /** 当前阶段是否属于"重"阶段（18/20/46，需要节流）。 */
+    static boolean legacyHeavyStage(int value) {
+        return isHeavyStage(value);
+    }
+
+    /** 阶段推进失败时标记 noOre（缺矿跳过）。 */
+    static boolean legacyNoOre() {
+        return noOreThisRound;
+    }
+
+    static void resetLegacyNoOre() {
+        noOreThisRound = false;
+    }
+
+    /** 重阶段节流：true 表示本轮可以扫（与旧实现同一 60 tick 节拍）。 */
+    static boolean legacyHeavyReady() {
+        return heavyTimer.get(0, 60f);
     }
 
     /**
@@ -1033,49 +1043,6 @@ public final class SimpleBrain {
             }
         }
         return pending;
-    }
-
-    /**
-     * 组件化经济：按注册顺序跑各经济组件（挖矿 → 发电 → 加工 → 窑炉），阶段表整套不碰。
-     *
-     * 每个组件自己管开关与预算，排上计划就返回，后面的组件让路——
-     * 一次只推进一件事，避免多台建筑同时抢铜。
-     */
-    private static void miningOnly(Team team, CoreBuild core) {
-        EconomyModules.update(team, core);
-    }
-
-    /**
-     * 纯挖矿模式的入场门槛：铜按“库存缺口”算需要几台，铅 2 台，煤/沙各 1 台就放行。
-     *
-     * 之前要求煤 3、沙 3 才肯建压机，但沙矿离核心很远：第三台沙钻要铺 43 格传送带，
-     * 铜全被这些提前铺的线吃掉，压机（75 铜 + 30 铅）反而更晚建好。
-     * 压机只要有 1 台煤钻就能跑，其余煤/沙钻机由阶段表（压机煤线、熔炉沙线）继续补，
-     * 维护期再把四种矿一起补到目标数量。
-     */
-    private static boolean miningTargetsMet(Team team, CoreBuild core) {
-        Box coreBox = box(core.tile.x, core.tile.y, core.block);
-        boolean ok = true;
-
-        // 四种矿各自尝试，一种补不上不能挡住后面的矿：
-        // Fork 上铅矿点被铜矿包住时，铜目标永远差一台，之前会让铅/煤/沙一直轮不到。
-        if(hasOreNearCore(team, Items.copper)
-                && !ensureMining(team, Items.copper, miningNeed(team, Items.copper), coreBox)){
-            ok = false;
-        }
-        if(hasOreNearCore(team, Items.lead)
-                && !ensureMining(team, Items.lead, MINING_GATE_LEAD, coreBox)){
-            ok = false;
-        }
-        if(hasOreNearCore(team, Items.coal)
-                && !ensureMining(team, Items.coal, 1, coreBox)){
-            ok = false;
-        }
-        if(hasOreNearCore(team, Items.sand)
-                && !ensureMining(team, Items.sand, 1, coreBox)){
-            ok = false;
-        }
-        return ok;
     }
 
     /**
