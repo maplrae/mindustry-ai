@@ -1,22 +1,17 @@
 package mindustryai.schedule;
 
-import java.util.function.Predicate;
-
 /**
  * 工单 07：旧 61 阶段表里"尚未迁移"的非军事部分（LegacyStageAdapter 的纯 Java 决策）。
  *
  * 规格（spec:122 expand 阶段）：未迁移的非军事旧阶段放进最末位的 LegacyStageAdapter
  * （严格受预算和 30 铜底线约束）；旧 24 个军事阶段不进适配器、直接停用；
- * 旧分矿阶段 18/20/28/29 由基础采矿组件接管，适配器跳过。
+ * 旧分矿阶段 18/20/28/29 由基础采矿组件接管，适配器跳过（集合见 {@link StageGates}）。
  *
- * 本类只做纯判定（跳过哪些阶段、下一个可跑阶段、预算是否放行、本轮该不该推进），
+ * 本类只做纯判定（跳过哪些阶段、下一个可跑阶段、预算是否放行、本轮该不该推进、阶段铜耗估算），
  * 真正的阶段执行（SimpleBrain.runStage）在 ai 包的 LegacyStageAdapter 里。
  * Contract 阶段（票 24）删除整个阶段表与适配器时，本类一并删除。
  */
 public final class LegacyStagePlan {
-
-    /** 由基础采矿组件接管、适配器必须跳过的旧分矿阶段。 */
-    public static final int[] MINING_COMPONENT_STAGES = {18, 20, 28, 29};
 
     /** 适配器的推进裁决。 */
     public enum Outcome {
@@ -33,22 +28,12 @@ public final class LegacyStagePlan {
     private LegacyStagePlan() {
     }
 
-    /** 是否由旧分矿阶段（18/20/28/29）——基础采矿组件接管，适配器跳过。 */
-    public static boolean isSkippedMiningStage(int stage) {
-        for (int s : MINING_COMPONENT_STAGES) {
-            if (s == stage) {
-                return true;
-            }
-        }
-        return false;
-    }
-
     /** 适配器是否允许跑这个阶段：军事阶段（24 个）与旧分矿阶段（18/20/28/29）都跳过。 */
     public static boolean isAdapterStage(int stage) {
         if (stage < 0 || stage >= StageGates.STAGE_COUNT) {
             return false;
         }
-        return !isSkippedMiningStage(stage) && !StageGates.isMilitary(stage);
+        return !StageGates.adapterSkips(stage);
     }
 
     /** 从 from 起（含）找下一个适配器可跑的阶段；没有返回 {@link StageGates#STAGE_COUNT}。 */
@@ -63,17 +48,31 @@ public final class LegacyStagePlan {
     }
 
     /**
-     * 预算放行判定（适配器受严格预算 + 30 铜底线约束）。
-     * 用 {@link CopperBudget} 的 CORE_CHAIN 档但**不启用**"铜在涨放宽 3/4"（适配器是兜底，不抢铜）。
+     * 从 from 起（含）找下一个"适配器可跑**且**运行时组件开关允许"的阶段。
+     * 关掉某个组件开关时该阶段等同被跳过（不耗预算、不等铜）；没有返回 STAGE_COUNT。
      */
-    public static boolean budgetAllows(int stageCopperCost, int coreCopper, int heldCopper,
-                                       boolean copperRising) {
+    public static int nextRunnableStage(int from, java.util.function.Predicate<BuildPreset.ComponentId> enabled) {
+        int start = Math.max(0, from);
+        for (int s = start; s < StageGates.STAGE_COUNT; s++) {
+            if (isAdapterStage(s) && StageGates.allowed(s, enabled)) {
+                return s;
+            }
+        }
+        return StageGates.STAGE_COUNT;
+    }
+
+    /**
+     * 预算放行判定（适配器受严格预算 + 30 铜底线约束）。
+     * 用 {@link CopperBudget} 的 CORE_CHAIN 档且**固定不启用**"铜在涨放宽 3/4"
+     * （适配器是兜底，不抢铜；spec:110 的 3/4 放宽只给基础加工/电力组件）。
+     */
+    public static boolean budgetAllows(int stageCopperCost, int coreCopper, int heldCopper) {
         return CopperBudget.check(CopperBudget.Tier.CORE_CHAIN, stageCopperCost, coreCopper,
                 heldCopper, false, false) == null;
     }
 
     /**
-     * 本轮该不该推进旧阶段表。
+     * 本轮该不该推进旧阶段表（LegacyStageAdapter.update 的真实判据，纯 Java 可离线测试）。
      *
      * @param pipelineBusy 其它组件（新管线）本轮是否已排上计划/仍在施工
      * @param stage        当前阶段号
@@ -92,8 +91,48 @@ public final class LegacyStagePlan {
         return Outcome.RUN;
     }
 
-    /** 适配器是否允许跑该阶段（Predicate 形式，供 StageGates.allowed 复用）。 */
-    public static Predicate<BuildPreset.ComponentId> ignoreComponentSwitches() {
-        return id -> true;
+    /** 适配器阶段是否需要 60 tick 重阶段节流（18/20/46；18/20 已被跳过，实际只剩 46）。 */
+    public static boolean isHeavyAdapterStage(int stage) {
+        return isAdapterStage(stage) && StageGates.isHeavyStage(stage);
+    }
+
+    /**
+     * 适配器本阶段预估铜耗（按官方造价逐阶段取上界；30 铜底线由
+     * {@link #budgetAllows} 再加）。
+     *
+     * 已知近似（工单 07 评审登记）：传送带按固定 12 铜/段估算，不是逐条线路真实长度；
+     * 单阶段多个建筑时取"目标台数 × 单台造价"上界。Contract 阶段整张表删除。
+     * 对应官方造价见 `.tools/Mindustry-git/core/src/mindustry/content/Blocks.java`。
+     */
+    public static int stageCostCopper(int stage) {
+        return switch (stage) {
+            case 0, 1 -> 12;        // 铜/铅矿线（机械钻 12 + 带子）
+            case 2 -> 75;           // 石墨压机（75 铜 / 30 铅）
+            case 3 -> 12;           // 压机煤线
+            case 4 -> 30;           // 硅熔炉（30 铜 / 25 铅）
+            case 5, 6 -> 12;        // 熔炉沙/煤线
+            case 7 -> 25;           // 燃烧发电机（25 铜 / 15 铅）
+            case 8 -> 12;           // 发电机煤线
+            case 9 -> 4;            // 电网节点（2 铜 + 6 铅，取上界）
+            case 15, 21 -> 100;     // 燃机/电力扩容（4 台 × 25）
+            case 16 -> 20;          // 电网扩展（多个节点）
+            case 19 -> 1000;        // 扩建核心 core-shard（1000 铜 + 800 铅）
+            case 30 -> 150;         // 第二石墨压机（2 台 × 75）
+            case 31 -> 12;          // 压机煤线2
+            case 32 -> 60;          // 第二硅熔炉（2 台 × 30）
+            case 33, 34 -> 12;      // 熔炉沙线2/煤线2
+            case 35 -> 60;          // 玻璃窑炉（60 铜）
+            case 36, 37, 38 -> 12;  // 窑炉沙线/铅线/出料
+            case 39 -> 30;          // 水泵 water-extractor（30 铜）
+            case 40 -> 35;          // 蒸汽发电机（35 铜）
+            case 41, 42 -> 12;      // 蒸汽机煤线/水管
+            case 43 -> 40;          // 电池组（8 台 × 5，取上界）
+            case 44, 45 -> 20;      // 前线电网/电弧炮群（已有建筑补电为主）
+            case 46 -> 12;          // 钛矿线（钻机 + 带子）
+            case 53, 54 -> 48;      // 多钻头（4 台 × 12）
+            case 55 -> 36;          // 气动钻机（2 台 × 18）
+            case 58 -> 30;          // 太阳能（lead 为主，铜耗小）
+            default -> 12;
+        };
     }
 }

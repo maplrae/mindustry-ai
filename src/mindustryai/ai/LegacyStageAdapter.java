@@ -4,6 +4,7 @@ import mindustry.content.Items;
 import mindustry.game.Team;
 import mindustry.world.blocks.storage.CoreBlock.CoreBuild;
 import mindustryai.ModSettings;
+import mindustryai.log.JsonlLog;
 import mindustryai.schedule.LegacyStagePlan;
 import mindustryai.schedule.StageGates;
 
@@ -17,17 +18,22 @@ import mindustryai.schedule.StageGates;
  * 约束（spec:122）：
  * - 严格预算：每阶段推进前用 {@link LegacyStagePlan#budgetAllows} 校验（含 30 铜底线，
  *   且不享受"铜在涨放宽 3/4"——适配器是兜底，不抢铜）；
- * - 不绕过组件优先级：它排在最末位，前面任何组件排上计划本轮就返回 false 让位。
+ * - 不绕过组件优先级：它排在最末位，前面任何组件排上计划本轮就返回 false 让位；
+ * - 判据走纯 Java {@link LegacyStagePlan#decide}（离线可测）。
  *
  * 迁移清单（Contract 票 24 删除本类时一并清理）：
  * - {@code SimpleBrain.runStage()} 整个 switch（61 个 case）；
- * - {@code SimpleBrain.STAGE_NAMES} / {@code StageGates.NAMES}；
- * - {@code SimpleBrain.stage}/{@code stageAttempts} 字段与 {@code nextStage()}；
+ * - {@code SimpleBrain.STAGE_NAMES} / {@code StageGates}（NAMES + componentFor + adapterSkips）；
+ * - {@code SimpleBrain.stage}/{@code stageAttempts}/{@code nextStage()}；
  * - {@code SimpleBrain.mineDistant()} 环带函数、{@code ensureKeyStructures()}、
  *   {@code maintain()} 里已迁移的补建逻辑；
- * - {@code SimpleBrain.updateActive} 里的旧阶段推进循环；
- * - 本类 {@link #stageCostCopper(int)} 的估算表与全部适配入口；
- * - {@code StageGates}/{@code LegacyStagePlan} 纯 Java 判定类。
+ * - {@code SimpleBrain.updateActive} 里旧阶段推进与 Phase 派生（Phase 改为组件/里程碑展示态）；
+ * - {@code SimpleBrain} 里的 legacy 适配入口块（{@code legacyStage} 等）与
+ *   {@code heavyTimer}/{@code isHeavyStage}/{@code noOreThisRound}/{@code MAX_STAGE_ATTEMPTS}；
+ * - {@code LegacyStagePlan}（含 {@code decide}/{@code budgetAllows}/{@code stageCostCopper}）；
+ * - {@code legacy-0.6} 预设执行路径（{@code ModSettings.legacyPipeline()} 与
+ *   {@code BuildPreset.LEGACY_0_6}，spec:124 明确要求删除）；
+ * - 本类全部方法。
  */
 public final class LegacyStageAdapter implements EconomyComponent {
 
@@ -38,7 +44,6 @@ public final class LegacyStageAdapter implements EconomyComponent {
 
     /**
      * 是否启用：非 economy-only 预设才跑旧阶段表（economy-only 由新经济组件管线独占）。
-     * 军事阶段是否跑另由 {@code StageGates}/{@code legacy-0.6} 决定，本适配器只跑非军事阶段。
      */
     @Override
     public boolean enabled() {
@@ -49,83 +54,99 @@ public final class LegacyStageAdapter implements EconomyComponent {
      * 推进一步。本组件排在管线最末位（{@link EconomyModules}），
      * 前面的组件本轮排上计划（plans 非空）或返回 true 时不会被调到。
      *
-     * @return true 表示本轮排上了计划（或正在等自己刚排的阶段建完）
+     * @return true 表示本轮有在建/刚排的计划（让位语义：后面的组件不再排）
      */
     @Override
     public boolean update(Team team, CoreBuild core) {
-        // 最末位护栏：其它组件已经排了计划就严格让位（不抢料、不抢工程单位）。
-        if(!team.data().plans.isEmpty()){
-            return false;
-        }
-
         int stage = SimpleBrain.legacyStage();
-        int next = LegacyStagePlan.nextAdapterStage(stage);
-        if(next >= StageGates.STAGE_COUNT){
-            // 没有可跑的旧阶段了：把阶段号推到表尾，让 updateActive 进入维护期分支。
-            if(stage < StageGates.STAGE_COUNT){
-                SimpleBrain.setLegacyStage(StageGates.STAGE_COUNT);
-            }
-            return false;
-        }
 
-        // 军事阶段/18/20/28/29 在适配器里直接跳过（不执行、不耗预算）。
-        if(next != stage){
+        // 军事阶段/18/20/28/29/被组件开关关掉的阶段：直接跳过（不执行、不耗预算）。
+        int next = LegacyStagePlan.nextRunnableStage(stage, ModSettings::buildComponentEnabled);
+        if(next < StageGates.STAGE_COUNT && next != stage){
             SimpleBrain.setLegacyStage(next);
             stage = next;
         }
+        if(next >= StageGates.STAGE_COUNT && stage < StageGates.STAGE_COUNT){
+            // 剩下的旧阶段全被跳过：把阶段号推到表尾，让 updateActive 进入维护期分支。
+            SimpleBrain.setLegacyStage(StageGates.STAGE_COUNT);
+            return false;
+        }
 
-        // 重阶段（46 钛矿线等）扫描重：与旧实现一样按 heavyTimer 60 tick 节流。
-        if(SimpleBrain.legacyHeavyStage(stage) && !SimpleBrain.legacyHeavyReady()){
+        // 重阶段（46 钛矿线）扫描重：与旧实现一样按 heavyTimer 60 tick 节流。
+        if(LegacyStagePlan.isHeavyAdapterStage(stage) && !SimpleBrain.legacyHeavyReady()){
             return false;
         }
 
         // 严格预算：本阶段预估铜耗 + 30 底线（不享受"铜在涨放宽 3/4"）。
-        int cost = stageCostCopper(stage);
-        if(!LegacyStagePlan.budgetAllows(cost, SimpleBrain.coreCopper(team), heldCopper(team), false)){
-            return false;
+        boolean budgetOk = LegacyStagePlan.budgetAllows(LegacyStagePlan.stageCostCopper(stage),
+                SimpleBrain.coreCopper(team), heldCopper(team));
+
+        // 真实判据（纯 Java，可离线测试）：管线忙 / 无阶段可跑 / 预算不足 / 放行。
+        LegacyStagePlan.Outcome outcome = LegacyStagePlan.decide(
+                !team.data().plans.isEmpty(), stage, budgetOk);
+        switch(outcome){
+            case YIELD_PIPELINE_BUSY -> {
+                return true; // 有别的计划在建：按 EconomyComponent 契约“等自己的计划建完”让位
+            }
+            case YIELD_BUDGET -> {
+                return false;
+            }
+            case EXHAUSTED -> {
+                // 没有可跑的旧阶段了：把阶段号推到表尾，让 updateActive 进入维护期分支。
+                if(stage < StageGates.STAGE_COUNT){
+                    SimpleBrain.setLegacyStage(StageGates.STAGE_COUNT);
+                }
+                return false;
+            }
+            default -> {
+                // RUN
+            }
         }
 
-        boolean done;
+        boolean done = false;
+        boolean failed = false;
         try{
             SimpleBrain.resetLegacyNoOre();
             done = SimpleBrain.runLegacyStage(team, core);
         }catch(Throwable error){
             arc.util.Log.err("[aimining] legacy-stage 阶段 @ 出错", stage, error);
-            return false;
+            failed = true;
         }
         if(done){
-            aiLog("阶段完成：" + SimpleBrain.legacyStageName(stage));
+            aiLog("阶段完成：" + SimpleBrain.legacyStageName(stage), "stage-done", team, stage);
             SimpleBrain.advanceLegacyStage();
-            return false; // 阶段推进了，本轮不再排新计划
+            return true; // 阶段推进了，本轮不再排新计划（也挡住后面的组件）
         }
         if(SimpleBrain.legacyNoOre()){
-            aiLog("阶段缺矿跳过：" + SimpleBrain.legacyStageName(stage));
+            aiLog("阶段缺矿跳过：" + SimpleBrain.legacyStageName(stage), "stage-skip", team, stage);
             SimpleBrain.advanceLegacyStage();
-            return false;
+            return true;
+        }
+        if(failed){
+            // 旧实现：异常也算一次失败尝试，累计到 MAX_STAGE_ATTEMPTS 后跳过该阶段。
+            SimpleBrain.bumpLegacyStageAttempts();
+            if(SimpleBrain.legacyStageAttempts() > SimpleBrain.legacyMaxStageAttempts()){
+                aiLog("阶段连续失败跳过：" + SimpleBrain.legacyStageName(stage), "stage-skip", team, stage);
+                SimpleBrain.advanceLegacyStage();
+            }
+            return true;
         }
         SimpleBrain.bumpLegacyStageAttempts();
         if(SimpleBrain.legacyStageAttempts() > SimpleBrain.legacyMaxStageAttempts()){
-            aiLog("阶段连续失败跳过：" + SimpleBrain.legacyStageName(stage));
+            aiLog("阶段连续失败跳过：" + SimpleBrain.legacyStageName(stage), "stage-skip", team, stage);
             SimpleBrain.advanceLegacyStage();
+            return true;
         }
         return !team.data().plans.isEmpty();
     }
 
-    /** 适配器本阶段预估铜耗（保守估算；30 底线由 {@link LegacyStagePlan#budgetAllows} 再加）。 */
-    static int stageCostCopper(int stage) {
-        // 建筑阶段按官方造价；物流/供料阶段按几段传送带 + 分线器估算。
-        return switch(stage){
-            case 2, 4 -> 75;   // 压机 / 熔炉（铜 75 / 50，这里取上界）
-            case 7, 15, 21 -> 70; // 燃烧发电机
-            case 35 -> 90;     // 玻璃窑炉
-            case 39 -> 25;     // 水泵
-            case 40 -> 50;     // 蒸汽发电机
-            case 43 -> 40;     // 电池组
-            default -> 12;     // 矿线/传送带/节点等
-        };
-    }
-
-    /** 工程单位已领未用的铜（核心以外建筑里的铜，口径与无头报告 heldCu 一致）。 */
+    /**
+     * heldCu 近似口径：核心以外建筑（钻机/带子/工厂）里积压的铜。
+     *
+     * 与无头报告 `ServerMiningTest` 的 heldCu 同口径（已知近似，见 docs/headless-harness.md）；
+     * spec:109 字面是"工程单位已领未用"，建筑内积压是它在 Java 侧唯一能量到的等价量，
+     * 比"不扣"更保守（不会把已占用的铜重复算成可用预算）。
+     */
     private static int heldCopper(Team team) {
         int held = 0;
         for(mindustry.gen.Building building : team.data().buildings){
@@ -136,8 +157,10 @@ public final class LegacyStageAdapter implements EconomyComponent {
         return held;
     }
 
-    /** 适配器日志前缀（统一标签，便于无头脚本按 [aimining] legacy-stage 过滤）。 */
-    private static void aiLog(String message) {
+    /** 适配器日志：保留旧 JSONL 事件（stage-done/stage-skip）+ 新 [aimining] legacy-stage 标签。 */
+    private static void aiLog(String message, String event, Team team, int stage) {
         arc.util.Log.info("[aimining] legacy-stage @", message);
+        JsonlLog.event(event, "team", team.name, "stage", stage,
+                "name", SimpleBrain.legacyStageName(stage));
     }
 }

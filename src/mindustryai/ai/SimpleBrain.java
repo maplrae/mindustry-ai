@@ -494,14 +494,23 @@ public final class SimpleBrain {
         // 一次只推进一个阶段：当前工地没建完就不再开新工地。
         // 否则工程单位会去抢后面的压机/熔炉，把前面矿线的传送带永远拖住。
         if(!team.data().plans.isEmpty()){
+            stuckTicks = 0; // 队列非空时重置连续空转计数（与旧实现一致）
             return;
         }
 
         // 工单 07：新组件管线（挖矿/加工/发电/窑炉）先跑；LegacyStageAdapter 排在
         // EconomyModules 的最末位，只有前面组件都 IDLE（没排上计划）时才会推进旧阶段，
         // 并跳过 18/20/28/29 与 24 个军事阶段——新管线与旧阶段表互不双轨抢料。
-        EconomyModules.update(team, snapshot.core);
-        if(!team.data().plans.isEmpty()){
+        // 管线本轮有推进（排了计划或阶段前进）就结束本轮，不再走下面的旧兜底。
+        boolean progressed = EconomyModules.update(team, snapshot.core);
+        if(progressed || !team.data().plans.isEmpty()){
+            stuckTicks = 0;
+            return;
+        }
+
+        // economy-only：新经济组件管线独占，交由组件自己补料（不跑 maintain / FreeBuilder /
+        // unstickLogistics 这些旧阶段兜底，避免绕过组件开关和预算）。
+        if(ModSettings.economyOnly()){
             return;
         }
 
@@ -551,10 +560,6 @@ public final class SimpleBrain {
         chainFailures.clear();
     }
 
-    private static boolean isHeavyStage(int value) {
-        return value == 18 || value == 20 || value == 46;
-    }
-
     // ---------------- 工单 07：LegacyStageAdapter 的包内适配入口 ----------------
 
     /** 当前旧阶段号（供 LegacyStageAdapter 读取/推进）。 */
@@ -588,11 +593,6 @@ public final class SimpleBrain {
         return MAX_STAGE_ATTEMPTS;
     }
 
-    /** 下一个适配器可跑的阶段（纯 Java 规则见 LegacyStagePlan）。 */
-    static int nextLegacyAdapterStage(int from) {
-        return mindustryai.schedule.LegacyStagePlan.nextAdapterStage(from);
-    }
-
     /** 旧阶段名（日志/JSONL）。 */
     static String legacyStageName(int value) {
         return STAGE_NAMES[value];
@@ -601,11 +601,6 @@ public final class SimpleBrain {
     /** 记录阶段完成（与 runStage 的 nextStage 等价）。 */
     static void advanceLegacyStage() {
         nextStage();
-    }
-
-    /** 当前阶段是否属于"重"阶段（18/20/46，需要节流）。 */
-    static boolean legacyHeavyStage(int value) {
-        return isHeavyStage(value);
     }
 
     /** 阶段推进失败时标记 noOre（缺矿跳过）。 */

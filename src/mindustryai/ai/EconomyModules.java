@@ -2,6 +2,7 @@ package mindustryai.ai;
 
 import mindustry.game.Team;
 import mindustry.world.blocks.storage.CoreBlock.CoreBuild;
+import mindustryai.ModSettings;
 import mindustryai.schedule.BuildPreset;
 
 /**
@@ -33,12 +34,22 @@ public final class EconomyModules {
     /**
      * 按顺序推进组件：关闭的组件由 {@code enabled()} 返回 false 跳过（等同返回 IDLE），
      * 继续跑其余组件；任一组件排上了计划就结束本轮（一次只推进一件事）。
+     *
+     * @return 本轮是否有组件推进（排上计划 / 阶段前进 / 正在等自己的计划建完）；
+     *         true 时调用方应结束本轮的其余兜底逻辑（与旧阶段表"推进一步即返回"一致）
      */
-    public static void update(Team team, CoreBuild core) {
+    public static boolean update(Team team, CoreBuild core) {
+        boolean legacy = ModSettings.legacyPipeline();
         for(EconomyComponent component : COMPONENTS){
+            // legacy-0.6 是迁移期旧路径对照档：只跑最末位的旧阶段适配器
+            // （新经济组件不参与），保持 A/B 对照语义；Contract 阶段整个丢弃。
+            if(legacy && !(component instanceof LegacyStageAdapter)){
+                continue;
+            }
             if(component.enabled() && component.update(team, core)){
-                return;
+                return true;
             }
         }
+        return false;
     }
 }

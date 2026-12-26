@@ -79,4 +79,25 @@ public final class StageGates {
         BuildPreset.ComponentId id = componentFor(stage);
         return id == BuildPreset.ComponentId.UNIT_FACTORY || id == BuildPreset.ComponentId.DEFENSE;
     }
+
+    /**
+     * 工单 07：旧分矿阶段（18/20/28/29）已由基础采矿组件接管，适配器必须跳过（spec:122）。
+     * 与 {@link #componentFor} 放在同一张表文件里（规则 9：编号↔语义单一存放）。
+     */
+    public static boolean isMigratedMiningStage(int stage) {
+        return stage == 18 || stage == 20 || stage == 28 || stage == 29;
+    }
+
+    /**
+     * 工单 07：LegacyStageAdapter 是否跳过该阶段：
+     * 军事阶段（24 个，工单 16-18 的新组件接管）与已迁移的旧分矿阶段（18/20/28/29）。
+     */
+    public static boolean adapterSkips(int stage) {
+        return isMigratedMiningStage(stage) || isMilitary(stage);
+    }
+
+    /** 工单 07：重阶段（18/20/46，扫描重，需要 60 tick 节流）。18/20 适配器不跑，实际只剩 46。 */
+    public static boolean isHeavyStage(int stage) {
+        return stage == 18 || stage == 20 || stage == 46;
+    }
 }

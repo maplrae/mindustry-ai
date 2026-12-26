@@ -46,7 +46,7 @@
 | `/ai preset <name>` | 切换建造预设：`economy-only` / `industrial` / `full-military` / `legacy-0.6`（迁移期对照档，Contract 删除）；切换即重写全部组件开关并持久化 | full-military |
 | `/ai component <id> on\|off` | 单独开关一个建造组件（id 或中文名：mining/processing/power/advanced-processing/unit-factory/defense/advanced-mining） | 预设默认 |
 
-**预设档位**：`economy-only`（基础采矿+基础加工+电力+高级加工）、`industrial`（+防御维修）、`full-military`（1.0 默认：再加单位工厂；高级挖矿默认关）、`legacy-0.6`（迁移期 A/B 对照：走旧 61 阶段表路径，票 24 删除）。关闭单个组件时管线跳过它（等同返回 IDLE，旧阶段表按 `StageGates` 阶段→组件映射跳过对应阶段）继续跑其余组件；`/ai build off` 仍是建造急停。
+**预设档位**：`economy-only`（基础采矿+基础加工+电力+高级加工）、`industrial`（+防御维修）、`full-military`（1.0 默认：再加单位工厂；高级挖矿默认关）、`legacy-0.6`（迁移期 A/B 对照：只跑最末位的旧阶段适配器，票 24 删除）。关闭单个组件时管线跳过它（等同返回 IDLE，旧阶段适配器按 `StageGates` 阶段→组件映射跳过对应阶段，不卡在禁用阶段等铜）继续跑其余组件；`/ai build off` 仍是建造急停。
 
 开关只约束 AI 的自动决策；玩家/LLM 的明确指令仍然优先。
 
