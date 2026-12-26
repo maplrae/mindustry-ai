@@ -44,12 +44,15 @@ public final class MiningComponent implements EconomyComponent {
     @Override
     public BuildState update(Team team, CoreBuild core) {
         SimpleBrain.Box coreBox = SimpleBrain.box(core.tile.x, core.tile.y, core.block);
+        // QUEUED 只看**自己本轮新排的计划数**（spec:103）："队列非空"可能是别的组件排的，
+        // 拿它冒充 QUEUED 会让管线在本组件提前收工、后面的组件永远轮不到。
+        int before = team.data().plans.size;
         for(Item item : new Item[]{Items.copper, Items.lead, Items.coal, Items.sand}){
             if(!SimpleBrain.hasOreNearCore(team, item)){
                 continue;
             }
             SimpleBrain.ensureMining(team, item, SimpleBrain.miningNeed(team, item), coreBox);
-            if(!team.data().plans.isEmpty()){
+            if(team.data().plans.size > before){
                 return BuildState.QUEUED;
             }
         }

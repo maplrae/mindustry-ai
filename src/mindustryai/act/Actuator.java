@@ -431,6 +431,9 @@ public final class Actuator {
 
     public static void remove(Team team, BlockPlan plan){
         team.data().plans.remove(plan);
+        // 工单 08：回滚撤计划时同步清传送带台账，否则台账里留着"幽灵带子"，
+        // 后面的布线会把不存在的带子当成真带子（joinBelt/planConveyor 依据台账）。
+        BeltLedger.clearCell(team, plan.x, plan.y);
     }
 
     public static void clear(Team team){

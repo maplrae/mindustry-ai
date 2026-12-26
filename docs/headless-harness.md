@@ -68,12 +68,15 @@
 - **三态契约**（`EconomyComponent.update` 返回 `BuildState`）：`QUEUED`（本轮排上计划/推进阶段，结束本轮遍历）/ `BUSY`（焦点批次仍在施工，不开新批次并结束本轮）/ `IDLE`（无需求、缺前置、买不起或本轮无成果，让位后续组件）。组件顺序不再手写，由 `EconomyModules.orderByPriority` 按 `ComponentPriority` 静态基准序派生（旧阶段适配器无类别，恒排最末位）。
 - **派发闸门**（`schedule/FocusBatch`，纯 Java，可离线测试）：
   - `mayQueue(kind, pendingPlans, urgent)`：没有在途计划 → 任何组件可开批；焦点组件自己 → 可继续补齐自己批次内的断点；焦点批次剩 ≤6（`FOCUS_MAX_PLANS`）或完成度 ≥70%（`FOCUS_DONE_RATIO`）→ 放行；紧急组件可插队；否则让位。
-  - `noteQueued(kind, before, after)`：同一组件继续排 → 规模并入增量；别的组件排 → 焦点转移，规模 = **本轮新排数量**（把别人的旧计划算进来会让 `remaining` 虚高、永远到不了放行阈值）。
-  - `batchSizeAllowed`：`FOCUS_MAX_BATCH_PLANS`(6) 是**建筑数**上限（一条 40 格矿线 = 1 钻机 + 40 传送带计划，按计划数算会截断整条线）；超限时整批回滚（建筑与供料带一起撤，不留孤带）。
-  - 每队一个焦点批次（`SimpleBrain.TeamState.focusBatch`），无头采样行报告 `focus=owner:remaining/total`。
+  - **剩余量口径**：焦点批次登记自己排出的计划坐标（`notePlan`/`countPending`），每轮按"还在队列里的**本批次**计划数"同步 `remaining`（`SimpleBrain.planStillQueued`）——用总队列长度同步会把别人的计划算进来，`remaining` 虚高、永远到不了放行阈值，闸门形同虚设。
+  - `noteQueued(kind, before, after)`：同一组件继续排 → 规模并入增量；别的组件排 → 焦点转移，规模 = **本轮新排数量**。
+  - `batchSizeAllowed`：`FOCUS_MAX_BATCH_PLANS`(6) 是**建筑数**上限（一条 40 格矿线 = 1 钻机 + 40 传送带计划，按计划数算会截断整条线）；超限时整批回滚（`Actuator.remove` 同步清传送带台账，不留孤带/幽灵台账）。注意本上限约束"一次开几个建筑"，不约束带子长度——带长由 `affordableLine`（整条一次买得起）与回本判断约束。
+  - 每队一个焦点批次（`SimpleBrain.TeamState.focusBatch`），无头采样行报告 `focus=owner:remaining/total`（remaining ≤ total）。
+  - **被闸门挡下的组件不计入本轮成果**：管线以 `BUSY` 收尾（spec:104"焦点批次仍在施工"），不会清 `stuckTicks`、也不会走维护兜底。
+- **QUEUED 的判定口径**：组件只看**自己本轮新排的计划数**（对比进入 update 前后的队列长度），不能用"队列非空"冒充——队列里的计划可能是别的组件排的，冒充会让管线在本组件提前收工、后面的组件永远轮不到。
 - **基础采矿组件**（`ai/MiningComponent`）：按 `miningNeed` 缺口逐级放宽 30→60→90→130 格选点；远端矿复用同一套 `DrillSites`/`MiningField` 评分、`joinBelt` 并线、`affordableLine` 预算与回本判断——**无远矿特设双轨**（旧 `SimpleBrain.mineDistant` 已删除，其唯一调用点阶段 18 自票 07 起被适配器跳过）。
-- **预算口径**：基础采矿是收入来源，spec:109 的 30 铜底线**不**强制约束它（只要求整条线一次买得起——不能铺一半没钱、线接不通）。非基础采矿组件仍走 `CopperBudget` 的底线与 heldCu 扣减。
-- **已知问题（票 08 未修，基线同样存在）**：Passage 种子 42 上煤/沙钻机在 130 格内有矿但连续多轮放不下（"附近无可达矿"告警），四矿齐备需后续工单处理选点/布线。
+- **预算口径**：基础采矿是收入来源，spec:109 的 30 铜底线**不**强制约束它（只要求整条线一次买得起——不能铺一半没钱、线接不通）。**已知差距（票 08 登记，票 10/11 处理）**：加工/电力/窑炉组件仍用 `SimpleBrain.canAfford`（无 30 底线、无 heldCu 扣减）；`CopperBudget` 的底线与 heldCu 口径目前只有旧阶段适配器（`LegacyStagePlan.budgetAllows`）在用。spec:106 的"紧急组件插队"在生产里也未接线（组件恒传 `urgent=false`，等防御/工厂组件接入）。
+- **已知问题（票 08 未修，基线同样存在）**：Passage 种子 42 上煤/沙钻机在 130 格内有矿但连续多轮放不下（"附近无可达矿"告警）；四矿齐备要到约 24 游戏分钟（10 分钟时 sand=0，spec:137 的"第 10 分钟四矿齐备"门槛属票 15 验收矩阵，非票 08 范围）；`ORE_STARVED sand` 死锁违规在基线同样出现（属票 15 一票否决矩阵）。钻机升级（气动）仍由 `SimpleBrain.maybeUpgradeDrills` 驱动（未归入组件，票 08 范围内保留现状）。
 
 ## 旧阶段适配器（工单 07）
 

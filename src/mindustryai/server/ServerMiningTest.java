@@ -390,7 +390,8 @@ public final class ServerMiningTest {
 
     /**
      * 工单 08：焦点批次状态摘要（无头采样行用）。
-     * 形如 {@code mining:12/10} = 归属 mining、剩余 12、批次规模 10；无焦点时是 "-"。
+     * 形如 {@code mining:2/4} = 归属 mining、剩余 2、批次规模 4（remaining ≤ submittedTotal）；
+     * 无焦点时是 "-"。
      */
     private static String focusSummary(mindustry.game.Team target) {
         var focus = SimpleBrain.focusSummary(target);

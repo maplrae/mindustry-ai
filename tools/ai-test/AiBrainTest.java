@@ -1477,6 +1477,35 @@ public final class AiBrainTest {
         // 本批次全建完 → 焦点复位
         fb9.syncPending(0);
         check("本批次全部建完后焦点复位", !fb9.active());
+
+        // —— onProgress 的防御分支（单调下降 + clamp）——
+        FocusBatch fb10 = new FocusBatch();
+        fb10.onBatchQueued(ComponentPriority.Kind.MINING, 10);
+        fb10.onProgress(ComponentPriority.Kind.MINING, 15); // 超过提交总量 → clamp 到 10
+        checkInt("onProgress 超总量 clamp 到 submittedTotal", 10, fb10.remaining());
+        fb10.onProgress(ComponentPriority.Kind.MINING, 4);
+        checkInt("正常下降生效", 4, fb10.remaining());
+        fb10.onProgress(ComponentPriority.Kind.MINING, 9); // 凭空上涨 → 拒绝
+        checkInt("onProgress 凭空上涨被拒绝（单调下降）", 4, fb10.remaining());
+        fb10.onProgress(ComponentPriority.Kind.POWER, 0); // 非归属组件的采样无效
+        checkInt("非归属组件的 onProgress 无效", 4, fb10.remaining());
+
+        // —— 生产调用顺序：每轮 syncPending(自己剩余) → 组件排队 → noteQueued(增量) ——
+        FocusBatch fb11 = new FocusBatch();
+        fb11.noteQueued(ComponentPriority.Kind.MINING, 0, 40); // 一条 40 格矿线
+        java.util.Set<Long> lane = java.util.Set.of(1L, 2L, 3L, 4L, 5L);
+        for(long p = 1; p <= 5; p++){
+            fb11.notePlan(p);
+        }
+        // 35 个建完，队列里还剩 5 个（≤6 放行阈值）
+        fb11.syncPending(fb11.countPending(lane::contains));
+        checkInt("矿线剩 5 个计划", 5, fb11.remaining());
+        check("剩余 ≤6 放行其它组件（完成度 87.5%）",
+                fb11.mayQueue(ComponentPriority.Kind.PROCESSING, 5, false));
+        // 放行后 PROCESSING 开新批次：焦点转移，规模 = 本轮新排数量
+        fb11.noteQueued(ComponentPriority.Kind.PROCESSING, 5, 7);
+        check("放行后焦点转移到 PROCESSING", fb11.owner() == ComponentPriority.Kind.PROCESSING);
+        checkInt("转移后规模 = 本轮新排数量", 2, fb11.submittedTotal());
     }
 
     /** 工单 06：组件级运行时开关与预设档位（纯 Java 内核）。 */

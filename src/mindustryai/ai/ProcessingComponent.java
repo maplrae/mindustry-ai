@@ -69,6 +69,9 @@ public final class ProcessingComponent implements EconomyComponent {
         }
 
         SimpleBrain.Box coreBox = SimpleBrain.box(core.tile.x, core.tile.y, core.block);
+        // QUEUED 只看**自己本轮新排的计划数**（spec:103）："队列非空"可能是别的组件排的，
+        // 拿它冒充 QUEUED 会让管线在本组件提前收工、后面的组件永远轮不到。
+        int before = team.data().plans.size;
 
         // 石墨压机：贴着离核心最近的煤矿线放（预算比熔炉低，先开工）。
         int pressCount = SimpleBrain.countStructures(team, Blocks.graphitePress);
@@ -84,7 +87,7 @@ public final class ProcessingComponent implements EconomyComponent {
                 if(SimpleBrain.connectStructureBox(team, Blocks.graphitePress, pressBox, coreBox)){
                     pressLinkTimes.put(key, nowSec);
                 }
-                if(!team.data().plans.isEmpty()){
+                if(team.data().plans.size > before){
                     return BuildState.QUEUED;
                 }
             }
@@ -94,7 +97,7 @@ public final class ProcessingComponent implements EconomyComponent {
                 pressCoalStall = 0;
                 SimpleBrain.feedStructure(team, Blocks.graphitePress, Items.coal);
             }
-            if(!team.data().plans.isEmpty()){
+            if(team.data().plans.size > before){
                 return BuildState.QUEUED;
             }
         }
@@ -144,13 +147,13 @@ public final class ProcessingComponent implements EconomyComponent {
         }
         if(!SimpleBrain.hasInput(team, coreBox, Items.silicon)){
             SimpleBrain.connectStructures(team, Blocks.siliconSmelter, coreBox);
-            if(!team.data().plans.isEmpty()){
+            if(team.data().plans.size > before){
                 return BuildState.QUEUED;
             }
         }
         // 沙线是熔炉专属：分不到就开新线；煤是共用料，优先从附近矿线分。
         SimpleBrain.feedStructure(team, Blocks.siliconSmelter, Items.sand);
-        if(!team.data().plans.isEmpty()){
+        if(team.data().plans.size > before){
             return BuildState.QUEUED;
         }
         // 附近煤矿线可能就在 12 格内却走不通（Maze 实测煤带贴着核心，被核心/别的矿线
@@ -162,7 +165,7 @@ public final class ProcessingComponent implements EconomyComponent {
             smelterCoalStall = 0;
             SimpleBrain.feedStructure(team, Blocks.siliconSmelter, Items.coal);
         }
-        if(!team.data().plans.isEmpty()){
+        if(team.data().plans.size > before){
             return BuildState.QUEUED;
         }
         return BuildState.IDLE;

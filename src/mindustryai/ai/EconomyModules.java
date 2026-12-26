@@ -74,6 +74,9 @@ public final class EconomyModules {
         // 工单 08：焦点批次的剩余量 = **它自己**还没建完的计划数（不是整个队列长度：
         // 别人的计划算进来会让 remaining 虚高，永远到不了放行阈值，闸门形同虚设）。
         focus.syncPending(focus.countPending(key -> SimpleBrain.planStillQueued(team, key)));
+        // 有组件被焦点闸门挡下 = 焦点批次仍在施工（spec:104）：本轮以 BUSY 收尾，
+        // 不能返回 IDLE——那会让调用方掉进维护/物流兜底，绕过焦点批次护栏。
+        boolean gated = false;
 
         for(EconomyComponent component : COMPONENTS){
             // legacy-0.6 是迁移期旧路径对照档：只跑最末位的旧阶段适配器
@@ -93,6 +96,7 @@ public final class EconomyModules {
                 }
             }else if(!focus.mayQueue(kind, pending, false)){
                 // 焦点批次未放行，也不是焦点组件：本轮不让它开新批次。
+                gated = true;
                 continue;
             }
 
@@ -105,7 +109,10 @@ public final class EconomyModules {
                 int buildings = SimpleBrain.countNewBuildings(team, before);
                 if(kind != null && !focus.batchSizeAllowed(kind, buildings, false)){
                     // 超上限：整批回滚（建筑和它的供料带一起撤，不留孤带）。
+                    // 什么都没排上：返回 BUSY 结束本轮（QUEUED 会被当成"本轮有推进"，
+                    // stuckTicks 被清空，物流兜底永远不跑）。
                     SimpleBrain.rollbackPlansFrom(team, before);
+                    return BuildState.BUSY;
                 } else {
                     focus.noteQueued(kind, before, after);
                     SimpleBrain.noteFocusPlans(team, focus, before);
@@ -119,6 +126,6 @@ public final class EconomyModules {
                 return BuildState.BUSY;
             }
         }
-        return BuildState.IDLE;
+        return gated ? BuildState.BUSY : BuildState.IDLE;
     }
 }

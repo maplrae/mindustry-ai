@@ -63,22 +63,24 @@ public final class KilnComponent implements EconomyComponent {
         }
 
         SimpleBrain.Box coreBox = SimpleBrain.box(core.tile.x, core.tile.y, core.block);
+        // QUEUED 只看**自己本轮新排的计划数**（spec:103）；"队列非空"可能是别的组件排的。
+        int before = team.data().plans.size;
 
         // 窑炉必须贴着发电机才通电；同时要贴着沙线和铅线，
         // 只贴发电机但离料线 10 格开外，建好了也是空转。
         if(SimpleBrain.structureBox(team, Blocks.kiln) == null){
             SimpleBrain.placePoweredStructure(team, Blocks.kiln, coreBox, CORE_GAP,
                     Items.sand, Items.lead);
-            return team.data().plans.isEmpty() ? BuildState.IDLE : BuildState.QUEUED;
+            return team.data().plans.size > before ? BuildState.QUEUED : BuildState.IDLE;
         }
 
         if(!SimpleBrain.hasInput(team, coreBox, Items.metaglass)){
             SimpleBrain.connectStructures(team, Blocks.kiln, coreBox);
-            return team.data().plans.isEmpty() ? BuildState.IDLE : BuildState.QUEUED;
+            return team.data().plans.size > before ? BuildState.QUEUED : BuildState.IDLE;
         }
         for(Item item : new Item[]{Items.sand, Items.lead}){
             SimpleBrain.feedStructure(team, Blocks.kiln, item);
-            if(!team.data().plans.isEmpty()){
+            if(team.data().plans.size > before){
                 return BuildState.QUEUED;
             }
         }

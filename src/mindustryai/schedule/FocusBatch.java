@@ -16,8 +16,9 @@ public final class FocusBatch {
     /** 焦点批次放行阈值：完成度 ≥70%。 */
     public static final double FOCUS_DONE_RATIO = 0.70;
     /**
-     * 工单 08：单批规模上限（spec:106「新批次提交前限制单批规模，避免单次 30–50 格带子
-     * 抽干核心铜」）。一次最多排这么多计划。
+     * 工单 08：单批规模上限，单位是**建筑数**（不含传送带计划）。
+     * 命名里的 PLANS 指"批次"而非队列计划：一条 40 格矿线 = 1 建筑 + 40 传送带计划，
+     * 按队列计划数算会把整条线截断；带长由 affordableLine 与回本判断约束（见上）。
      */
     public static final int FOCUS_MAX_BATCH_PLANS = 6;
 
@@ -242,18 +243,22 @@ public final class FocusBatch {
     }
 
     /**
-     * 工单 08：单批规模上限（spec:106「新批次提交前限制单批规模，避免单次 30–50 格
-     * 带子抽干核心铜」）。
+     * 工单 08：单批规模上限（spec:106「新批次提交前限制单批规模」）。
      *
-     * 焦点组件自己的批次可以继续追加（补齐断点），但**新开**批次时规模不得超过本上限；
+     * 单位是**建筑数**（钻机/压机/发电机等，不含传送带）：一条 40 格矿线 =
+     * 1 台钻机 + 40 个传送带计划，按计划数算会把整条线截断（矿线断一半 = 钻机变孤岛）。
+     * 焦点组件自己的批次可以继续追加（补齐断点），但**新开**批次时建筑数不得超过本上限；
      * 紧急组件不受限（抢修优先）。
      *
+     * 注意本上限约束的是"一次开几个建筑"，不是"一条带子多长"——带长由
+     * affordableLine（整条线一次买得起）与回本判断约束。
+     *
      * @param kind       申请组件
-     * @param batchPlans 本次要排的计划数
+     * @param batchBuilds 本次要排的建筑数
      * @param urgent     是否紧急组件
-     * @return true = 规模允许；false = 超过上限（调用方应缩小批次或让位）
+     * @return true = 规模允许；false = 超过上限（调用方应整批回滚）
      */
-    public boolean batchSizeAllowed(ComponentPriority.Kind kind, int batchPlans, boolean urgent) {
+    public boolean batchSizeAllowed(ComponentPriority.Kind kind, int batchBuilds, boolean urgent) {
         if (urgent) {
             return true;
         }
@@ -261,11 +266,6 @@ public final class FocusBatch {
             // 焦点组件继续补齐自己批次内的断点：不受单批上限限制。
             return true;
         }
-        return batchPlans <= FOCUS_MAX_BATCH_PLANS;
-    }
-
-    /** 单批规模上限（供调用方撤回超额计划时使用）。 */
-    public int batchLimit() {
-        return FOCUS_MAX_BATCH_PLANS;
+        return batchBuilds <= FOCUS_MAX_BATCH_PLANS;
     }
 }

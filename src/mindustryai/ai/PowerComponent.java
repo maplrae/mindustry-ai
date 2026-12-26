@@ -69,6 +69,8 @@ public final class PowerComponent implements EconomyComponent {
             return BuildState.IDLE;
         }
 
+        // QUEUED 只看**自己本轮新排的计划数**（spec:103）；"队列非空"可能是别的组件排的。
+        int roundStart = team.data().plans.size;
         if(SimpleBrain.countStructures(team, Blocks.combustionGenerator) < GENERATORS){
             // 优先放在煤矿线格子的正旁边：以后把那一格矿线换成路由器就能直接供煤，
             // 不用再拉支线，也不会被别的带子/建筑围死。
@@ -89,18 +91,17 @@ public final class PowerComponent implements EconomyComponent {
             }
             // 第二台发电机优先贴着第一台（或它在建的 1x1）：贴在一起后电网直接连通，
             // 也不会为了放第二台去挑一条离煤线很近却和第一台隔开的位置。
-            int before = team.data().plans.size;
             SimpleBrain.Box existing = SimpleBrain.structureBox(team, Blocks.combustionGenerator);
             if(existing != null){
                 SimpleBrain.placeStructureNear(team, existing, coreBox, Blocks.combustionGenerator,
                         CORE_GAP, 1, 2);
-                if(team.data().plans.size > before){
+                if(team.data().plans.size > roundStart){
                     return BuildState.QUEUED;
                 }
             }
             SimpleBrain.placeStructureNear(team, lane, coreBox, Blocks.combustionGenerator,
                     CORE_GAP, 1, BELT_GAP);
-            return team.data().plans.isEmpty() ? BuildState.IDLE : BuildState.QUEUED;
+            return team.data().plans.size > roundStart ? BuildState.QUEUED : BuildState.IDLE;
         }
 
         return BuildState.IDLE;

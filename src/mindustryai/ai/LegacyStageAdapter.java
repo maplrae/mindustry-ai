@@ -87,7 +87,9 @@ public final class LegacyStageAdapter implements EconomyComponent {
                 !team.data().plans.isEmpty(), stage, budgetOk);
         switch(outcome){
             case YIELD_PIPELINE_BUSY -> {
-                return BuildState.QUEUED; // 有别的计划在建：按 EconomyComponent 契约“等自己的计划建完”让位
+                // 适配器只在队列为空时才被管线调到（EconomyModules 闸门），此分支是
+                // LegacyStagePlan.decide 的防御分支：本轮没有排任何计划 → IDLE 让位。
+                return BuildState.IDLE;
             }
             case YIELD_BUDGET -> {
                 return BuildState.IDLE;
@@ -138,6 +140,8 @@ public final class LegacyStageAdapter implements EconomyComponent {
             SimpleBrain.advanceLegacyStage();
             return BuildState.QUEUED;
         }
+        // 本轮没有排上任何计划（阶段在等自己的工地完工）：按契约返回 IDLE 让位，
+        // 不能拿"队列非空"冒充 QUEUED——那会让管线误判"本轮有推进"并清空 stuckTicks。
         return team.data().plans.isEmpty() ? BuildState.IDLE : BuildState.QUEUED;
     }
 
