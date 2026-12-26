@@ -586,16 +586,6 @@ public final class SimpleBrain {
     }
 
     /**
-     * 工单 08：把本轮新排的计划撤回，超出单批规模上限的那部分不要。
-     *
-     * 队列是 FIFO：撤回时从尾部撤（最后排的先撤），保留最早排的那几个——
-     * 矿线是从钻机往外铺的，尾部是传送带末段，撤掉它不会让钻机变成孤岛。
-     *
-     * @param team       队伍
-     * @param keepTarget 本轮开始时的队列长度（要保留到这个位置为止）
-     * @param limit      本批允许的最大计划数
-     */
-    /**
      * 工单 08：撤回本轮新排的全部计划（整批回滚）。
      *
      * 单批规模超上限时用：建筑和它的供料传送带一起撤，不能只撤建筑——
@@ -609,6 +599,43 @@ public final class SimpleBrain {
             int last = team.data().plans.size - 1;
             Actuator.remove(team, team.data().plans.get(last));
         }
+    }
+
+    /**
+     * 工单 08：登记本轮新排的计划到焦点批次（焦点批次靠它算自己的剩余量）。
+     *
+     * @param focus       当前焦点批次
+     * @param plansBefore 本轮开始时的队列长度（之前的不算本批次）
+     */
+    static void noteFocusPlans(Team team, mindustryai.schedule.FocusBatch focus,
+                               int plansBefore) {
+        if(focus == null || !focus.active()){
+            return;
+        }
+        int index = 0;
+        for(BlockPlan plan : team.data().plans){
+            if(index++ < plansBefore){
+                continue;
+            }
+            focus.notePlan(packPlan(plan.x, plan.y));
+        }
+    }
+
+    /** 计划坐标打包（负坐标安全）。 */
+    static long packPlan(int x, int y) {
+        return ((long)x << 32) ^ (y & 0xffffffffL);
+    }
+
+    /** 这个坐标上还有没有在途计划（焦点批次算自己的剩余量用）。 */
+    static boolean planStillQueued(Team team, long packed) {
+        int x = (int)(packed >> 32);
+        int y = (int)(packed & 0xffffffffL);
+        for(BlockPlan plan : team.data().plans){
+            if(plan.x == x && plan.y == y){
+                return true;
+            }
+        }
+        return false;
     }
 
     /**

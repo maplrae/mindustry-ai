@@ -1459,6 +1459,24 @@ public final class AiBrainTest {
                 fb8.batchSizeAllowed(ComponentPriority.Kind.MINING, 9, false));
         check("别的组件开新批次仍受上限限制",
                 !fb8.batchSizeAllowed(ComponentPriority.Kind.POWER, 9, false));
+
+        // —— 剩余量口径：焦点批次只算**自己**还没建完的计划（别的组件的计划不算）——
+        FocusBatch fb9 = new FocusBatch();
+        fb9.noteQueued(ComponentPriority.Kind.MINING, 0, 3);
+        fb9.notePlan(101L);
+        fb9.notePlan(102L);
+        fb9.notePlan(103L);
+        // 队列里还剩 101、103（102 建好了），别的组件另排了 201（不算进本批次）
+        java.util.Set<Long> stillQueued = java.util.Set.of(101L, 103L, 201L);
+        checkInt("剩余量只数本批次还在队列里的计划", 2, fb9.countPending(stillQueued::contains));
+        fb9.syncPending(fb9.countPending(stillQueued::contains));
+        checkInt("同步后 remaining = 本批次剩余", 2, fb9.remaining());
+        checkInt("同步后提交总量不变", 3, fb9.submittedTotal());
+        check("本批次剩 2 个（≤6）→ 放行其它组件",
+                fb9.mayQueue(ComponentPriority.Kind.PROCESSING, 3, false));
+        // 本批次全建完 → 焦点复位
+        fb9.syncPending(0);
+        check("本批次全部建完后焦点复位", !fb9.active());
     }
 
     /** 工单 06：组件级运行时开关与预设档位（纯 Java 内核）。 */

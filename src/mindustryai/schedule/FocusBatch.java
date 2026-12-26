@@ -27,6 +27,13 @@ public final class FocusBatch {
     private int submittedTotal;
     /** 当前剩余计划数。 */
     private int remaining;
+    /**
+     * 本批次登记过的计划坐标（packed x/y）。
+     *
+     * `BlockPlan` 没有"属于哪个组件"的字段，所以焦点批次自己记下它排过的坐标：
+     * 每轮数"还在队列里的坐标"就是本批次的真实剩余量（别的组件排的计划不算进来）。
+     */
+    private final java.util.HashSet<Long> planKeys = new java.util.HashSet<>();
 
     public FocusBatch() {
         reset();
@@ -36,6 +43,7 @@ public final class FocusBatch {
         owner = null;
         submittedTotal = 0;
         remaining = 0;
+        planKeys.clear();
     }
 
     /** 是否有焦点批次在施工。 */
@@ -108,6 +116,7 @@ public final class FocusBatch {
         owner = kind;
         submittedTotal = batchPlans;
         remaining = batchPlans;
+        planKeys.clear();
     }
 
     /**
@@ -186,21 +195,50 @@ public final class FocusBatch {
         if (delta <= 0) {
             return;
         }
-        if (active() && owner == kind) {
-            onBatchQueued(kind, delta);
-            return;
-        }
+        // 同一组件继续排 → 并入增量（onBatchQueued 内部按 owner 判断）；
+        // 别的组件排 → 焦点转移，规模同样是本轮新排的数量。
         onBatchQueued(kind, delta);
     }
 
     /**
-     * 每轮采样：用当前在途计划总数同步焦点批次的剩余量（纯 Java，无游戏依赖）。
-     * 没有焦点批次时为空操作。
+     * 每轮采样：同步焦点批次的剩余量。
+     *
+     * @param ownerPending 焦点组件**自己**还没建完的计划数（不是整个队列长度——
+     *        别人的计划算进来会让 remaining 虚高，永远到不了放行阈值）。
+     *        没有焦点批次时为空操作。
      */
-    public void syncPending(int pendingPlans) {
+    public void syncPending(int ownerPending) {
         if (active()) {
-            onProgress(owner, pendingPlans);
+            onProgress(owner, ownerPending);
         }
+    }
+
+    /**
+     * 工单 08：登记本批次排出的计划坐标（打包成 long）。
+     *
+     * 焦点批次要知道自己还有多少计划没建完。`BlockPlan` 没有归属字段，
+     * 所以由排计划的组件把坐标报上来；每轮数"队列里还在的坐标"当剩余量
+     * （别的组件排的计划不算进来——否则 remaining 虚高，永远到不了放行阈值）。
+     */
+    public void notePlan(long packed) {
+        if (!active()) {
+            return;
+        }
+        planKeys.add(packed);
+    }
+
+    /** 本批次登记过的计划里，还有多少在队列中（= 焦点组件自己的剩余量）。 */
+    public int countPending(java.util.function.LongPredicate stillQueued) {
+        if (!active()) {
+            return 0;
+        }
+        int pending = 0;
+        for (long key : planKeys) {
+            if (stillQueued.test(key)) {
+                pending++;
+            }
+        }
+        return pending;
     }
 
     /**

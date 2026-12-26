@@ -71,7 +71,9 @@ public final class EconomyModules {
         boolean legacy = ModSettings.legacyPipeline();
         FocusBatch focus = SimpleBrain.focusBatch();
         int pending = team.data().plans.size;
-        focus.syncPending(pending);
+        // 工单 08：焦点批次的剩余量 = **它自己**还没建完的计划数（不是整个队列长度：
+        // 别人的计划算进来会让 remaining 虚高，永远到不了放行阈值，闸门形同虚设）。
+        focus.syncPending(focus.countPending(key -> SimpleBrain.planStillQueued(team, key)));
 
         for(EconomyComponent component : COMPONENTS){
             // legacy-0.6 是迁移期旧路径对照档：只跑最末位的旧阶段适配器
@@ -106,6 +108,7 @@ public final class EconomyModules {
                     SimpleBrain.rollbackPlansFrom(team, before);
                 } else {
                     focus.noteQueued(kind, before, after);
+                    SimpleBrain.noteFocusPlans(team, focus, before);
                 }
                 return BuildState.QUEUED;
             }
