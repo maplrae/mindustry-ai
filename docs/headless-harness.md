@@ -80,10 +80,10 @@
 
 ## 出料接通与失败退避（工单 09）
 
-基础加工的出料判定与重试抽成三个纯 Java 类（`src/mindustryai/schedule/`，`AiBrainTest` 里 `testOutputReach` 17 项 + `testRetryBackoffAndWarnThrottle` 21 项）：
+基础加工的出料判定与重试抽成三个纯 Java 类（`src/mindustryai/schedule/`，`AiBrainTest` 里 `testOutputReach` 21 项 + `testRetryBackoffAndWarnThrottle` 21 项）：
 
 - **出料已通判定**（`OutputReach.java`）：从工厂四边沿真实流向追踪——传送带按自身朝向走、下一格带子正对来向（正面拒收）则停；路由器四向分流；交叉器只能直行；桥带从带链接的一端跳到链接端、再向除来源方向外的三边扩散；台账记录为其它物品的带子不参与。只有**流进目标建筑格子**（或建筑直贴目标）才算已通，不再用旧 `outputReachesBox` 的“格子落在目标包围盒 ±1（含斜角）”判据——那个判据会把贴着核心却朝外走的带子当成已通（压机满仓送不出），也会漏掉桥带（反复重铺长带）。`SimpleBrain` 侧的网格视图**计划优先**：计划中的交叉器/新传送带比 `Vars.world.build` 里的旧带子优先，否则刚铺好的线会沿着旧带方向被误判成没通。`connectStructures`（熔炉/窑炉）统一走 `connectStructureBox` 的已通判定。
-- **失败指数退避**（`RetryBackoff.java`）：按 `(source 左上角, target 左上角)` 配对，`Vars.state.tick` 为钟，失败后冷却 30s → 60s → 120s（封顶 120s），冷却期间直接返回不重试；成功后清零、下次从 30s 重算。传送带布线（`connectBoxes`）统一接入；本轮布线额度用完不算几何失败、不记退避。
+- **失败指数退避**（`RetryBackoff.java`）：按 `(source 左上角, target 左上角)` 配对，`Vars.state.tick` 为钟，失败后冷却 30s → 60s → 120s（封顶 120s），冷却期间直接返回不重试；成功后清零、下次从 30s 重算。传送带布线（`connectBoxes`）统一接入；本轮布线额度用完不算几何失败、不记退避。分线（`branchFromBelt`）只做告警限频：给它加退避会在 Passage 上拖住煤/沙输入（smoke 实测 belts 82→72、终局残留 12 条计划），已实测回滚。
 - **告警限频**（`WarnThrottle.java`）：`(x, y, reason)` 键，30 游戏秒滑动窗口最多 4 次告警；边界与 `DeadlockRules.noteRouteFail` 的 `t < tick - 1800` 删除口径对齐。`connectBoxes`/`branchFromBelt` 的 `Log.warn` 与 `DeadlockDetector.noteRouteFail` 共用同一个限频器——老代码的 `linkWarnTimer.get(0, 30f)` 是 arc `Interval`（按 tick 计，30f = 0.5 秒），这正是 Maze 日志每秒刷两条、触发 `ROUTE_STORM` 的根因。
 - **Maze 无头复现**（seed 42 / 1800 游戏秒 @8x）：硅熔炉 14 格出料线只铺一次；压机 (116,80) 输出被钻机/既有线围死时只在退避节点打 4 条 `布线失败：没有可行路线`（约 210 游戏秒内，30→60→120 秒间隔），`ROUTE_STORM=0`、`DEADLOCK-VIOLATION=0`、`deadlock ok=true`；旧版同窗口的 40 条 `[W] 布线失败` 与 15 条 ROUTE_STORM 违规不再出现。已知限制：压机仍无法恢复出料（被围死后几何无解，属票 10 的布局优化范围），本票验收口径是"恢复或稳定退避"。
 

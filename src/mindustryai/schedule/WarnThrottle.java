@@ -21,9 +21,9 @@ import java.util.Map;
 public final class WarnThrottle {
 
     /** 滑动窗口：30 游戏秒。 */
-    public static final long WINDOW_TICKS = 30L * 60L;
+    static final long WINDOW_TICKS = 30L * 60L;
     /** 同一窗口内最多放行的告警次数。 */
-    public static final int LIMIT = 4;
+    static final int LIMIT = 4;
 
     private record Key(int x, int y, String reason) {
     }

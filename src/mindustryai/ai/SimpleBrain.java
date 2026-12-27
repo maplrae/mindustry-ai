@@ -1842,9 +1842,9 @@ public final class SimpleBrain {
             LayoutPlanner.Result plan = planConveyor(team, item, target, source);
             if(plan != null && !plan.ok){
                 // 工单 04：布线失败事件（同坐标同原因风暴判定用；未开 serverTest 时为空操作）。
-                // 工单 09：事件与告警共用滑动窗口限频（任意 30 游戏秒内同坐标同原因 ≤4 次）；
-                // 这样即使同一目标有压机/熔炉多条连接同时失败，叠加后也不会越过
-                // DeadlockRules.ROUTE_STORM 的 >4 阈值，同时保留“限频被绕过”时死锁判定仍会抓到。
+                // 工单 09：事件与日志告警共用同一个滑动窗口限频（任意 30 游戏秒内同坐标
+                // 同原因 ≤4 次）；多条连接（压机/熔炉）同时失败叠加后也不会越过
+                // DeadlockRules.ROUTE_STORM 的 >4 阈值。
                 if(routeWarnThrottle.allow(target.x0(), target.y0(), plan.note, gameTick())){
                     mindustryai.server.DeadlockDetector.noteRouteFail(team, label,
                             target.x0(), target.y0(), plan.note);
@@ -4180,8 +4180,7 @@ public final class SimpleBrain {
             return true;
         }
 
-        if(routeWarnThrottle.allow(target == null ? -1 : target.x0(),
-                target == null ? -1 : target.y0(), "分线", gameTick())){
+        if(routeWarnThrottle.allow(target.x0(), target.y0(), "分线", gameTick())){
             String reason = lanesSeen == 0 ? "半径 " + BELT_BRANCH_RADIUS + " 内没有已建成的" + item.name + "带子"
                     : budgetOut ? "本轮布线额度用完"
                     : failNote != null ? "布线失败：" + failNote
@@ -4191,8 +4190,7 @@ public final class SimpleBrain {
             // 工单 04：分线失败事件（坐标用参考目标左上角；未开 serverTest 时为空操作）。
             // 工单 09：与告警共用同一个限频器（任意 30 游戏秒内同坐标同原因 ≤4 次）。
             mindustryai.server.DeadlockDetector.noteRouteFail(team, "分线-" + item.name,
-                    target == null ? -1 : target.x0(),
-                    target == null ? -1 : target.y0(), reason);
+                    target.x0(), target.y0(), reason);
             Log.warn("[mindustry-ai] @ @ 从主干分线失败：@（扫描到 @ 格带子）",
                     team.name, item.name, reason, lanesSeen);
         }

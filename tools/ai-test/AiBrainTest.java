@@ -1704,6 +1704,23 @@ public final class AiBrainTest {
         check("传送带侧面进料可接收并顺流到核心",
                 OutputReach.reaches(side, source, new OutputReach.Rect(12, 14, 12, 14)));
 
+        // 工厂直接贴着核心（中间没有带子）：产物直接倒进核心，算已接通。
+        check("工厂与核心边相邻时直接算接通",
+                OutputReach.reaches(new Grid(), source, new OutputReach.Rect(11, 10, 11, 10)));
+        check("工厂与核心只碰斜角不算接通（必须边相邻）",
+                !OutputReach.reaches(new Grid(), source, new OutputReach.Rect(11, 11, 11, 11)));
+
+        // 搜索步数上限：1200 格路径够用，1201 格判定为不可达（防病态地图无限搜索）。
+        Grid maxPath = new Grid();
+        for (int x = 11; x <= 1210; x++) {
+            maxPath.belt(x, 10, 0);
+        }
+        check("1200 格出料线可判定为接通（搜索上限内）",
+                OutputReach.reaches(maxPath, source, new OutputReach.Rect(1211, 10, 1211, 10)));
+        maxPath.belt(1211, 10, 0);
+        check("超过搜索步数上限（1201 格）返回未接通",
+                !OutputReach.reaches(maxPath, source, new OutputReach.Rect(1212, 10, 1212, 10)));
+
         // 交叉器直行穿过之后，下游普通带子仍可按自己的朝向转弯。
         Grid junctionExitTurn = new Grid();
         junctionExitTurn.belt(11, 10, 0);

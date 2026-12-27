@@ -13,9 +13,9 @@ import java.util.Map;
 public final class RetryBackoff {
 
     /** 第一次失败后的冷却：30 游戏秒。 */
-    public static final long BASE_TICKS = 30L * 60L;
+    static final long BASE_TICKS = 30L * 60L;
     /** 指数退避上限：120 游戏秒。 */
-    public static final long MAX_TICKS = 120L * 60L;
+    static final long MAX_TICKS = 120L * 60L;
 
     private static final class Entry {
         int failures;

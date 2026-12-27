@@ -45,7 +45,7 @@ public final class OutputReach {
     }
 
     /** 最多扩展的格数（防止病态地图上的无限搜索）。 */
-    public static final int MAX_STEPS = 1200;
+    static final int MAX_STEPS = 1200;
 
     private OutputReach() {
     }
