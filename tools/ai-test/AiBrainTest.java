@@ -18,7 +18,10 @@ import mindustryai.schedule.BuildPreset;
 import mindustryai.schedule.ComponentPriority;
 import mindustryai.schedule.CopperBudget;
 import mindustryai.schedule.FocusBatch;
+import mindustryai.schedule.OutputReach;
 import mindustryai.schedule.PowerHysteresis;
+import mindustryai.schedule.RetryBackoff;
+import mindustryai.schedule.WarnThrottle;
 import mindustryai.brain.WorldModel;
 import mindustryai.brain.WorldView;
 
@@ -92,6 +95,8 @@ public final class AiBrainTest {
         testDeadlockRules();
         testSchedulerCore();
         testFocusBatchDispatch();
+        testOutputReach();
+        testRetryBackoffAndWarnThrottle();
         testRuntimeSwitchesPresets();
         testLegacyStagePlan();
 
@@ -1507,6 +1512,298 @@ public final class AiBrainTest {
         fb11.noteQueued(ComponentPriority.Kind.PROCESSING, 5, 7);
         check("放行后焦点转移到 PROCESSING", fb11.owner() == ComponentPriority.Kind.PROCESSING);
         checkInt("转移后规模 = 本轮新排数量", 2, fb11.submittedTotal());
+    }
+
+    /** 工单 09：出料接通判定（纯 Java 网格追踪）。 */
+    private static void testOutputReach() {
+        section("出料接通判定（工单 09）");
+
+        // 最小网格视图：只登记测试需要的格子。
+        class Grid implements OutputReach.Grid {
+            final java.util.Map<Long, OutputReach.Kind> kinds = new java.util.HashMap<>();
+            final java.util.Map<Long, Integer> rots = new java.util.HashMap<>();
+            final java.util.Map<Long, int[]> links = new java.util.HashMap<>();
+            final java.util.Set<Long> foreign = new java.util.HashSet<>();
+
+            static long k(int x, int y) {
+                return ((long) x << 32) ^ (y & 0xffffffffL);
+            }
+
+            Grid belt(int x, int y, int rot) {
+                kinds.put(k(x, y), OutputReach.Kind.CONVEYOR);
+                rots.put(k(x, y), rot);
+                return this;
+            }
+
+            Grid router(int x, int y) {
+                kinds.put(k(x, y), OutputReach.Kind.ROUTER);
+                return this;
+            }
+
+            Grid junction(int x, int y) {
+                kinds.put(k(x, y), OutputReach.Kind.JUNCTION);
+                return this;
+            }
+
+            Grid bridge(int x, int y, int lx, int ly) {
+                kinds.put(k(x, y), OutputReach.Kind.BRIDGE);
+                links.put(k(x, y), new int[]{lx, ly});
+                return this;
+            }
+
+            Grid foreign(int x, int y) {
+                foreign.add(k(x, y));
+                return this;
+            }
+
+            @Override
+            public OutputReach.Kind kind(int x, int y) {
+                return kinds.getOrDefault(k(x, y), OutputReach.Kind.NONE);
+            }
+
+            @Override
+            public int rotation(int x, int y) {
+                return rots.getOrDefault(k(x, y), -1);
+            }
+
+            @Override
+            public boolean bridgeLink(int x, int y, int[] out) {
+                int[] l = links.get(k(x, y));
+                if (l == null) {
+                    return false;
+                }
+                out[0] = l[0];
+                out[1] = l[1];
+                return true;
+            }
+
+            @Override
+            public boolean carriesProduct(int x, int y) {
+                return !foreign.contains(k(x, y));
+            }
+        }
+
+        OutputReach.Rect source = new OutputReach.Rect(10, 10, 10, 10);
+        OutputReach.Rect target = new OutputReach.Rect(16, 10, 17, 11);
+
+        // 直连：压机 (10,10) 右侧一条朝 +x 的带子直通核心左边缘。
+        Grid straight = new Grid();
+        for (int x = 11; x <= 15; x++) {
+            straight.belt(x, 10, 0);
+        }
+        check("直连出料线（带子朝核心方向）判定为已接通",
+                OutputReach.reaches(straight, source, target));
+
+        // 空白网格：没有任何带子 → 未接通。
+        check("没有任何运输建筑判定为未接通",
+                !OutputReach.reaches(new Grid(), source, target));
+
+        // 旧判据的假阳性：带子紧贴核心却朝外走（压机满仓送不出的 Maze 现场）。
+        Grid away = new Grid();
+        for (int x = 11; x <= 14; x++) {
+            away.belt(x, 10, 0);
+        }
+        away.belt(15, 10, 1); // 贴着核心左侧，却朝 +y 走（不进核心）
+        check("紧贴核心但朝外走的带子不算接通（旧 touching 判据的假阳性）",
+                !OutputReach.reaches(away, source, target));
+
+        // 旧判据的另一个假阳性：对角格（x0-1,y0-1）即使没接通也不算。
+        Grid diagonal = new Grid();
+        diagonal.belt(10, 9, 0);
+        diagonal.belt(11, 9, 0);
+        diagonal.belt(12, 9, 0);
+        diagonal.belt(13, 9, 0);
+        diagonal.belt(14, 9, 0);
+        diagonal.belt(15, 9, 1);
+        check("斜角带子不算接通（旧包围盒判据的假阳性）",
+                !OutputReach.reaches(diagonal, source, target));
+
+        // 输入带（正对压机吹的煤线）不是出料。
+        Grid inputOnly = new Grid();
+        inputOnly.belt(11, 10, 2); // 指向压机（-x）
+        check("正对工厂的输入带不算出料",
+                !OutputReach.reaches(inputOnly, source, target));
+
+        // 路由器分流：路由器把物品分给四条边，任一条顺流到核心即接通。
+        Grid router = new Grid();
+        router.router(11, 10);
+        router.belt(11, 11, 1);
+        router.belt(11, 12, 1);
+        router.belt(11, 13, 1);
+        check("经路由器分流后顺流到核心判定为已接通",
+                OutputReach.reaches(router, source, new OutputReach.Rect(11, 14, 12, 14)));
+
+        // 路由器成环：终止且判定未接通（不无限循环）。
+        Grid loop = new Grid();
+        loop.router(11, 10);
+        loop.router(12, 10);
+        check("路由器互连成环时终止并判定未接通",
+                !OutputReach.reaches(loop, source, new OutputReach.Rect(40, 40, 40, 40)));
+
+        // 交叉器只能直行穿过。
+        Grid junction = new Grid();
+        junction.belt(11, 10, 0);
+        junction.junction(12, 10);
+        junction.belt(13, 10, 0);
+        junction.belt(14, 10, 0);
+        junction.belt(15, 10, 0);
+        check("经交叉器直行穿过判定为已接通",
+                OutputReach.reaches(junction, source, target));
+
+        Grid junctionTurn = new Grid();
+        junctionTurn.belt(11, 10, 0);
+        junctionTurn.junction(12, 10);
+        junctionTurn.belt(12, 11, 1);
+        junctionTurn.belt(12, 12, 1);
+        check("交叉器不能拐弯（只直行，向上那条不算）",
+                !OutputReach.reaches(junctionTurn, source, new OutputReach.Rect(12, 13, 12, 13)));
+
+        // 桥带：从带链接的一端跳到链接端，再向另外三边扩散。
+        Grid bridge = new Grid();
+        bridge.belt(11, 10, 0);
+        bridge.bridge(12, 10, 16, 10);
+        bridge.bridge(16, 10, -1, -1);
+        bridge.belt(17, 10, 0);
+        check("经桥带跳到链接端后接回核心判定为已接通",
+                OutputReach.reaches(bridge, source, new OutputReach.Rect(18, 10, 18, 10)));
+
+        Grid bridgeTouch = new Grid();
+        bridgeTouch.belt(11, 10, 0);
+        bridgeTouch.bridge(12, 10, 16, 10);
+        bridgeTouch.bridge(16, 10, -1, -1);
+        check("桥带链接端紧贴核心（无后续带子）也算接通",
+                OutputReach.reaches(bridgeTouch, source, new OutputReach.Rect(17, 10, 18, 11)));
+
+        // 台账明确记录为其它物品的带子不参与出料追踪。
+        Grid foreign = new Grid();
+        for (int x = 11; x <= 15; x++) {
+            foreign.belt(x, 10, 0);
+        }
+        foreign.foreign(13, 10);
+        check("台账标明运其它物品的带子不能当作产物出料线",
+                !OutputReach.reaches(foreign, source, target));
+
+        // 传送带正面拒收：下一格带子正对来向（朝回走）时此路不通。
+        Grid headOn = new Grid();
+        headOn.belt(11, 10, 0);
+        headOn.belt(12, 10, 2);
+        headOn.belt(11, 11, 1);
+        headOn.belt(11, 12, 1);
+        headOn.belt(11, 13, 1);
+        headOn.belt(11, 14, 1);
+        check("正面相对的传送带拒收（不能穿过反向带子）",
+                !OutputReach.reaches(headOn, source, new OutputReach.Rect(11, 15, 11, 15)));
+
+        // 侧向进料（垂直方向）可以接收：带子拐弯后顺流到核心。
+        Grid side = new Grid();
+        side.belt(11, 10, 0);
+        side.belt(12, 10, 1);
+        side.belt(12, 11, 1);
+        side.belt(12, 12, 1);
+        side.belt(12, 13, 1);
+        check("传送带侧面进料可接收并顺流到核心",
+                OutputReach.reaches(side, source, new OutputReach.Rect(12, 14, 12, 14)));
+
+        // 交叉器直行穿过之后，下游普通带子仍可按自己的朝向转弯。
+        Grid junctionExitTurn = new Grid();
+        junctionExitTurn.belt(11, 10, 0);
+        junctionExitTurn.junction(12, 10);
+        junctionExitTurn.belt(13, 10, 1); // 在 junction 后面拐向上
+        junctionExitTurn.belt(13, 11, 1);
+        check("交叉器直行后可由下游带子再拐弯（可达）",
+                OutputReach.reaches(junctionExitTurn, source, new OutputReach.Rect(13, 12, 13, 12)));
+
+        // 桥带接收端不能再被相邻传送带喂料（link=-1 的桥端只收链接桥的货）。
+        Grid bridgeReceiverSeed = new Grid();
+        bridgeReceiverSeed.bridge(11, 10, -1, -1);
+        bridgeReceiverSeed.belt(12, 10, 0);
+        check("无链接桥端不能直接从工厂收货",
+                !OutputReach.reaches(bridgeReceiverSeed, source, target));
+
+        // 桥带链接端被链接侧来料时应拒收（checkAccept rel == rel2）。
+        Grid bridgeWrongSide = new Grid();
+        bridgeWrongSide.bridge(11, 10, 9, 10); // 链接到工厂所在侧（x0-1）
+        check("桥带链接端不能从链接所在那一侧收货",
+                !OutputReach.reaches(bridgeWrongSide, source, target));
+    }
+
+    /** 工单 09：失败指数退避与告警限频。 */
+    private static void testRetryBackoffAndWarnThrottle() {
+        section("失败退避与告警限频（工单 09）");
+
+        // spec:96 "失败执行 30s → 60s → 120s 指数退避冷却"
+        RetryBackoff backoff = new RetryBackoff();
+        long key = RetryBackoff.pairKey(116, 80, 110, 83);
+        check("未失败过的连接立即允许重试", backoff.allowed(key, 0));
+
+        long t0 = 1000;
+        backoff.recordFailure(key, t0);
+        check("第一次失败后 30 秒内不再重试（1799 tick 仍冷却）",
+                !backoff.allowed(key, t0 + 1799));
+        check("第一次失败后满 30 秒（1800 tick）恢复重试",
+                backoff.allowed(key, t0 + 1800));
+
+        long t1 = t0 + 1800;
+        backoff.recordFailure(key, t1);
+        check("第二次失败后 60 秒内不再重试（3599 tick 仍冷却）",
+                !backoff.allowed(key, t1 + 3599));
+        check("第二次失败后满 60 秒（3600 tick）恢复重试",
+                backoff.allowed(key, t1 + 3600));
+
+        long t2 = t1 + 3600;
+        backoff.recordFailure(key, t2);
+        check("第三次失败后 120 秒内不再重试（7199 tick 仍冷却）",
+                !backoff.allowed(key, t2 + 7199));
+        check("第三次失败后满 120 秒（7200 tick）恢复重试",
+                backoff.allowed(key, t2 + 7200));
+
+        long t3 = t2 + 7200;
+        backoff.recordFailure(key, t3);
+        check("第四次失败仍封顶 120 秒（不无限翻倍）",
+                !backoff.allowed(key, t3 + 7199) && backoff.allowed(key, t3 + 7200));
+
+        long other = RetryBackoff.pairKey(1, 2, 3, 4);
+        check("不同连接对的退避互不影响", other != key && backoff.allowed(other, 0));
+        check("坐标不同退避键不同",
+                RetryBackoff.pairKey(116, 80, 110, 83) != RetryBackoff.pairKey(116, 80, 110, 84));
+
+        backoff.recordSuccess(key);
+        check("成功后清除退避记录，可立即重试", backoff.allowed(key, t3));
+        backoff.recordFailure(key, t3 + 10);
+        check("成功后再次失败重新从 30 秒起算（不是接着 120 秒）",
+                backoff.allowed(key, t3 + 10 + 1800));
+
+        // spec:96 "确保同坐标同原因告警在任意 30 游戏秒内 ≤4 次"
+        WarnThrottle warn = new WarnThrottle();
+        int allowed = 0;
+        for (int i = 0; i < 6; i++) {
+            if (warn.allow(110, 83, "没有可行路线", 1000 + i)) {
+                allowed++;
+            }
+        }
+        checkInt("同坐标同原因连续 6 次告警只放行 4 次", 4, allowed);
+        check("窗口内第 5 次之后继续拒绝",
+                !warn.allow(110, 83, "没有可行路线", 1000 + 1700));
+        // 边界与 DeadlockRules 对齐：t < tick - 1800 才滑出，t=2800 时 1000 仍在窗口内。
+        check("恰好 30 秒边界仍算在窗口内（t=2800 的 1000 未严格滑出）",
+                !warn.allow(110, 83, "没有可行路线", 1000 + 1800));
+        check("窗口边界过后恢复放行（t=2801 时 1000 严格滑出）",
+                warn.allow(110, 83, "没有可行路线", 1000 + 1801));
+        check("不同坐标独立计数",
+                warn.allow(111, 83, "没有可行路线", 1000));
+        check("同坐标不同原因独立计数",
+                warn.allow(110, 83, "计划校验不通过", 1000));
+        check("同坐标同原因 30 秒内恰 4 次边界：第 4 次放行、第 5 次拒绝",
+                warn.allow(200, 200, "r", 5000)
+                        && warn.allow(200, 200, "r", 5001)
+                        && warn.allow(200, 200, "r", 5002)
+                        && warn.allow(200, 200, "r", 5003)
+                        && !warn.allow(200, 200, "r", 5004));
+        // DeadlockRules 用 t < tick - 1800 才删除，所以 t=6800 时 5000 仍在窗口内
+        check("窗口下边界与 DeadlockRules 对齐：t=6800 仍拒绝（5000 未严格小于 5000）",
+                !warn.allow(200, 200, "r", 6800));
+        check("t=6801 时 5000 严格滑出，恢复放行",
+                warn.allow(200, 200, "r", 6801));
     }
 
     /** 工单 06：组件级运行时开关与预设档位（纯 Java 内核）。 */

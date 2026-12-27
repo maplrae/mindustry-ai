@@ -46,6 +46,9 @@ import mindustryai.freebuild.FreeBuilder;
 import mindustryai.log.JsonlLog;
 import mindustryai.observe.Observer;
 import mindustryai.observe.TeamSnapshot;
+import mindustryai.schedule.OutputReach;
+import mindustryai.schedule.RetryBackoff;
+import mindustryai.schedule.WarnThrottle;
 
 import java.util.ArrayDeque;
 import java.util.ArrayList;
@@ -88,8 +91,15 @@ public final class SimpleBrain {
     private static boolean noOreLogged;
     /** 台账清理节流：20 秒一次，避免传送带台账只增不减。 */
     private static Interval pruneTimer = new Interval(2);
-    /** 连接布线失败每 30 秒最多记一次日志，避免刷屏。 */
-    private static Interval linkWarnTimer = new Interval(2);
+    /** 工单 09：连接/分线失败后的指数退避（30s→60s→120s），失败期间不再每轮重试。 */
+    private static RetryBackoff linkBackoff = new RetryBackoff();
+    /** 工单 09：同坐标同原因告警限频（任意 30 游戏秒内 ≤4 次），避免刷屏。 */
+    private static WarnThrottle routeWarnThrottle = new WarnThrottle();
+
+    /** 游戏 tick（60 tick = 1 游戏秒）。退避/限频必须和 DeadlockRules 用同一把钟（Vars.state.tick）。 */
+    private static long gameTick(){
+        return Vars.state == null ? 0L : (long)Vars.state.tick;
+    }
 
     /** 当前轮次的可达区域：工程单位走不过去的地方不排工地。 */
     private static boolean[] reachable;
@@ -289,6 +299,9 @@ public final class SimpleBrain {
         BuildSituation.Need situation = BuildSituation.Need.NONE;
         int attemptRound;
         int routeBudget;
+        /** 工单 09：本队的连接失败退避与告警限频状态（按队隔离，换入换出）。 */
+        RetryBackoff linkBackoff = new RetryBackoff();
+        WarnThrottle routeWarnThrottle = new WarnThrottle();
         /** 工单 08：每队一个焦点批次（管谁可以开新批次，替代 plans 非空硬闸）。 */
         mindustryai.schedule.FocusBatch focusBatch = new mindustryai.schedule.FocusBatch();
         int[] miningStalls = new int[256];
@@ -322,6 +335,8 @@ public final class SimpleBrain {
             SimpleBrain.situation = situation;
             SimpleBrain.attemptRound = attemptRound;
             SimpleBrain.routeBudget = routeBudget;
+            SimpleBrain.linkBackoff = linkBackoff;
+            SimpleBrain.routeWarnThrottle = routeWarnThrottle;
             SimpleBrain.focusBatch = focusBatch;
             SimpleBrain.chainFailures = chainFailures;
             SimpleBrain.miningStalls = miningStalls;
@@ -351,6 +366,8 @@ public final class SimpleBrain {
             this.situation = SimpleBrain.situation;
             this.attemptRound = SimpleBrain.attemptRound;
             this.routeBudget = SimpleBrain.routeBudget;
+            this.linkBackoff = SimpleBrain.linkBackoff;
+            this.routeWarnThrottle = SimpleBrain.routeWarnThrottle;
             this.focusBatch = SimpleBrain.focusBatch;
             this.chainFailures = SimpleBrain.chainFailures;
             this.miningStalls = SimpleBrain.miningStalls;
@@ -374,7 +391,6 @@ public final class SimpleBrain {
     public static void reset() {
         states.clear();
         copperSamples.clear();
-        linkWarnTimer.clear();
         BeltLedger.resetAll();
         new TeamState().load();
     }
@@ -1673,8 +1689,8 @@ public final class SimpleBrain {
             return false;
         }
 
-        return connectBoxes(team, outputItem(sourceBlock), source, target, Blocks.conveyor,
-                "连接 " + sourceBlock.name + " -> " + target.x0 + "," + target.y0);
+        // 工单 09：统一走 connectStructureBox 的"顺流已通判定 + 失败退避"。
+        return connectStructureBox(team, sourceBlock, source, target);
     }
 
     /** 把指定的一台压机（同一 block 可能有第 2 台）的产物用传送带连到 target（核心）。 */
@@ -1682,101 +1698,123 @@ public final class SimpleBrain {
         if(source == null || target == null){
             return false;
         }
+        long backoffKey = RetryBackoff.pairKey(source.x0, source.y0, target.x0, target.y0);
         // 出料是否已通到核心要用“顺流往下游走”判断：hasInput(source, 产物) 查的是
         // “朝向压机吹的带”，而压机出料带全部朝外走，那条判断永远为 false，会让 AI
         // 每隔冷却时间就重铺一条 20~30 格的新石墨线，白白吃掉一百多铜（Passage 实测）。
         if(outputReachesBox(team, sourceBlock, source, target)){
+            linkBackoff.recordSuccess(backoffKey);
             return true;
         }
-        return connectBoxes(team, outputItem(sourceBlock), source, target, Blocks.conveyor,
+        boolean linked = connectBoxes(team, outputItem(sourceBlock), source, target, Blocks.conveyor,
                 "连接 " + sourceBlock.name + "@" + source.x0 + "," + source.y0 + " -> "
                         + target.x0 + "," + target.y0);
+        if(linked){
+            linkBackoff.recordSuccess(backoffKey);
+            return true;
+        }
+        return false;
     }
 
     /**
      * 从 source（工厂）四邻已建成/计划中的非原料传送带出发顺流追踪（经过路由器扩散，
-     * 经过交叉器沿进入方向直行），40 步内能抵达 target（核心）周边即认为出料已接通。
+     * 经过交叉器沿进入方向直行，经桥带跳到链接端），能流进 target（核心）即认为出料已接通。
+     * 判定逻辑在纯 Java 的 {@link OutputReach}（工单 09，可离线测试）。
      */
     private static boolean outputReachesBox(Team team, Block sourceBlock, Box source, Box target) {
         Item product = outputItem(sourceBlock);
-        ArrayDeque<int[]> queue = new ArrayDeque<>();
-        HashSet<Long> seen = new HashSet<>();
-        for(int x = source.x0 - 1; x <= source.x1 + 1; x++){
-            for(int y = source.y0 - 1; y <= source.y1 + 1; y++){
-                if(!adjacentTo(x, y, source)){
-                    continue;
+        OutputReach.Grid grid = new OutputReach.Grid(){
+            @Override
+            public OutputReach.Kind kind(int x, int y){
+                // 计划优先：新线穿过已有传送带时，交点会排一个“交叉器”计划；
+                // 在它建成前 Vars.world.build 仍是旧传送带，必须按计划当成交叉器看，
+                // 否则顺流追踪会沿着旧带子的方向拐走，把刚排好的出料线误判成没通
+                // （Maze 实测：硅熔炉 14 格线刚排好就再次报“没有可行路线”）。
+                BlockPlan plan = plannedAt(team, x, y);
+                if(plan != null && plan.block != null){
+                    Block pb = plan.block;
+                    if(pb == Blocks.conveyor){
+                        return OutputReach.Kind.CONVEYOR;
+                    }
+                    if(pb == Blocks.router || pb == Blocks.distributor){
+                        return OutputReach.Kind.ROUTER;
+                    }
+                    if(pb == Blocks.junction){
+                        return OutputReach.Kind.JUNCTION;
+                    }
+                    if(pb == Blocks.itemBridge){
+                        return OutputReach.Kind.BRIDGE;
+                    }
+                    // 计划里是非运输建筑：这一格即将变成墙（例如压机/熔炉占位），
+                    // 不能退回看旧传送带，否则会把将被覆盖的线误判成仍可通行。
+                    return OutputReach.Kind.NONE;
                 }
                 Block b = transportBlockAt(team, x, y);
                 if(b == Blocks.conveyor){
-                    // 排除正朝压机吹的输入带（煤线）
-                    Integer rot = builtBeltRotation(team, x, y);
-                    if(rot != null && x + d4x(rot) >= source.x0 && x + d4x(rot) <= source.x1
-                            && y + d4y(rot) >= source.y0 && y + d4y(rot) <= source.y1){
-                        continue;
-                    }
-                    if(rot != null){
-                        queue.add(new int[]{x, y, rot});
-                        seen.add(((long)x << 32) ^ (y & 0xffffffffL));
-                    }
-                }else if(b == Blocks.router){
-                    queue.add(new int[]{x, y, -1});
-                    seen.add(((long)x << 32) ^ (y & 0xffffffffL));
+                    return OutputReach.Kind.CONVEYOR;
                 }
+                if(b == Blocks.router || b == Blocks.distributor){
+                    return OutputReach.Kind.ROUTER;
+                }
+                if(b == Blocks.junction){
+                    return OutputReach.Kind.JUNCTION;
+                }
+                if(b == Blocks.itemBridge){
+                    return OutputReach.Kind.BRIDGE;
+                }
+                return OutputReach.Kind.NONE;
             }
-        }
-        int steps = 0;
-        while(!queue.isEmpty() && steps++ < 300){
-            int[] cur = queue.poll();
-            int x = cur[0], y = cur[1], rot = cur[2];
-            if(touches(x, y, 1, target.x0, target.y0)
-                    || (x >= target.x0 - 1 && x <= target.x1 + 1 && y >= target.y0 - 1 && y <= target.y1 + 1)){
-                return true;
+
+            @Override
+            public int rotation(int x, int y){
+                // 同样计划优先：计划中的传送带朝向以计划为准，旧传送带只是将被替换。
+                BlockPlan plan = plannedAt(team, x, y);
+                if(plan != null && plan.block != null){
+                    return plan.block == Blocks.conveyor ? plan.rotation : -1;
+                }
+                Integer rot = builtBeltRotation(team, x, y);
+                return rot == null ? -1 : rot;
             }
-            int[] dirs = rot >= 0 ? new int[]{rot} : new int[]{0, 1, 2, 3};
-            for(int d : dirs){
-                if(rot < 0){
-                    // 路由器不往回传给紧邻的格子，避免四邻来回弹
-                }
-                int nx = x + d4x(d), ny = y + d4y(d);
-                if(nx >= target.x0 && nx <= target.x1 && ny >= target.y0 && ny <= target.y1){
-                    return true;
-                }
-                Block nb = transportBlockAt(team, nx, ny);
-                long key = ((long)nx << 32) ^ (ny & 0xffffffffL);
-                if(seen.contains(key)){
-                    continue;
-                }
-                if(nb == Blocks.conveyor){
-                    Integer nr = builtBeltRotation(team, nx, ny);
-                    if(nr == null){
-                        continue;
+
+            @Override
+            public boolean bridgeLink(int x, int y, int[] out){
+                Building built = Vars.world.build(x, y);
+                if(built instanceof ItemBridge.ItemBridgeBuild bridge && bridge.team == team
+                        && bridge.link >= 0){
+                    int lx = Point2.x(bridge.link), ly = Point2.y(bridge.link);
+                    Building other = Vars.world.build(lx, ly);
+                    // 游戏 linkValid(checkDouble=true) 要求对端不能再链回本格；
+                    // 互链的桥两端的 hadValidLink 都是 false，不会传送物品。
+                    boolean reciprocal = other instanceof ItemBridge.ItemBridgeBuild ob
+                            && ob.link == built.tile.pos();
+                    if(!reciprocal && transportBlockAt(team, lx, ly) == Blocks.itemBridge){
+                        out[0] = lx;
+                        out[1] = ly;
+                        return true;
                     }
-                    seen.add(key);
-                    queue.add(new int[]{nx, ny, nr});
-                }else if(nb == Blocks.router){
-                    seen.add(key);
-                    queue.add(new int[]{nx, ny, -1});
-                }else if(nb == Blocks.junction){
-                    // 交叉器直行穿过
-                    int ex = nx + d4x(d), ey = ny + d4y(d);
-                    long ekey = ((long)ex << 32) ^ (ey & 0xffffffffL);
-                    if(!seen.contains(ekey)){
-                        Block eb = transportBlockAt(team, ex, ey);
-                        if(eb == Blocks.conveyor || eb == Blocks.junction){
-                            Integer er = builtBeltRotation(team, ex, ey);
-                            if(er != null){
-                                seen.add(ekey);
-                                queue.add(new int[]{ex, ey, er});
-                            }
-                        }else if(eb == Blocks.router){
-                            seen.add(ekey);
-                            queue.add(new int[]{ex, ey, -1});
+                }
+                for(BlockPlan plan : team.data().plans){
+                    if(plan.block == Blocks.itemBridge && plan.x == x && plan.y == y
+                            && plan.config instanceof Point2 rel){
+                        int lx = x + rel.x, ly = y + rel.y;
+                        if(transportBlockAt(team, lx, ly) == Blocks.itemBridge){
+                            out[0] = lx;
+                            out[1] = ly;
+                            return true;
                         }
                     }
                 }
+                return false;
             }
-        }
-        return false;
+
+            @Override
+            public boolean carriesProduct(int x, int y){
+                return beltCarries(team, x, y, product);
+            }
+        };
+        return OutputReach.reaches(grid,
+                new OutputReach.Rect(source.x0, source.y0, source.x1, source.y1),
+                new OutputReach.Rect(target.x0, target.y0, target.x1, target.y1));
     }
 
     private static @Nullable Block transportBlockAt(Team team, int x, int y) {
@@ -1796,16 +1834,25 @@ public final class SimpleBrain {
         }
 
         if(item != null && transport == Blocks.conveyor){
+            long backoffKey = RetryBackoff.pairKey(source.x0, source.y0, target.x0, target.y0);
+            long nowTick = gameTick();
+            if(!linkBackoff.allowed(backoffKey, nowTick)){
+                return false;
+            }
             LayoutPlanner.Result plan = planConveyor(team, item, target, source);
             if(plan != null && !plan.ok){
                 // 工单 04：布线失败事件（同坐标同原因风暴判定用；未开 serverTest 时为空操作）。
-                mindustryai.server.DeadlockDetector.noteRouteFail(team, label,
-                        target.x0(), target.y0(), plan.note);
-            }
-            if(plan != null && !plan.ok && linkWarnTimer.get(0, 30f)){
-                Log.warn("[mindustry-ai] @ @ 布线失败：@", team.name, label, plan.note);
+                // 工单 09：事件与告警共用滑动窗口限频（任意 30 游戏秒内同坐标同原因 ≤4 次）；
+                // 这样即使同一目标有压机/熔炉多条连接同时失败，叠加后也不会越过
+                // DeadlockRules.ROUTE_STORM 的 >4 阈值，同时保留“限频被绕过”时死锁判定仍会抓到。
+                if(routeWarnThrottle.allow(target.x0(), target.y0(), plan.note, gameTick())){
+                    mindustryai.server.DeadlockDetector.noteRouteFail(team, label,
+                            target.x0(), target.y0(), plan.note);
+                    Log.warn("[mindustry-ai] @ @ 布线失败：@", team.name, label, plan.note);
+                }
             }
             if(plan != null && plan.ok && applyConveyorPlan(team, item, plan, label)){
+                linkBackoff.recordSuccess(backoffKey);
                 Log.info("[mindustry-ai] @ @：@ 格（@ 单物品线）", team.name, label, plan.length,
                         item.name);
                 JsonlLog.event("factory-link", "team", team.name, "source", label,
@@ -1814,7 +1861,15 @@ public final class SimpleBrain {
             }
 
             // 普通传送带绕不过去时，再用一对传送带桥跨水/跨障碍。
-            return tryBridgeConnection(team, item, source, target, label);
+            if(tryBridgeConnection(team, item, source, target, label)){
+                linkBackoff.recordSuccess(backoffKey);
+                return true;
+            }
+            // 本轮布线额度用完（plan == null）不算几何失败，不记退避；下一轮额度恢复再试。
+            if(plan != null){
+                linkBackoff.recordFailure(backoffKey, nowTick);
+            }
+            return false;
         }
 
         int[] path = findPath(team, target, source, transport);
@@ -3980,6 +4035,9 @@ public final class SimpleBrain {
      * @return 是否排上了“路由器 + 支线”
      */
     static boolean branchFromBelt(Team team, Item item, Box target) {
+        if(target == null){
+            return false;
+        }
         if(team.data().plans.size >= PLAN_LIMIT - 8){
             return false;
         }
@@ -4122,7 +4180,8 @@ public final class SimpleBrain {
             return true;
         }
 
-        if(linkWarnTimer.get(0, 30f)){
+        if(routeWarnThrottle.allow(target == null ? -1 : target.x0(),
+                target == null ? -1 : target.y0(), "分线", gameTick())){
             String reason = lanesSeen == 0 ? "半径 " + BELT_BRANCH_RADIUS + " 内没有已建成的" + item.name + "带子"
                     : budgetOut ? "本轮布线额度用完"
                     : failNote != null ? "布线失败：" + failNote
@@ -4130,6 +4189,7 @@ public final class SimpleBrain {
                     : rejected ? "计划校验不通过"
                     : "路由器/支线下单失败";
             // 工单 04：分线失败事件（坐标用参考目标左上角；未开 serverTest 时为空操作）。
+            // 工单 09：与告警共用同一个限频器（任意 30 游戏秒内同坐标同原因 ≤4 次）。
             mindustryai.server.DeadlockDetector.noteRouteFail(team, "分线-" + item.name,
                     target == null ? -1 : target.x0(),
                     target == null ? -1 : target.y0(), reason);

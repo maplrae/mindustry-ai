@@ -82,9 +82,8 @@ Mindustry v8（build 160.8，桌面端）Java mod，源码在 `src/mindustryai/`
 
 - 最新归档：`0.6.12`（2026-12-20），M5 前的最后一次 0.6.x 补丁；历史细节见 `docs/progress-history.md`，逐版本变更见 `CHANGELOG.md`。
 - **MVP 1.0 规划在 `.scratch/mvp-1.0/`**：`map.md`（决策地图）、`spec.md`（定稿规格）、`issues/`（10 张决策票）、`.scratch/mvp-1.0-build/issues/`（32 张实施票）。注意：**规划/决策票**在 `mvp-1.0/issues/`，**实施票**在 `mvp-1.0-build/issues/`，两个目录别混。
-- 实施票 01–08 已完成（逐票状态与已勾选验收项看票文件本身的 `Status:` / checkboxes；机制细节看 `docs/headless-harness.md` 与 `docs/testing.md`，不要在这里复述）。
-  - ticket 01 公平工程单位池（`act/BuilderPoolRules`）、ticket 02 原版 AI 关闭与快照恢复（`role/VanillaAiRules`）、ticket 03 无头跑局底座（`tools/harness/`）、ticket 04 死锁判定与验收矩阵（`server/DeadlockRules`、`test-server-matrix.ps1`）、ticket 05 调度内核（`schedule/`）、ticket 06 组件开关与预设（`schedule/BuildPreset`、`ModSettings`）、ticket 07 旧阶段适配器（`ai/LegacyStageAdapter`、`schedule/LegacyStagePlan`）、ticket 08 三态契约与焦点批次派发（`schedule/FocusBatch`、`ai/EconomyModules`）。票 24 Contract 时按 `LegacyStageAdapter` 类 javadoc 的迁移清单删除旧阶段表。
+- 实施票 01–09 已完成（逐票状态与已勾选验收项看票文件本身的 `Status:` / checkboxes；机制细节看 `docs/headless-harness.md` 与 `docs/testing.md`，不要在这里复述）。
+  - ticket 01 公平工程单位池（`act/BuilderPoolRules`）、ticket 02 原版 AI 关闭与快照恢复（`role/VanillaAiRules`）、ticket 03 无头跑局底座（`tools/harness/`）、ticket 04 死锁判定与验收矩阵（`server/DeadlockRules`、`test-server-matrix.ps1`）、ticket 05 调度内核（`schedule/`）、ticket 06 组件开关与预设（`schedule/BuildPreset`、`ModSettings`）、ticket 07 旧阶段适配器（`ai/LegacyStageAdapter`、`schedule/LegacyStagePlan`）、ticket 08 三态契约与焦点批次派发（`schedule/FocusBatch`、`ai/EconomyModules`）、ticket 09 出料接通判定与失败退避（`schedule/OutputReach`、`schedule/RetryBackoff`、`schedule/WarnThrottle`）。票 24 Contract 时按 `LegacyStageAdapter` 类 javadoc 的迁移清单删除旧阶段表。
 - 无头测试：`.\server-test.ps1 -Map Passage -MapFile ".tools/Mindustry-git/core/assets/maps/default/passage.msav" -Seed 42 -Seconds 40`（`-Seconds` 为游戏秒＝×60 tick）会打印 `fair-builders ... ok=true` 与 `vanilla-ai-off ok=true ...`；`-Role enemy|duel` / `-RoleDisableAt <游戏秒>` 见 `docs/testing.md`。Passage 自带 sharded + crux 两个核心（Testing Grounds 只有 sharded，角色验收别用它）。
 - **无头底座的单一事实来源是 `docs/headless-harness.md`**（`mindustryai.test.*` 属性表、时间机制、死锁判定细节、`-Seed` 边界）——改无头计时/加速/判定前先读那里，本文件不再复述参数。
 - **提交前守卫**：`git config core.hooksPath .githooks` 一次即可让每次 commit 先跑 `test-ai.ps1 -Quick`（静态守卫 + AiBrainTest；`Test-Path .git/hooks/pre-commit` 只看 `.sample` 说明还没启用）。`-ShowPass` 可看逐条 PASS（默认只打段落标题/FAIL/汇总）。
-

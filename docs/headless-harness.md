@@ -78,6 +78,15 @@
 - **预算口径**：基础采矿是收入来源，spec:109 的 30 铜底线**不**强制约束它（只要求整条线一次买得起——不能铺一半没钱、线接不通）。**已知差距（票 08 登记，票 10/11 处理）**：加工/电力/窑炉组件仍用 `SimpleBrain.canAfford`（无 30 底线、无 heldCu 扣减）；`CopperBudget` 的底线与 heldCu 口径目前只有旧阶段适配器（`LegacyStagePlan.budgetAllows`）在用。spec:106 的"紧急组件插队"在生产里也未接线（组件恒传 `urgent=false`，等防御/工厂组件接入）。
 - **已知问题（票 08 未修，基线同样存在）**：Passage 种子 42 上煤/沙钻机在 130 格内有矿但连续多轮放不下（"附近无可达矿"告警）；四矿齐备要到约 24 游戏分钟（10 分钟时 sand=0，spec:137 的"第 10 分钟四矿齐备"门槛属票 15 验收矩阵，非票 08 范围）；`ORE_STARVED sand` 死锁违规在基线同样出现（属票 15 一票否决矩阵）。钻机升级（气动）仍由 `SimpleBrain.maybeUpgradeDrills` 驱动（未归入组件，票 08 范围内保留现状）。
 
+## 出料接通与失败退避（工单 09）
+
+基础加工的出料判定与重试抽成三个纯 Java 类（`src/mindustryai/schedule/`，`AiBrainTest` 里 `testOutputReach` 17 项 + `testRetryBackoffAndWarnThrottle` 21 项）：
+
+- **出料已通判定**（`OutputReach.java`）：从工厂四边沿真实流向追踪——传送带按自身朝向走、下一格带子正对来向（正面拒收）则停；路由器四向分流；交叉器只能直行；桥带从带链接的一端跳到链接端、再向除来源方向外的三边扩散；台账记录为其它物品的带子不参与。只有**流进目标建筑格子**（或建筑直贴目标）才算已通，不再用旧 `outputReachesBox` 的“格子落在目标包围盒 ±1（含斜角）”判据——那个判据会把贴着核心却朝外走的带子当成已通（压机满仓送不出），也会漏掉桥带（反复重铺长带）。`SimpleBrain` 侧的网格视图**计划优先**：计划中的交叉器/新传送带比 `Vars.world.build` 里的旧带子优先，否则刚铺好的线会沿着旧带方向被误判成没通。`connectStructures`（熔炉/窑炉）统一走 `connectStructureBox` 的已通判定。
+- **失败指数退避**（`RetryBackoff.java`）：按 `(source 左上角, target 左上角)` 配对，`Vars.state.tick` 为钟，失败后冷却 30s → 60s → 120s（封顶 120s），冷却期间直接返回不重试；成功后清零、下次从 30s 重算。传送带布线（`connectBoxes`）统一接入；本轮布线额度用完不算几何失败、不记退避。
+- **告警限频**（`WarnThrottle.java`）：`(x, y, reason)` 键，30 游戏秒滑动窗口最多 4 次告警；边界与 `DeadlockRules.noteRouteFail` 的 `t < tick - 1800` 删除口径对齐。`connectBoxes`/`branchFromBelt` 的 `Log.warn` 与 `DeadlockDetector.noteRouteFail` 共用同一个限频器——老代码的 `linkWarnTimer.get(0, 30f)` 是 arc `Interval`（按 tick 计，30f = 0.5 秒），这正是 Maze 日志每秒刷两条、触发 `ROUTE_STORM` 的根因。
+- **Maze 无头复现**（seed 42 / 1800 游戏秒 @8x）：硅熔炉 14 格出料线只铺一次；压机 (116,80) 输出被钻机/既有线围死时只在退避节点打 4 条 `布线失败：没有可行路线`（30→60→120 秒间隔），`ROUTE_STORM=0`、`DEADLOCK-VIOLATION=0`、`deadlock ok=true`；不再出现旧版的 61 条刷屏与 15 次死锁违规。已知限制：压机仍无法恢复出料（被围死后几何无解，属票 10 的布局优化范围），本票验收口径是"恢复或稳定退避"。
+
 ## 旧阶段适配器（工单 07）
 
 `ai/LegacyStageAdapter` 是 `EconomyModules` 注册表的**最末位**组件（`COMPONENTS` 末尾），把还没迁移的非军事旧阶段包成组件，只有前面四个经济组件都 IDLE 时才推进。纯 Java 判定在 `schedule/LegacyStagePlan`（`AiBrainTest.testLegacyStagePlan` 37 项断言）。

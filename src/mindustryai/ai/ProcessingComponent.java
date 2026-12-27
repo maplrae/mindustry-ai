@@ -42,8 +42,6 @@ public final class ProcessingComponent implements EconomyComponent {
     private static int smelterCoalStall;
     /** 压机煤分线连续失败轮数；压机不存在或接上煤时清零。 */
     private static int pressCoalStall;
-    /** 每台压机上次排石墨出料线的时间（秒）：防止同一台压机每十几秒重铺一条 20~30 格长带把铜吃光。 */
-    private static final java.util.Map<String, Float> pressLinkTimes = new java.util.HashMap<>();
 
     @Override
     public String name() {
@@ -78,15 +76,9 @@ public final class ProcessingComponent implements EconomyComponent {
         if(pressCount > 0){
             // 每台压机分别确认“石墨出料线 + 煤输入线”（connectStructureBox 内部会先顺流检查出料是否已通核心）。
             for(SimpleBrain.Box pressBox : SimpleBrain.structureBoxes(team, Blocks.graphitePress)){
-                String key = pressBox.x0() + "," + pressBox.y0();
-                float nowSec = arc.util.Time.time / 60f;
-                Float last = pressLinkTimes.get(key);
-                if(last != null && nowSec - last < 240f){
-                    continue;
-                }
-                if(SimpleBrain.connectStructureBox(team, Blocks.graphitePress, pressBox, coreBox)){
-                    pressLinkTimes.put(key, nowSec);
-                }
+                // 已接通由 OutputReach 顺流判定；失败由 RetryBackoff 按 30s→60s→120s 退避，
+                // 不再用 240 秒硬冷却，也不靠“上次成功时间”猜状态。
+                SimpleBrain.connectStructureBox(team, Blocks.graphitePress, pressBox, coreBox);
                 if(team.data().plans.size > before){
                     return BuildState.QUEUED;
                 }
@@ -145,11 +137,10 @@ public final class ProcessingComponent implements EconomyComponent {
             }
             return BuildState.IDLE;
         }
-        if(!SimpleBrain.hasInput(team, coreBox, Items.silicon)){
-            SimpleBrain.connectStructures(team, Blocks.siliconSmelter, coreBox);
-            if(team.data().plans.size > before){
-                return BuildState.QUEUED;
-            }
+        // 熔炉硅出料线同样走“顺流已通判定 + 失败退避”，不再用 hasInput(core) 当替身。
+        SimpleBrain.connectStructures(team, Blocks.siliconSmelter, coreBox);
+        if(team.data().plans.size > before){
+            return BuildState.QUEUED;
         }
         // 沙线是熔炉专属：分不到就开新线；煤是共用料，优先从附近矿线分。
         SimpleBrain.feedStructure(team, Blocks.siliconSmelter, Items.sand);
