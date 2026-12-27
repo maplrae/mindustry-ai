@@ -36,13 +36,15 @@
 - **隔离**：每次运行独立临时目录（`%TEMP%\mindustry-ai-harness-<Map>-<guid>`，含 `config/mods`、`config/maps` 副本）、随机空闲端口（`config port N,host Map survival`，不用 6567）、独立 `server.log`/`server.err.log` 与独立数据目录；`-LogDir` 归档 `server.log`（和 `.err`）到该目录。默认保留现场目录，`-Clean` 成功时清理；失败一律保留。实测 4 实例并行：4/4 `ok=True done=True exit=0`，端口/日志互不干扰。
 - **`server-test.ps1`**：保留旧单局入口，改为 `-Seconds` 游戏秒（`ticks=Seconds*60`）+ 自动避开 6567 端口。
 - 全程官方 `server-release.jar`，无图形窗口；测试代码只在 `ServerMiningTest`（`-Dmindustryai.serverTest=true` 门控）内生效。
-- **单测**：`tools/harness/EconHarness.Tests.ps1`（由 `test-ai.ps1` 调用，13 项）覆盖 done 正则解析、ANSI 剥离、违规标记识别、缺 done/缺日志兜底、端口探测——纯函数，不启动 java。
+- **单测**：`tools/harness/EconHarness.Tests.ps1`（由 `test-ai.ps1` 调用，22 项）覆盖 done 正则解析、ANSI 剥离、违规标记识别、缺 done/缺日志兜底、端口探测、日志证据汇总——纯函数，不启动 java。
+- **证据数字取数**：票面/文档里引用某局的告警与违规计数时，用 `Get-EconLogSummary -LogPath <server.log>`（`EconHarness.psm1`，复盘 09），不要裸 grep。它按行分类：`[W] [mindustry-ai]` 告警（再分 布线 / 分线 / 其它）、`DEADLOCK-VIOLATION` 按规则分桶、`deadlock ok=` 终局判定、`final` 行核心库存、布线告警首末时刻。背景：工单 09 收尾时裸 grep `布线失败` 把 `[W]` 告警、`DEADLOCK-VIOLATION` 行、`VIOLATION-SUMMARY` 行和 `deadlock ok=` 行混在一起（旧版被写成 61 条，实际 40 条 `[W]` + 15 条违规）。
 - **时间机制权威事实**（改无头计时/加速前先读这里，不要再反编译）：
   1. `Logic.update`（`.tools/Mindustry-git/core/src/mindustry/core/Logic.java:509/527-528`）：每帧先 `Events.fire(Trigger.update)`（本 mod 测试钩子在这里跑，早于计时累加），再 `state.tick += Core.graphics.getDeltaTime() * 60f`（`state.tick` 是 double，tick 口径 = 60/游戏秒）。
   2. `ServerControl.java:197`：`Time.setDeltaProvider(() -> min(graphics.getDeltaTime()*60, Vars.maxDeltaServer))` —— 游戏实体/`Interval` 用 `Time.delta`，与 `state.tick` 读同一个 `MockGraphics.deltaTime` 字段（包可见，只能反射改；`HeadlessApplication.mainLoop` 顺序为 `listeners.update()` → `graphics.updateTime()`，所以本帧改的 delta 本帧生效、下帧被 updateTime 重置，不会叠加）。
   3. `HeadlessApplication` 有 `renderInterval`（默认 16.6ms sleep）；**缩小它不加速 tick**（tick 仍按真实墙钟 ×60），要加速只能放大 deltaTime（`Vars.maxDeltaServer` 是 public static，需要同步抬到 `max(4, 4N)`）。
   4. 地图加载那一帧 delta 很大（几百毫秒），会把 tick 一次推远 —— `firstFrameAfterStart` 在下一帧重置 `startTick` 基准。
   5. 实测锚点：speed 1 → ~60–80 tps；speed 4 → ~150–240 tps；speed 8 → ~440 tps（多实例争抢 CPU 时略低）。
+  6. **`Time.time` 与 arc `Interval.get(id, n)` 的数值单位是 tick**（`Time.toSeconds = 60f`，`Interval.check` 用 `Time.time - times[id] >= n`），不是秒。要“30 游戏秒”得写 `30 * 60`——工单 09 前的 `linkWarnTimer.get(0, 30f)` 注释写“每 30 秒最多记一次”，实际只有 0.5 秒，Maze 日志因此每秒刷两条并触发 `ROUTE_STORM`（复盘 09 登记）。跨游戏秒的判定/限频/退避统一用 `Vars.state.tick`。
 - **`-Seed` 边界**：种子只影响带随机过滤器的地图（Maze/Fork/Fortress 等 `randomize()` 会重置 `Mathf.rand`）；Passage/Triad 等固定矿脉图忽略 `-Seed`。多种子矩阵请选随机图。
 
 ## 建造调度内核（工单 05）
@@ -84,8 +86,8 @@
 
 - **出料已通判定**（`OutputReach.java`）：从工厂四边沿真实流向追踪——传送带按自身朝向走、下一格带子正对来向（正面拒收）则停；路由器四向分流；交叉器只能直行；桥带从带链接的一端跳到链接端、再向除来源方向外的三边扩散；台账记录为其它物品的带子不参与。只有**流进目标建筑格子**（或建筑直贴目标）才算已通，不再用旧 `outputReachesBox` 的“格子落在目标包围盒 ±1（含斜角）”判据——那个判据会把贴着核心却朝外走的带子当成已通（压机满仓送不出），也会漏掉桥带（反复重铺长带）。`SimpleBrain` 侧的网格视图**计划优先**：计划中的交叉器/新传送带比 `Vars.world.build` 里的旧带子优先，否则刚铺好的线会沿着旧带方向被误判成没通。`connectStructures`（熔炉/窑炉）统一走 `connectStructureBox` 的已通判定。
 - **失败指数退避**（`RetryBackoff.java`）：按 `(source 左上角, target 左上角)` 配对，`Vars.state.tick` 为钟，失败后冷却 30s → 60s → 120s（封顶 120s），冷却期间直接返回不重试；成功后清零、下次从 30s 重算。传送带布线（`connectBoxes`）统一接入；本轮布线额度用完不算几何失败、不记退避。分线（`branchFromBelt`）只做告警限频：给它加退避会在 Passage 上拖住煤/沙输入（smoke 实测 belts 82→72、终局残留 12 条计划），已实测回滚。
-- **告警限频**（`WarnThrottle.java`）：`(x, y, reason)` 键，30 游戏秒滑动窗口最多 4 次告警；边界与 `DeadlockRules.noteRouteFail` 的 `t < tick - 1800` 删除口径对齐。`connectBoxes`/`branchFromBelt` 的 `Log.warn` 与 `DeadlockDetector.noteRouteFail` 共用同一个限频器——老代码的 `linkWarnTimer.get(0, 30f)` 是 arc `Interval`（按 tick 计，30f = 0.5 秒），这正是 Maze 日志每秒刷两条、触发 `ROUTE_STORM` 的根因。
-- **Maze 无头复现**（seed 42 / 1800 游戏秒 @8x）：硅熔炉 14 格出料线只铺一次；压机 (116,80) 输出被钻机/既有线围死时只在退避节点打 4 条 `布线失败：没有可行路线`（约 210 游戏秒内，30→60→120 秒间隔），`ROUTE_STORM=0`、`DEADLOCK-VIOLATION=0`、`deadlock ok=true`；旧版同窗口的 40 条 `[W] 布线失败` 与 15 条 ROUTE_STORM 违规不再出现。已知限制：压机仍无法恢复出料（被围死后几何无解，属票 10 的布局优化范围），本票验收口径是"恢复或稳定退避"。
+- **告警限频**（`WarnThrottle.java`）：`(x, y, reason)` 键，30 游戏秒滑动窗口最多 4 次告警；边界与 `DeadlockRules.noteRouteFail` 的 `t < tick - 1800` 删除口径对齐。**只挡 `Log.warn`**；`DeadlockDetector.noteRouteFail` 照实喂原始事件（复盘 09 / `CODING_STANDARDS.md` 规则 12）。老代码的 `linkWarnTimer.get(0, 30f)` 是 arc `Interval`（按 tick 计，30f = 0.5 秒），这正是 Maze 日志每秒刷两条、触发 `ROUTE_STORM` 的根因。
+- **Maze 无头复现**（seed 42 / 1800 游戏秒 @8x）：硅熔炉 14 格出料线只铺一次；压机 (116,80) 输出被钻机/既有线围死时只在退避节点打 4 条 `布线失败：没有可行路线`（约 210 游戏秒内，30→60→120 秒间隔），`ROUTE_STORM=0`、`DEADLOCK-VIOLATION=0`、`deadlock ok=true`；旧版同窗口的 40 条 `[W] 布线失败` 与 15 条 ROUTE_STORM 违规不再出现（数字口径见 `Get-EconLogSummary`）。已知限制：压机仍无法恢复出料（被围死后几何无解，属票 10 的布局优化范围），本票验收口径是"恢复或稳定退避"。
 
 ## 旧阶段适配器（工单 07）
 

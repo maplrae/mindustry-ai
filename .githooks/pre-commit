@@ -10,13 +10,28 @@ staged=$(git diff --cached --name-only --diff-filter=ACMR)
 if ! printf '%s\n' "$staged" | grep -qE '^(src/|tools/ai-test/|test-ai\.ps1$)'; then
     exit 0
 fi
+root=$(cd "$(dirname "$0")/.." && pwd)
 
 echo "[pre-commit] test-ai.ps1 -Quick (guards + AiBrainTest)"
 if command -v pwsh >/dev/null 2>&1; then
-    pwsh -NoProfile -File "$(dirname "$0")/../test-ai.ps1" -Quick
+    pwsh -NoProfile -File "$root/test-ai.ps1" -Quick || exit 1
 elif command -v powershell.exe >/dev/null 2>&1; then
-    powershell.exe -NoProfile -ExecutionPolicy Bypass -File "$(dirname "$0")/../test-ai.ps1" -Quick
+    powershell.exe -NoProfile -ExecutionPolicy Bypass -File "$root/test-ai.ps1" -Quick || exit 1
 else
     echo "[pre-commit] no PowerShell found; skipping (run .\\test-ai.ps1 -Quick manually)"
-    exit 0
+fi
+
+# 复盘 09: test-ai.ps1 only compiles brain/order/schedule/llm/nn — the ai/ package
+# (SimpleBrain, ProcessingComponent, ...) is NOT offline-compiled, so a compile error
+# there passed the hook and only surfaced at .\build.ps1 time. Compile the whole src/
+# with gradle when src/ is staged.
+if printf '%s\n' "$staged" | grep -qE '^src/'; then
+    echo "[pre-commit] gradle compileJava (covers ai/ which test-ai.ps1 does not compile)"
+    if [ -f "$root/.tools/gradle-9.2.1/bin/gradle.bat" ]; then
+        "$root/.tools/gradle-9.2.1/bin/gradle.bat" -p "$root" compileJava --console=plain -q || exit 1
+    elif [ -f "$root/gradlew.bat" ]; then
+        "$root/gradlew.bat" -p "$root" compileJava --console=plain -q || exit 1
+    else
+        echo "[pre-commit] no gradle found; skipping compileJava"
+    fi
 fi

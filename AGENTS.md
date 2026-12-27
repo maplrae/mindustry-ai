@@ -9,7 +9,7 @@ Mindustry v8（build 160.8，桌面端）Java mod，源码在 `src/mindustryai/`
 - `docs/building.md`：构建/安装/多版本命令；`docs/testing.md`：测试清单；`docs/headless-harness.md`：无头跑局底座（时间机制/死锁判定/矩阵，改无头计时前先读）。
 - `docs/player-parity.md`：AI 能力边界、`/ai` 配置指令与参考项目取舍。
 - `docs/roles.md`：五种角色的目标与边界（工单 02 后双方托管是否关闭原版 AI 看这里）；`docs/hud.md`：主面板/调试面板（`Crux RTS AI` 按钮已改为只读状态）。
-- `CODING_STANDARDS.md`：仓库评审规则（11 条判断题 + 已自动化的静态守卫清单）——做 code-review 前必读；写代码时至少守其红线（规则 1/6/7/8）。
+- `CODING_STANDARDS.md`：仓库评审规则（13 条判断题 + 已自动化的静态守卫清单）——做 code-review 前必读；写代码时至少守其红线（规则 1/6/7/8）。
 - `CHANGELOG.md`：每个版本实际改了什么。
 
 ## 构建
@@ -86,4 +86,4 @@ Mindustry v8（build 160.8，桌面端）Java mod，源码在 `src/mindustryai/`
   - ticket 01 公平工程单位池（`act/BuilderPoolRules`）、ticket 02 原版 AI 关闭与快照恢复（`role/VanillaAiRules`）、ticket 03 无头跑局底座（`tools/harness/`）、ticket 04 死锁判定与验收矩阵（`server/DeadlockRules`、`test-server-matrix.ps1`）、ticket 05 调度内核（`schedule/`）、ticket 06 组件开关与预设（`schedule/BuildPreset`、`ModSettings`）、ticket 07 旧阶段适配器（`ai/LegacyStageAdapter`、`schedule/LegacyStagePlan`）、ticket 08 三态契约与焦点批次派发（`schedule/FocusBatch`、`ai/EconomyModules`）、ticket 09 出料接通判定与失败退避（`schedule/OutputReach`、`schedule/RetryBackoff`、`schedule/WarnThrottle`）。票 24 Contract 时按 `LegacyStageAdapter` 类 javadoc 的迁移清单删除旧阶段表。
 - 无头测试：`.\server-test.ps1 -Map Passage -MapFile ".tools/Mindustry-git/core/assets/maps/default/passage.msav" -Seed 42 -Seconds 40`（`-Seconds` 为游戏秒＝×60 tick）会打印 `fair-builders ... ok=true` 与 `vanilla-ai-off ok=true ...`；`-Role enemy|duel` / `-RoleDisableAt <游戏秒>` 见 `docs/testing.md`。Passage 自带 sharded + crux 两个核心（Testing Grounds 只有 sharded，角色验收别用它）。
 - **无头底座的单一事实来源是 `docs/headless-harness.md`**（`mindustryai.test.*` 属性表、时间机制、死锁判定细节、`-Seed` 边界）——改无头计时/加速/判定前先读那里，本文件不再复述参数。
-- **提交前守卫**：`git config core.hooksPath .githooks` 一次即可让每次 commit 先跑 `test-ai.ps1 -Quick`（静态守卫 + AiBrainTest；`Test-Path .git/hooks/pre-commit` 只看 `.sample` 说明还没启用）。`-ShowPass` 可看逐条 PASS（默认只打段落标题/FAIL/汇总）。
+- **提交前守卫**：`git config core.hooksPath .githooks` 一次即可让每次 commit 先跑 `test-ai.ps1 -Quick`（四条静态守卫 + AiBrainTest；`ai/` 包不在离线编译范围，有 `src/` 变更时钩子还会跑 `gradle compileJava`——复盘 09）。`-ShowPass` 可看逐条 PASS（默认只打段落标题/FAIL/汇总）。

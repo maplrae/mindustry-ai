@@ -100,7 +100,7 @@
 本文件只保留冒烟入口：
 
 ```powershell
-.\test-ai.ps1            # 离线逻辑（含 FAIR GUARD / PS PARSE GUARD / EconHarness 单测）
+.\test-ai.ps1            # 离线逻辑（含四条静态守卫 / EconHarness 单测；ai/ 包不编译，改动 ai/ 后另跑 .\build.ps1 或 .\smoke-econ.ps1）
 .\server-test.ps1        # 单局无头冒烟（-Seconds 为游戏秒）
 .\harness-econ.ps1       # 无头跑局底座（-Ticks/-Speed/-Parallel）
 .\test-server-matrix.ps1 -Suite economy   # 经济验收矩阵（死锁一票否决 + JSON 报告）

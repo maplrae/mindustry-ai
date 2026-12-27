@@ -187,6 +187,93 @@ function Get-EconRunResult {
     }
 }
 
+# 复盘 09：从无头 log 取"证据数字"的唯一口径（票面/文档里引用的告警与违规计数都从这拿）。
+# 背景：工单 09 收尾时用裸 grep 数 '布线失败'，把 [W] 告警、DEADLOCK-VIOLATION 行、
+# VIOLATION-SUMMARY 行和 deadlock ok= 行混在一起（旧版被写成 61 条，实际是 40 条 [W]
+# 告警 + 15 条 ROUTE_STORM 违规），只能事后补一次提交改文档。这里按行分类计数。
+function Get-EconLogSummary {
+    param([string]$LogPath)
+
+    $warnTotal = 0
+    $routeWarn = 0
+    $branchWarn = 0
+    $otherWarn = 0
+    $routeFirstAt = ''
+    $routeLastAt = ''
+    $violations = @{}
+    $violationTotal = 0
+    $deadlockLine = ''
+    $deadlockOk = $false
+    $finalLine = ''
+    $finalResources = ''
+
+    if (-not ($LogPath -and (Test-Path $LogPath))) {
+        return [pscustomobject]@{
+            TotalWarnings = 0
+            RouteWarnings = 0
+            BranchWarnings = 0
+            OtherWarnings = 0
+            RouteWarnFirstAt = ''
+            RouteWarnLastAt = ''
+            ViolationCounts = $violations
+            ViolationTotal = 0
+            DeadlockOk = $false
+            DeadlockLine = ''
+            FinalLine = ''
+            FinalResources = ''
+        }
+    }
+
+    $raw = [string](Get-Content -Raw -Path $LogPath -ErrorAction SilentlyContinue)
+    # 官方服务端日志把 ANSI 色码插在字段值中间（[W] 本身也被包着），整段先剥掉再分类。
+    $clean = [regex]::Replace($raw, "`e\[[0-9;]*[A-Za-z]", '')
+    foreach ($line in ($clean -split "`r?`n")) {
+        if ($line -match '^(?:\[([^\]]+)\]\s+)?\[W\]\s+\[mindustry-ai\]') {
+            $warnTotal++
+            if ($line -match '分线失败') {
+                $branchWarn++
+            } elseif ($line -match '布线失败') {
+                $routeWarn++
+                if ($line -match '^\[([^\]]+)\]') {
+                    if ($routeFirstAt -eq '') { $routeFirstAt = $Matches[1] }
+                    $routeLastAt = $Matches[1]
+                }
+            } else {
+                $otherWarn++
+            }
+        }
+        if ($line -match 'DEADLOCK-VIOLATION\s+([A-Z_]+)') {
+            $rule = $Matches[1]
+            if (-not $violations.ContainsKey($rule)) { $violations[$rule] = 0 }
+            $violations[$rule]++
+            $violationTotal++
+        }
+        if ($line -match 'deadlock ok=(true|false)') {
+            $deadlockLine = $line.Trim()
+            $deadlockOk = ($Matches[1] -eq 'true')
+        }
+        if ($line -match 'final t=\d+s tick=\d+ core (.*) rate') {
+            $finalLine = $line.Trim()
+            $finalResources = $Matches[1].Trim()
+        }
+    }
+
+    return [pscustomobject]@{
+        TotalWarnings   = $warnTotal
+        RouteWarnings   = $routeWarn
+        BranchWarnings  = $branchWarn
+        OtherWarnings   = $otherWarn
+        RouteWarnFirstAt = $routeFirstAt
+        RouteWarnLastAt = $routeLastAt
+        ViolationCounts = $violations
+        ViolationTotal  = $violationTotal
+        DeadlockOk      = $deadlockOk
+        DeadlockLine    = $deadlockLine
+        FinalLine       = $finalLine
+        FinalResources  = $finalResources
+    }
+}
+
 function Wait-EconRun {
     param(
         [Parameter(Mandatory = $true)]$Run,
@@ -263,4 +350,4 @@ function Invoke-EconRun {
     return (Wait-EconRun -Run $Run)
 }
 
-Export-ModuleMember -Function Get-FreeTcpPort, Resolve-HarnessModJar, New-HarnessRunDir, Start-EconRunAsync, Wait-EconRun, Invoke-EconRun, Get-EconRunResult
+Export-ModuleMember -Function Get-FreeTcpPort, Resolve-HarnessModJar, New-HarnessRunDir, Start-EconRunAsync, Wait-EconRun, Invoke-EconRun, Get-EconRunResult, Get-EconLogSummary

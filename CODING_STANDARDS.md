@@ -12,8 +12,9 @@
 | `PS PARSE GUARD` | `test-ai.ps1` | 任意 `*.ps1`/`*.psm1` 在 PowerShell 5.1 解析失败（含中文无 BOM） |
 | `String.format` 守卫 | `test-ai.ps1`（FAIR GUARD 内） | 正式路径 `String.format(...)` 格式串里混 arc `@` 占位符（会抛 `IllegalFormatConversionException`，工单 04 实录） |
 | `SCHEDULE PUBLIC GUARD` | `test-ai.ps1`（复盘 07） | `schedule/` 的 `public static` 方法在 `src/` 里除声明外没有调用点（规则 8 的机械版；只有测试在用的"死模型"直接 FAIL） |
+| `COMPONENT STATE GUARD` | `test-ai.ps1`（复盘 08） | 组件用"队列非空"冒充 `BuildState.QUEUED`（`plans.isEmpty() ? QUEUED` 三元式与 `if(!plans.isEmpty()) ... return QUEUED` 块两式；spec:103 应为 before/after 计划数快照对比） |
 
-提交前守卫：`git config core.hooksPath .githooks` 一次让每次 commit 先跑 `test-ai.ps1 -Quick`（三条守卫 + AiBrainTest，跳过 NN 训练）；`--no-verify` 可跳过 WIP 提交。
+提交前守卫：`git config core.hooksPath .githooks` 一次让每次 commit 先跑 `test-ai.ps1 -Quick`（四条守卫 + AiBrainTest，跳过 NN 训练），有 `src/` 变更时再跑 `gradle compileJava`（`test-ai.ps1` 不编译 `ai/` 包，复盘 09）；`--no-verify` 可跳过 WIP 提交。
 
 ## 判断题（评审时逐条过）
 
@@ -94,3 +95,15 @@ code-review 对着一个固定提交（`git log <base>..HEAD`）跑，并且在�
 评审结束即删（工单 08 实录：`_base08`/`_t08a` 残留在 `D:\xiaorui\`，主代理收尾才发现）。
 派评审的 focus list 控制在 ≤5 条、并要求"单条消息内交最终报告"（工单 08 实录：
 10 条 focus list 让两个评审各跑 ~50 分钟、需两次催收才收尾）。
+
+### 12. 一票否决判定器的输入不能穿过缓解措施
+限频、退避、缓存这类抑制器如果挡在判定器前面，判定器就永远看不到风暴（工单 09
+实录：`WarnThrottle` 上限 4 次，而 `ROUTE_STORM` 要 30 秒内 >4 次才触发——两处
+`noteRouteFail` 都包在 `routeWarnThrottle.allow(...)` 里，规则在生产路径已不可达，
+投票的"ROUTE_STORM=0"变成必然）。做法：喂原始事件，抑制器只管日志/动作；
+确需保留不可达规则时，在票面与 `docs/headless-harness.md` 写明现状与保留理由。
+
+### 13. 评审子代理失败就换模型改派，不要原样重试
+评审返回 `RATE_LIMIT` / `QUOTA_EXCEEDED` 时立即换一个已授权的免费兜底模型改派
+（工单 09 实录：第一次等 1h40m 才收到 `RATE_LIMIT` 且无报告，第二次换渠道又
+`QUOTA_EXCEEDED`）；仍拿不到报告就主代理补该轴，并在最终回复写明"未获得独立评审"。
