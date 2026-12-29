@@ -78,6 +78,7 @@
 - **QUEUED 的判定口径**：组件只看**自己本轮新排的计划数**（对比进入 update 前后的队列长度），不能用"队列非空"冒充——队列里的计划可能是别的组件排的，冒充会让管线在本组件提前收工、后面的组件永远轮不到。
 - **基础采矿组件**（`ai/MiningComponent`）：按 `miningNeed` 缺口逐级放宽 30→60→90→130 格选点；远端矿复用同一套 `DrillSites`/`MiningField` 评分、`joinBelt` 并线、`affordableLine` 预算与回本判断——**无远矿特设双轨**（旧 `SimpleBrain.mineDistant` 已删除，其唯一调用点阶段 18 自票 07 起被适配器跳过）。
 - **预算口径**：基础采矿是收入来源，spec:109 的 30 铜底线**不**强制约束它（只要求整条线一次买得起——不能铺一半没钱、线接不通）。**已知差距（票 08 登记，票 10/11 处理）**：加工/电力/窑炉组件仍用 `SimpleBrain.canAfford`（无 30 底线、无 heldCu 扣减）；`CopperBudget` 的底线与 heldCu 口径目前只有旧阶段适配器（`LegacyStagePlan.budgetAllows`）在用。spec:106 的"紧急组件插队"在生产里也未接线（组件恒传 `urgent=false`，等防御/工厂组件接入）。
+- **工单 10 进展**：基础加工组件的压机/熔炉放置批次已接 `CopperBudget`（`CORE_CHAIN` 档：本批铜耗 + heldCu 后核心仍须 ≥30 铜，铜在涨可 3/4 放宽）；电力/窑炉组件仍是 `canAfford`，留给票 11/13。注意供料线（`feedStructure`）与出料线（`connectStructureBox`）**未**过 30 铜底线——它们只花几铜，卡住会让工厂空转，等票 11 一起收口。
 - **已知问题（票 08 未修，基线同样存在）**：Passage 种子 42 上煤/沙钻机在 130 格内有矿但连续多轮放不下（"附近无可达矿"告警）；四矿齐备要到约 24 游戏分钟（10 分钟时 sand=0，spec:137 的"第 10 分钟四矿齐备"门槛属票 15 验收矩阵，非票 08 范围）；`ORE_STARVED sand` 死锁违规在基线同样出现（属票 15 一票否决矩阵）。钻机升级（气动）仍由 `SimpleBrain.maybeUpgradeDrills` 驱动（未归入组件，票 08 范围内保留现状）。
 
 ## 出料接通与失败退避（工单 09）
@@ -87,13 +88,24 @@
 - **出料已通判定**（`OutputReach.java`）：从工厂四边沿真实流向追踪——传送带按自身朝向走、下一格带子正对来向（正面拒收）则停；路由器四向分流；交叉器只能直行；桥带从带链接的一端跳到链接端、再向除来源方向外的三边扩散；台账记录为其它物品的带子不参与。只有**流进目标建筑格子**（或建筑直贴目标）才算已通，不再用旧 `outputReachesBox` 的“格子落在目标包围盒 ±1（含斜角）”判据——那个判据会把贴着核心却朝外走的带子当成已通（压机满仓送不出），也会漏掉桥带（反复重铺长带）。`SimpleBrain` 侧的网格视图**计划优先**：计划中的交叉器/新传送带比 `Vars.world.build` 里的旧带子优先，否则刚铺好的线会沿着旧带方向被误判成没通。`connectStructures`（熔炉/窑炉）统一走 `connectStructureBox` 的已通判定。
 - **失败指数退避**（`RetryBackoff.java`）：按 `(source 左上角, target 左上角)` 配对，`Vars.state.tick` 为钟，失败后冷却 30s → 60s → 120s（封顶 120s），冷却期间直接返回不重试；成功后清零、下次从 30s 重算。传送带布线（`connectBoxes`）统一接入；本轮布线额度用完不算几何失败、不记退避。分线（`branchFromBelt`）只做告警限频：给它加退避会在 Passage 上拖住煤/沙输入（smoke 实测 belts 82→72、终局残留 12 条计划），已实测回滚。
 - **告警限频**（`WarnThrottle.java`）：`(x, y, reason)` 键，30 游戏秒滑动窗口最多 4 次告警；边界与 `DeadlockRules.noteRouteFail` 的 `t < tick - 1800` 删除口径对齐。**只挡 `Log.warn`**；`DeadlockDetector.noteRouteFail` 照实喂原始事件（复盘 09 / `CODING_STANDARDS.md` 规则 12）。老代码的 `linkWarnTimer.get(0, 30f)` 是 arc `Interval`（按 tick 计，30f = 0.5 秒），这正是 Maze 日志每秒刷两条、触发 `ROUTE_STORM` 的根因。
+
+## 基础加工双压机双熔炉（工单 10）
+
+台数规则抽在纯 Java 的 `schedule/ProcessingTargets`（`AiBrainTest.testProcessingTargets` 15 项），放置与预算在 `ai/ProcessingComponent`：
+
+- **压机 1→2**（spec:96 四条门槛）：`secondPressReady(pressCount, smelterBuilt, coreGraphite)` 判「首台就位 / 熔炉已建 / 核心石墨 ≥20」，`farEnoughFromOldPress(gap)` 判「离旧压机 ≥6 格」（候选煤线循环里用 `laneFarFromExistingPress`）。
+- **熔炉 1→2**（收编旧阶段 32）：`secondSmelterReady(smelterCount)` 首台就位即补第 2 台；旧加工阶段 30~34 已由 `StageGates.isMigratedProcessingStage` 标为已迁移，适配器跳过（适配器覆盖 33 → 28 个阶段）。
+- **放不下时的节流**：`ProcessingTargets.coolingDown/advanceStall`——连续 20 轮放置失败后冷却 20 轮再试（不是无限重试，也不是从此不试）。旧实现是「一旦累到 20 就永久停手」（复位只在建造成功时），Maze 实测第二台因此再也没出现。
+- **预算**：压机/熔炉的放置批次走 `CopperBudget.check(CORE_CHAIN, 本批铜耗 + 8 铜供线粗估, 铜, heldCu, copperGrowing)`（30 底线 + 铜在涨 3/4 放宽）；供给与出料连接仍由退避/限频控制，不受 30 底线约束。
+- **无头观测（如实登记）**：Maze seed 42 / 1800 游戏秒（`...\mindustry-ai-harness-Maze-e1ca3b82\server.log`）：**2 台硅熔炉**（`(105,86)` 与 `(104,89)`，各带 1 个电力节点）已建到目标台数；压机 1 台 `(116,80)`；`ROUTE_STORM=0`、`DEADLOCK-VIOLATION=0`、`deadlock ok=true`、核心 `silicon=5`、`graphite=0`、4 条布线失败告警（第 2 台熔炉出料几何无解，按票 09 退避不刷屏）。**压机未到 2 台**：spec:96 要求核心石墨 ≥20，而 Maze 压机出料被既有线路围死、核心石墨恒为 0（票 09 已登记的几何限制，属票 15 矩阵）。Passage/Fork/Fortress 30 分钟局里加工组件仍被 `MiningComponent.satisfied` 挡在门外（票 08 已知基线：四矿钻机数量长期不满足），压机/熔炉 0 台。
+- **踩坑记录（复盘实测）**：`secondPressStall`/`secondSmelterStall` 最初在「预算不足」的轮次也自增，导致 Maze 的铜够了却正好卡在 20 轮冷却期、第 2 台熔炉 1800 秒内从未出现；改成只在「预算已过但落位失败」时计数后，同局立即出现第 2 台熔炉。
 - **Maze 无头复现**（seed 42 / 1800 游戏秒 @8x）：硅熔炉 14 格出料线只铺一次；压机 (116,80) 输出被钻机/既有线围死时只在退避节点打 4 条 `布线失败：没有可行路线`（约 210 游戏秒内，30→60→120 秒间隔），`ROUTE_STORM=0`、`DEADLOCK-VIOLATION=0`、`deadlock ok=true`；旧版同窗口的 40 条 `[W] 布线失败` 与 15 条 ROUTE_STORM 违规不再出现（数字口径见 `Get-EconLogSummary`）。已知限制：压机仍无法恢复出料（被围死后几何无解，属票 10 的布局优化范围），本票验收口径是"恢复或稳定退避"。
 
 ## 旧阶段适配器（工单 07）
 
 `ai/LegacyStageAdapter` 是 `EconomyModules` 注册表的**最末位**组件（`COMPONENTS` 末尾），把还没迁移的非军事旧阶段包成组件，只有前面四个经济组件都 IDLE 时才推进。纯 Java 判定在 `schedule/LegacyStagePlan`（`AiBrainTest.testLegacyStagePlan` 37 项断言）。
 
-- **跳过**：24 个军事阶段 + 已迁移的旧分矿阶段 18/20/28/29（规则 9 单一表在 `StageGates.adapterSkips` / `isMigratedMiningStage`）；61 阶段里适配器覆盖 33 个。运行时组件开关关掉的阶段由 `LegacyStagePlan.nextRunnableStage` 一并跳过（不卡在禁用阶段等铜）。
+- **跳过**：24 个军事阶段 + 已迁移的旧分矿阶段 18/20/28/29（工单 08 基础采矿接管）+ 已迁移的旧加工阶段 30~34（工单 10 基础加工接管：第二压机/压机煤线2/第二硅熔炉/熔炉沙线2/熔炉煤线2；规则 9 单一表在 `StageGates.adapterSkips` / `isMigratedMiningStage` / `isMigratedProcessingStage`）；61 阶段里适配器覆盖 28 个。运行时组件开关关掉的阶段由 `LegacyStagePlan.nextRunnableStage` 一并跳过（不卡在禁用阶段等铜）。
 - **预算**：`LegacyStagePlan.budgetAllows` 走 `CopperBudget` 的 `CORE_CHAIN` 档但**固定不放宽**（`copperRising=false`，spec:110 的 3/4 放宽只给基础加工/电力组件）；成本来自 `LegacyStagePlan.stageCostCopper`（按 `Blocks.java` 官方造价逐阶段上界，核 19 = 1000 铜、第二压机 30 = 150、第二熔炉 32 = 60 等）。
 - **让位判据**：`LegacyStagePlan.decide(pipelineBusy, stage, budgetOk)` → `YIELD_PIPELINE_BUSY` / `YIELD_BUDGET` / `EXHAUSTED` / `RUN`；返回 true（本轮有推进/在等自己的计划）时调用方结束本轮，不再走 `maintain`/`unstickLogistics` 等旧兜底。
 - **legacy-0.6 对照档**：`EconomyModules.update` 在该预设下只跑最末位的适配器（四个新经济组件不参与），保持 A/B 对照语义（Contract 阶段整条丢弃）。

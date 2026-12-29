@@ -89,11 +89,20 @@ public final class StageGates {
     }
 
     /**
-     * 工单 07：LegacyStageAdapter 是否跳过该阶段：
-     * 军事阶段（24 个，工单 16-18 的新组件接管）与已迁移的旧分矿阶段（18/20/28/29）。
+     * 工单 10：旧加工阶段（30~34：第二压机/压机煤线2/第二硅熔炉/熔炉沙线2/熔炉煤线2）
+     * 已由基础加工组件接管（spec:96「硅熔炉目标 1→2 台，收编旧阶段 32」），适配器必须跳过。
+     * 与 {@link #componentFor} 放在同一张表文件里（规则 9）。
+     */
+    public static boolean isMigratedProcessingStage(int stage) {
+        return stage >= 30 && stage <= 34;
+    }
+
+    /**
+     * 工单 07/10：LegacyStageAdapter 是否跳过该阶段：军事阶段（24 个，工单 16-18 的新组件接管）、
+     * 已迁移的旧分矿阶段（18/20/28/29）与已迁移的旧加工阶段（30~34）。
      */
     public static boolean adapterSkips(int stage) {
-        return isMigratedMiningStage(stage) || isMilitary(stage);
+        return isMigratedMiningStage(stage) || isMigratedProcessingStage(stage) || isMilitary(stage);
     }
 
     /** 工单 07：重阶段（18/20/46，扫描重，需要 60 tick 节流）。18/20 适配器不跑，实际只剩 46。 */

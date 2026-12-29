@@ -97,6 +97,7 @@ public final class AiBrainTest {
         testFocusBatchDispatch();
         testOutputReach();
         testRetryBackoffAndWarnThrottle();
+        testProcessingTargets();
         testRuntimeSwitchesPresets();
         testLegacyStagePlan();
 
@@ -1823,6 +1824,54 @@ public final class AiBrainTest {
                 warn.allow(200, 200, "r", 6801));
     }
 
+    /** 工单 10：基础加工台数目标与第 2 台门槛（纯 Java 判定，spec:96 原文抄在注释里）。 */
+    private static void testProcessingTargets() {
+        section("基础加工台数目标（工单 10）");
+
+        // spec:96 "石墨压机（目标 1→2 台，第 2 台门槛沿用：首台就位、熔炉已建、核心石墨 ≥20、
+        // 离旧压机 ≥6 格）"
+        check("首台未就位（pressCount=0）不建第 2 台压机",
+                !mindustryai.schedule.ProcessingTargets.secondPressReady(0, true, 100));
+        check("熔炉未建时不建第 2 台压机（spec:96 第二条门槛）",
+                !mindustryai.schedule.ProcessingTargets.secondPressReady(1, false, 100));
+        check("核心石墨 <20 时不建第 2 台压机（边界：19 拒绝）",
+                !mindustryai.schedule.ProcessingTargets.secondPressReady(1, true, 19));
+        check("核心石墨 =20 时建第 2 台压机（边界：20 放行）",
+                mindustryai.schedule.ProcessingTargets.secondPressReady(1, true, 20));
+        check("已有 2 台压机时不再建第 3 台（目标就是 2）",
+                !mindustryai.schedule.ProcessingTargets.secondPressReady(2, true, 100));
+        check("离旧压机 =6 格刚好达标（边界：6 放行 / 5 拒绝）",
+                mindustryai.schedule.ProcessingTargets.farEnoughFromOldPress(6)
+                        && !mindustryai.schedule.ProcessingTargets.farEnoughFromOldPress(5));
+
+        // spec:96 "硅熔炉（目标 1→2 台，收编旧阶段 32）"：首台就位即补第 2 台
+        check("首台熔炉未建时不建第 2 台熔炉",
+                !mindustryai.schedule.ProcessingTargets.secondSmelterReady(0));
+        check("首台熔炉已建（smelterCount=1）时补第 2 台",
+                mindustryai.schedule.ProcessingTargets.secondSmelterReady(1));
+        check("已有 2 台熔炉时不再建第 3 台（目标就是 2）",
+                !mindustryai.schedule.ProcessingTargets.secondSmelterReady(2));
+        checkInt("目标台数 = 2（spec:96「目标 1→2 台」）",
+                2, mindustryai.schedule.ProcessingTargets.TARGET);
+
+        // 第 2 台放不下时不能无限重试、也不能从此再也不试：连续 20 轮失败 → 冷却 20 轮 → 再试。
+        check("stall 未到 20 轮时仍在尝试",
+                !mindustryai.schedule.ProcessingTargets.coolingDown(0, 20, 20)
+                        && !mindustryai.schedule.ProcessingTargets.coolingDown(19, 20, 20));
+        check("stall 到 20 轮进入冷却（边界：20 冷却 / 39 仍冷却）",
+                mindustryai.schedule.ProcessingTargets.coolingDown(20, 20, 20)
+                        && mindustryai.schedule.ProcessingTargets.coolingDown(39, 20, 20));
+        check("冷却 20 轮过后恢复尝试（边界：40 不再冷却）",
+                !mindustryai.schedule.ProcessingTargets.coolingDown(40, 20, 20));
+        int stall = 0;
+        stall = mindustryai.schedule.ProcessingTargets.advanceStall(stall, 20, 20);
+        check("advanceStall 把 0 推成 1（仍在尝试区间）",
+                stall == 1 && !mindustryai.schedule.ProcessingTargets.coolingDown(stall, 20, 20));
+        int atCap = 39;
+        int wrapped = mindustryai.schedule.ProcessingTargets.advanceStall(atCap, 20, 20);
+        checkInt("advanceStall 在 stall+retry 处归零（冷却结束重新开始）", 0, wrapped);
+    }
+
     /** 工单 06：组件级运行时开关与预设档位（纯 Java 内核）。 */
     private static void testRuntimeSwitchesPresets() {
         section("运行时开关与预设（工单 06）");
@@ -2024,6 +2073,17 @@ public final class AiBrainTest {
                 !mindustryai.schedule.StageGates.adapterSkips(2)
                         && !mindustryai.schedule.StageGates.adapterSkips(19)
                         && !mindustryai.schedule.StageGates.adapterSkips(35));
+        // 工单 10：旧加工阶段 30~34（第二压机/压机煤线2/第二硅熔炉/熔炉沙线2/熔炉煤线2）由基础加工组件接管。
+        check("旧加工阶段 30~34 归基础加工且被 StageGates.adapterSkips 跳过（spec:96 收编旧阶段 32）",
+                mindustryai.schedule.StageGates.isMigratedProcessingStage(30)
+                        && mindustryai.schedule.StageGates.isMigratedProcessingStage(32)
+                        && mindustryai.schedule.StageGates.isMigratedProcessingStage(34)
+                        && mindustryai.schedule.StageGates.adapterSkips(30)
+                        && mindustryai.schedule.StageGates.adapterSkips(32)
+                        && mindustryai.schedule.StageGates.adapterSkips(34));
+        check("29 与 35 不在已迁移加工阶段集合里（边界）",
+                !mindustryai.schedule.StageGates.isMigratedProcessingStage(29)
+                        && !mindustryai.schedule.StageGates.isMigratedProcessingStage(35));
         check("军事阶段（工厂/防御 24 个）不进适配器",
                 !mindustryai.schedule.LegacyStagePlan.isAdapterStage(10)
                         && !mindustryai.schedule.LegacyStagePlan.isAdapterStage(13)
@@ -2052,7 +2112,7 @@ public final class AiBrainTest {
                 adapterStages++;
             }
         }
-        checkInt("适配器阶段数（61 − 24 军事 − 4 分矿）", 33, adapterStages);
+        checkInt("适配器阶段数（61 − 24 军事 − 4 分矿 − 5 加工）", 28, adapterStages);
         check("越界阶段不是适配器阶段",
                 !mindustryai.schedule.LegacyStagePlan.isAdapterStage(-1)
                         && !mindustryai.schedule.LegacyStagePlan.isAdapterStage(
@@ -2067,8 +2127,8 @@ public final class AiBrainTest {
                 mindustryai.schedule.LegacyStagePlan.nextAdapterStage(17) == 19);
         check("从 19 起是 19（扩建核心仍由适配器跑）",
                 mindustryai.schedule.LegacyStagePlan.nextAdapterStage(19) == 19);
-        check("从 29 起跳到 30（跳过 29 第二铅线）",
-                mindustryai.schedule.LegacyStagePlan.nextAdapterStage(29) == 30);
+        check("从 29 起跳到 35（跳过 29 第二铅线之外的 30~34 已迁移加工阶段）",
+                mindustryai.schedule.LegacyStagePlan.nextAdapterStage(29) == 35);
         check("从 60 起返回 STAGE_COUNT（没有可跑阶段）",
                 mindustryai.schedule.LegacyStagePlan.nextAdapterStage(60)
                         == mindustryai.schedule.StageGates.STAGE_COUNT);
@@ -2159,7 +2219,7 @@ public final class AiBrainTest {
         } catch (IllegalArgumentException e) {
             unregistered++;
         }
-        check("33 个适配器阶段的成本全部登记（没有 default 兜底掩盖新阶段）",
+        check("28 个适配器阶段的成本全部登记（没有 default 兜底掩盖新阶段）",
                 unregistered == 0);
         check("未登记阶段直接抛错而不是静默按默认值放行",
                 throwsIllegalArgument(() -> mindustryai.schedule.LegacyStagePlan.stageCostCopper(99)));

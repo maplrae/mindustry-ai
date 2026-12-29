@@ -5,7 +5,8 @@ package mindustryai.schedule;
  *
  * 规格（spec:122 expand 阶段）：未迁移的非军事旧阶段放进最末位的 LegacyStageAdapter
  * （严格受预算和 30 铜底线约束）；旧 24 个军事阶段不进适配器、直接停用；
- * 旧分矿阶段 18/20/28/29 由基础采矿组件接管，适配器跳过（集合见 {@link StageGates}）。
+ * 旧分矿阶段 18/20/28/29 由基础采矿组件接管（工单 08），旧加工阶段 30~34 由基础加工组件接管
+ * （工单 10，spec:96「收编旧阶段 32」），适配器跳过（集合见 {@link StageGates}）。
  *
  * 本类只做纯判定（跳过哪些阶段、下一个可跑阶段、预算是否放行、本轮该不该推进、阶段铜耗估算），
  * 真正的阶段执行（SimpleBrain.runStage）在 ai 包的 LegacyStageAdapter 里。
@@ -28,7 +29,7 @@ public final class LegacyStagePlan {
     private LegacyStagePlan() {
     }
 
-    /** 适配器是否允许跑这个阶段：军事阶段（24 个）与旧分矿阶段（18/20/28/29）都跳过。 */
+    /** 适配器是否允许跑这个阶段：军事阶段（24 个）、已迁移分矿阶段（18/20/28/29）与已迁移加工阶段（30~34）都跳过。 */
     public static boolean isAdapterStage(int stage) {
         if (stage < 0 || stage >= StageGates.STAGE_COUNT) {
             return false;
