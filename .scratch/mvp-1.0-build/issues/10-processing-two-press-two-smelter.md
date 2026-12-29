@@ -4,7 +4,13 @@
 
 **Blocked by:** 08, 09
 
-**Status:** done
+**Status:** partial
+
+> **Status 说明（复盘 10 登记）**：本票的规则、预算与节流机制已实现并有离线测试，
+> 第 2 台硅熔炉在无头局里确实建到了目标台数；但**两项验收未达成**（下方未勾选的两项），
+> 因此不写 `done`。按 `test-ai.ps1` 的 `TICKET STATUS GUARD` 约定：`done` 必须全部验收项勾选。
+> 未达成项的归属：① 供料线/出料线的 30 铜底线 → 票 11（电力扩容）一起收口；
+> ② 压机未达目标台数（无头局 0 台）→ 票 15 经济矩阵 + 票 10 的布局后续。
 
 - [x] 压机与熔炉目标台数按 1→2 规则实现，第 2 台压机放不下时不会无限重试或抢别的组件机会
   - 台数规则抽到纯 Java 的 `schedule/ProcessingTargets`（`AiBrainTest.testProcessingTargets` 15 项）：`secondPressReady(pressCount, smelterBuilt, coreGraphite)` 判 spec:96 的三条数值门槛（首台就位 / 熔炉已建 / 核心石墨 ≥20，边界 19 拒绝、20 放行），`farEnoughFromOldPress(gap)` 判「离旧压机 ≥6 格」（边界 5 拒绝、6 放行；按**新压机自己的格子**量：`SimpleBrain.placeStructureNear(..., minGapTo)` → `farFromExisting`），`secondSmelterReady(smelterCount)` 判熔炉 1→2（首台就位即补第 2 台，已有 2 台不再建第 3 台）。`TARGET=2` 且测试断言 `secondPressReady(2, ...)` / `secondSmelterReady(2)` 都为 false。

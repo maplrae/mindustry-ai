@@ -199,6 +199,62 @@ function Invoke-ComponentStateGuard {
     [Console]::WriteLine("COMPONENT STATE GUARD PASS：组件三态无'队列非空冒充 QUEUED'句式")
 }
 
+# 票面状态守卫（复盘 10）：Status=done 的实施票必须全部验收项勾选。
+# 背景：工单 10 两轮评审后，票面 Status 写 done、但 5 项验收里有 2 项仍是 [ ]
+# （如实标注了"部分完成"，却没改 Status）——仓库约定（01~09 九张票）都是
+# done + 全 [x]，所以"done 且有未勾选项"一定是状态与内容矛盾。
+# 口径：读 .scratch/mvp-1.0-build/issues/*.md，Status 行含 done 且正文有 "- [ ]" 即 FAIL。
+function Invoke-TicketStatusGuard {
+    $bad = @()
+    $issuesDir = Join-Path $root '.scratch\mvp-1.0-build\issues'
+    if(-not (Test-Path $issuesDir)){ return }
+    foreach($f in (Get-ChildItem -Path $issuesDir -Filter *.md -File)){
+        $text = Get-Content -Path $f.FullName -Raw -Encoding UTF8
+        if($text -notmatch '(?m)^\*\*Status:\*\*\s*done\s*$'){ continue }
+        $unchecked = @([regex]::Matches($text, '(?m)^- \[ \].*$'))
+        if($unchecked.Count -gt 0){
+            $titles = @($unchecked | ForEach-Object { ($_.Value -replace '^- \[ \]\s*', '') -replace '\s*（.*$', '' })
+            $bad += "$($f.Name)：Status=done 但有 $($unchecked.Count) 项未勾选（$($titles -join '、')）"
+        }
+    }
+    if($bad.Count -gt 0){
+        [Console]::WriteLine("TICKET STATUS GUARD FAIL：以下实施票 Status=done 但验收项未全部勾选：")
+        $bad | ForEach-Object { [Console]::WriteLine("  $_") }
+        exit 1
+    }
+    [Console]::WriteLine("TICKET STATUS GUARD PASS：done 的实施票验收项全部勾选")
+}
+
+# 未使用 import 守卫（复盘 10）：javac 不报未使用 import，评审在工单 10 里连抓两次
+# （新增的 arc.util.Log、以及删掉 heldCopper 后遗留的 mindustry.content.Items）。
+# 口径：形如 `import a.b.C;` 的单类 import，去掉 import 行后的正文里没有 `\bC\b` 即 FAIL。
+# 排除：静态/通配 import、注解参数里以 @ 开头且同名的情况由 \b 词界自然处理。
+function Invoke-UnusedImportGuard {
+    $bad = @()
+    $srcDir = Join-Path $root 'src'
+    if(-not (Test-Path $srcDir)){ return }
+    foreach($f in (Get-ChildItem -Path $srcDir -Filter *.java -File -Recurse)){
+        $lines = Get-Content -Path $f.FullName -Encoding UTF8
+        $body = (($lines | Where-Object { $_ -notmatch '^\s*import\s' }) -join "`n")
+        for($i = 0; $i -lt $lines.Count; $i++){
+            $line = $lines[$i]
+            if($line -notmatch '^\s*import\s+(static\s+)?([\w\.]+)\.(\w+)\s*;'){ continue }
+            $name = $Matches[3]
+            if($name -eq '*'){ continue }
+            # 词界匹配：\bName\b 不会把 fooBar 误判成 Foo。
+            if($body -notmatch "\b$([regex]::Escape($name))\b"){
+                $bad += "$($f.Name):$($i + 1) 未使用的 import：$($line.Trim())"
+            }
+        }
+    }
+    if($bad.Count -gt 0){
+        [Console]::WriteLine("UNUSED IMPORT GUARD FAIL：以下 import 在正文中未被使用：")
+        $bad | ForEach-Object { [Console]::WriteLine("  $_") }
+        exit 1
+    }
+    [Console]::WriteLine("UNUSED IMPORT GUARD PASS：src/ 无未使用 import")
+}
+
 # 每次用独立输出目录，避免清理旧目录失败（沙箱/文件占用）导致测试跑不起来。
 $outputDir = Join-Path $root ("build\ai-test-" + $PID)
 if(Test-Path $outputDir){
@@ -209,6 +265,8 @@ Invoke-FairGuard
 Invoke-PsParseGuard
 Invoke-SchedulePublicGuard
 Invoke-ComponentStateGuard
+Invoke-TicketStatusGuard
+Invoke-UnusedImportGuard
 
 $sources = @(Get-ChildItem -Path (Join-Path $root 'src\mindustryai\brain') -Filter *.java |
     ForEach-Object { $_.FullName })

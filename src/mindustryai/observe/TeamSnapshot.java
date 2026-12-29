@@ -1,7 +1,6 @@
 package mindustryai.observe;
 
 import arc.util.Nullable;
-import mindustry.Vars;
 import mindustry.game.Team;
 import mindustry.type.Item;
 import mindustry.world.blocks.storage.CoreBlock.CoreBuild;

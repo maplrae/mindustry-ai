@@ -105,6 +105,25 @@ try {
     Check '汇总：缺失日志不抛异常且计数归零' ($s2.TotalWarnings -eq 0 -and $s2.ViolationTotal -eq 0 -and -not $s2.DeadlockOk)
     $s3 = Get-EconLogSummary -LogPath $log1
     Check '汇总：只有 done 行的日志没有告警/违规' ($s3.TotalWarnings -eq 0 -and $s3.ViolationTotal -eq 0)
+
+    # 8. 复盘 10：presses/smelters 从 structs 快照行取数（加工链是否真的建起来了）。
+    # 背景：工单 10 把压机从 1 台变 0 台，Passage 冒烟完全无感——因为 structs 行没被解析。
+    $log7 = Join-Path $tmp 'structs.log'
+    Set-Content -Path $log7 -Encoding UTF8 -Value @(
+        "[12-29-2026 09:00:00] [I] [aimining]   structs -",
+        "[12-29-2026 09:01:00] [I] [aimining]   structs graphite-press@116,80r0[coal=1] en=1 ef=1.00 silicon-smelter@105,86r0[sand=1,coal=3] en=1 ef=1.00",
+        "[12-29-2026 09:02:00] [I] [aimining]   structs graphite-press@116,80r0[coal=1] en=1 ef=1.00 silicon-smelter@105,86r0[] en=1 silicon-smelter@104,89r0[] en=1",
+        "[12-29-2026 09:02:01] [I] [aimining] final t=600s tick=36000 core cu=1 pb=2 coal=3 sand=4 silicon=5 graphite=0 rate cu=0/s"
+    )
+    $s4 = Get-EconLogSummary -LogPath $log7
+    Check '汇总：presses/smelters 取最后一个 structs 行（1 台压机 + 2 台熔炉）' ($s4.Presses -eq 1 -and $s4.Smelters -eq 2)
+    $log8 = Join-Path $tmp 'structs-none.log'
+    Set-Content -Path $log8 -Encoding UTF8 -Value @(
+        "[12-29-2026 09:00:00] [I] [aimining]   structs -",
+        "[12-29-2026 09:02:01] [I] [aimining] final t=600s tick=36000 core cu=1 pb=2 coal=3 sand=4 silicon=5 graphite=0 rate cu=0/s"
+    )
+    $s5 = Get-EconLogSummary -LogPath $log8
+    Check '汇总：structs - 时 presses/smelters 为 0（不把 - 误当建筑）' ($s5.Presses -eq 0 -and $s5.Smelters -eq 0)
 } finally {
     Remove-Item $tmp -Recurse -Force -ErrorAction SilentlyContinue
 }

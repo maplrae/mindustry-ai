@@ -52,6 +52,14 @@ $finalClean = $ansi.Replace($finalLine, '')
 $deadlockLine = ($lines | Where-Object { $ansi.Replace($_, '') -match 'deadlock ok=' } | Select-Object -Last 1)
 $deadlockClean = $ansi.Replace($deadlockLine, '')
 
+# 关键建筑快照：structs 行（ServerMiningTest 每采样打一次；`structs -` = 没有任何关键建筑）。
+# 复盘 10：压机/熔炉台数此前完全没进冒烟判定——工单 10 把压机从 1 台变 0 台它照样 PASS。
+$structClean = ($lines | ForEach-Object { $ansi.Replace($_, '') } |
+    Where-Object { $_ -match '\]\s+structs\s+' } | Select-Object -Last 1)
+if ($null -eq $structClean) { $structClean = '' }
+$presses = ([regex]::Matches($structClean, 'graphite-press@')).Count
+$smelters = ([regex]::Matches($structClean, 'silicon-smelter@')).Count
+
 function Get-Field([string]$text, [string]$name) {
     # $name 形如 'mech='（已含等号），不再拼接第二个 '='。
     $m = [regex]::Match($text, ([regex]::Escape($name) + '(-?\d+)'))
@@ -67,6 +75,8 @@ $actual = [ordered]@{
  sandDrills   = (Get-Field $finalClean 'sand=')
  belts        = (Get-Field $finalClean 'belts=')
  plansAtEnd   = (Get-Field $finalClean 'plans=')
+ presses     = $presses
+ smelters    = $smelters
 }
 
 # 从 final 行抽取 drills 括号内的四矿口径（mech= 可能混入别处；括号内是 DrillBuild dominantItem 计数）
@@ -105,6 +115,17 @@ if ($UpdateBaseline) {
 # —— 逐项判定：低于基线 - 容差 = FAIL；高于基线 = 放行（多建不算回归）——
 $failed = @()
 foreach ($key in @('mechDrills','cuDrills','pbDrills','coalDrills','sandDrills','belts')) {
+    $b = [int]$baseline.$key
+    $a = [int]$actual.$key
+    if ($a -lt ($b - $Tolerance)) {
+        $failed += "$key 基线 $b 实际 $a（低于基线 -$Tolerance 容差）"
+    } else {
+        Write-Host ("  [PASS] {0,-11} 基线 {1,3} 实际 {2,3}" -f $key, $b, $a)
+    }
+}
+# 压机/熔炉台数（复盘 10）：只做下界（低于基线 - 容差 = 回归）。
+# Passage 600 秒的基线是 0（加工链还没启动）；加工相关的门槛在票 15 的矩阵里。
+foreach ($key in @('presses','smelters')) {
     $b = [int]$baseline.$key
     $a = [int]$actual.$key
     if ($a -lt ($b - $Tolerance)) {

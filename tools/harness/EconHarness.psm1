@@ -206,6 +206,8 @@ function Get-EconLogSummary {
     $deadlockOk = $false
     $finalLine = ''
     $finalResources = ''
+    $presses = 0
+    $smelters = 0
 
     if (-not ($LogPath -and (Test-Path $LogPath))) {
         return [pscustomobject]@{
@@ -221,6 +223,8 @@ function Get-EconLogSummary {
             DeadlockLine = ''
             FinalLine = ''
             FinalResources = ''
+            Presses = 0
+            Smelters = 0
         }
     }
 
@@ -256,6 +260,13 @@ function Get-EconLogSummary {
             $finalLine = $line.Trim()
             $finalResources = $Matches[1].Trim()
         }
+        # 关键建筑快照（structs 行）：压机/熔炉台数是"加工链有没有真的建起来"的证据。
+        # 只在非 "-" 行上数，`structs -` 表示该采样点没有任何关键建筑。
+        if ($line -match '\]\s+structs\s+(.+)') {
+            $structText = $Matches[1]
+            $presses = ([regex]::Matches($structText, 'graphite-press@')).Count
+            $smelters = ([regex]::Matches($structText, 'silicon-smelter@')).Count
+        }
     }
 
     return [pscustomobject]@{
@@ -271,6 +282,8 @@ function Get-EconLogSummary {
         DeadlockLine    = $deadlockLine
         FinalLine       = $finalLine
         FinalResources  = $finalResources
+        Presses         = $presses
+        Smelters        = $smelters
     }
 }
 

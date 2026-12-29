@@ -1,6 +1,5 @@
 package mindustryai.ai;
 
-import mindustry.content.Items;
 import mindustry.game.Team;
 import mindustry.world.blocks.storage.CoreBlock.CoreBuild;
 import mindustryai.ModSettings;
