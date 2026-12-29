@@ -77,8 +77,7 @@
   - **被闸门挡下的组件不计入本轮成果**：管线以 `BUSY` 收尾（spec:104"焦点批次仍在施工"），不会清 `stuckTicks`、也不会走维护兜底。
 - **QUEUED 的判定口径**：组件只看**自己本轮新排的计划数**（对比进入 update 前后的队列长度），不能用"队列非空"冒充——队列里的计划可能是别的组件排的，冒充会让管线在本组件提前收工、后面的组件永远轮不到。
 - **基础采矿组件**（`ai/MiningComponent`）：按 `miningNeed` 缺口逐级放宽 30→60→90→130 格选点；远端矿复用同一套 `DrillSites`/`MiningField` 评分、`joinBelt` 并线、`affordableLine` 预算与回本判断——**无远矿特设双轨**（旧 `SimpleBrain.mineDistant` 已删除，其唯一调用点阶段 18 自票 07 起被适配器跳过）。
-- **预算口径**：基础采矿是收入来源，spec:109 的 30 铜底线**不**强制约束它（只要求整条线一次买得起——不能铺一半没钱、线接不通）。**已知差距（票 08 登记，票 10/11 处理）**：加工/电力/窑炉组件仍用 `SimpleBrain.canAfford`（无 30 底线、无 heldCu 扣减）；`CopperBudget` 的底线与 heldCu 口径目前只有旧阶段适配器（`LegacyStagePlan.budgetAllows`）在用。spec:106 的"紧急组件插队"在生产里也未接线（组件恒传 `urgent=false`，等防御/工厂组件接入）。
-- **工单 10 进展**：基础加工组件的压机/熔炉放置批次已接 `CopperBudget`（`CORE_CHAIN` 档：本批铜耗 + heldCu 后核心仍须 ≥30 铜，铜在涨可 3/4 放宽）；电力/窑炉组件仍是 `canAfford`，留给票 11/13。注意供料线（`feedStructure`）与出料线（`connectStructureBox`）**未**过 30 铜底线——它们只花几铜，卡住会让工厂空转，等票 11 一起收口。
+- **预算口径**：基础采矿是收入来源，spec:109 的 30 铜底线**不**强制约束它（只要求整条线一次买得起——不能铺一半没钱、线接不通）。`CopperBudget` 的底线 + heldCu 口径的现行覆盖面：**基础加工（工单 10：压机/熔炉的放置批次，`CORE_CHAIN` 档，铜在涨可 3/4 放宽）** 与旧阶段适配器（`LegacyStagePlan.budgetAllows`）；**电力/窑炉组件仍用 `SimpleBrain.canAfford`**（留给票 11/13），且供料线（`feedStructure`/`branchFromBelt`）与出料线（`connectStructureBox`）**不**过 30 铜底线——它们只花几铜，卡住会让工厂空转。spec:106 的"紧急组件插队"在生产里也仍未接线（组件恒传 `urgent=false`，等防御/工厂组件接入）。
 - **已知问题（票 08 未修，基线同样存在）**：Passage 种子 42 上煤/沙钻机在 130 格内有矿但连续多轮放不下（"附近无可达矿"告警）；四矿齐备要到约 24 游戏分钟（10 分钟时 sand=0，spec:137 的"第 10 分钟四矿齐备"门槛属票 15 验收矩阵，非票 08 范围）；`ORE_STARVED sand` 死锁违规在基线同样出现（属票 15 一票否决矩阵）。钻机升级（气动）仍由 `SimpleBrain.maybeUpgradeDrills` 驱动（未归入组件，票 08 范围内保留现状）。
 
 ## 出料接通与失败退避（工单 09）
@@ -97,7 +96,7 @@
 - **熔炉 1→2**（收编旧阶段 32）：`secondSmelterReady(smelterCount)` 首台就位即补第 2 台；旧加工阶段 30~34 已由 `StageGates.isMigratedProcessingStage` 标为已迁移，适配器跳过（适配器覆盖 33 → 28 个阶段）。
 - **放不下时的节流**：`ProcessingTargets.coolingDown/advanceStall`——连续 20 轮放置失败后冷却 20 轮再试（不是无限重试，也不是从此不试）。旧实现是「一旦累到 20 就永久停手」（复位只在建造成功时），Maze 实测第二台因此再也没出现。
 - **预算**：压机/熔炉的放置批次走 `CopperBudget.check(CORE_CHAIN, 本批铜耗 + 8 铜供线粗估, 铜, heldCu, copperGrowing)`（30 底线 + 铜在涨 3/4 放宽）；供给与出料连接仍由退避/限频控制，不受 30 底线约束。
-- **无头观测（如实登记）**：Maze seed 42 / 1800 游戏秒（`...\mindustry-ai-harness-Maze-e1ca3b82\server.log`）：**2 台硅熔炉**（`(105,86)` 与 `(104,89)`，各带 1 个电力节点）已建到目标台数；压机 1 台 `(116,80)`；`ROUTE_STORM=0`、`DEADLOCK-VIOLATION=0`、`deadlock ok=true`、核心 `silicon=5`、`graphite=0`、4 条布线失败告警（第 2 台熔炉出料几何无解，按票 09 退避不刷屏）。**压机未到 2 台**：spec:96 要求核心石墨 ≥20，而 Maze 压机出料被既有线路围死、核心石墨恒为 0（票 09 已登记的几何限制，属票 15 矩阵）。Passage/Fork/Fortress 30 分钟局里加工组件仍被 `MiningComponent.satisfied` 挡在门外（票 08 已知基线：四矿钻机数量长期不满足），压机/熔炉 0 台。
+- **无头观测（如实登记）**：Maze seed 42 / 1800 游戏秒（`...\mindustry-ai-harness-Maze-e1ca3b82\server.log`）：**2 台硅熔炉**（`(105,86)` 与 `(104,89)`，各带 1 个电力节点）已建到 spec:96 的目标台数；**压机 0 台**（该局无 `规划 graphite-press`，终局 dump 亦无 `graphite-press`）；`ROUTE_STORM=0`、`DEADLOCK-VIOLATION=0`、`deadlock ok=true`、核心 `silicon=5`、`graphite=0`、4 条布线失败告警（第 2 台熔炉出料几何无解，按票 09 退避不刷屏）。**压机 0 台的原因（本票引入的行为变化）**：30 铜底线把首台压机的门槛从旧 `canAfford(90)`（3/4 放宽=67.5）抬到 `75 + 8 供线估 + 30 底线 = 113`（涨铜 3/4 放宽=93）；本局核心铜峰值 78，始终不够。另 spec:96 第 2 台还要核心石墨 ≥20，而 Maze 压机出料被既有线路围死、石墨恒为 0（票 09 已登记的几何限制，属票 15 矩阵）。Passage/Fork/Fortress 30 分钟局里加工组件仍被 `MiningComponent.satisfied` 挡在门外（票 08 已知基线：四矿钻机数量长期不满足），压机/熔炉 0 台。
 - **踩坑记录（复盘实测）**：`secondPressStall`/`secondSmelterStall` 最初在「预算不足」的轮次也自增，导致 Maze 的铜够了却正好卡在 20 轮冷却期、第 2 台熔炉 1800 秒内从未出现；改成只在「预算已过但落位失败」时计数后，同局立即出现第 2 台熔炉。
 - **Maze 无头复现**（seed 42 / 1800 游戏秒 @8x）：硅熔炉 14 格出料线只铺一次；压机 (116,80) 输出被钻机/既有线围死时只在退避节点打 4 条 `布线失败：没有可行路线`（约 210 游戏秒内，30→60→120 秒间隔），`ROUTE_STORM=0`、`DEADLOCK-VIOLATION=0`、`deadlock ok=true`；旧版同窗口的 40 条 `[W] 布线失败` 与 15 条 ROUTE_STORM 违规不再出现（数字口径见 `Get-EconLogSummary`）。已知限制：压机仍无法恢复出料（被围死后几何无解，属票 10 的布局优化范围），本票验收口径是"恢复或稳定退避"。
 

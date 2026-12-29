@@ -1,6 +1,5 @@
 package mindustryai.ai;
 
-import arc.util.Log;
 import mindustry.Vars;
 import mindustry.content.Blocks;
 import mindustry.content.Items;
@@ -25,7 +24,8 @@ import mindustryai.schedule.ProcessingTargets;
  * 台数规则（spec:96，判定在纯 Java 的 {@link ProcessingTargets}）：
  * - 压机目标 1→2：第 2 台门槛 = 首台就位 + 熔炉已建 + 核心石墨 ≥20 + 离旧压机 ≥6 格；
  * - 熔炉目标 1→2（收编旧阶段 30–34）：首台就位即补第 2 台；
- * - 目标台数连续 20 轮放不下就停手（不无限重试，也不抢后面组件的预算）。
+ * - 目标台数连续 20 轮放不下就冷却 20 轮再试（不无限重试，也不永久停手；判定在
+ *   {@link ProcessingTargets#coolingDown}）。
  *
  * 预算（spec:109/110）：非基础采矿组件的每批新计划必须过 {@link CopperBudget} 的
  * 30 铜底线（CORE_CHAIN 档，铜在涨可 3/4 放宽）：扣掉本批铜耗与 heldCu 后核心仍须 ≥30 铜。
@@ -40,13 +40,17 @@ public final class ProcessingComponent implements EconomyComponent {
     private static final int BELT_GAP = 5;
     /** 熔炉要的两种料（沙、煤）两条矿线之间最多隔几格，才算“交汇处”。 */
     private static final int PAIR_GAP = 12;
-    /** 压机预算：75 铜（官方造价）+ 15 供线余量、30 铅（官方造价）。 */
-    private static final int PRESS_BUDGET_COPPER = 90;
+    /** 压机官方造价（`.tools/.../Blocks.java`：75 铜 + 30 铅）。 */
+    private static final int PRESS_COST_COPPER = 75;
     private static final int PRESS_BUDGET_LEAD = 30;
-    /** 熔炉预算：30 铜（官方造价）+ 15 供线余量、25 铅（官方造价）。 */
-    private static final int SMELTER_BUDGET_COPPER = 45;
+    /** 熔炉官方造价（30 铜 + 25 铅）。 */
+    private static final int SMELTER_COST_COPPER = 30;
     private static final int SMELTER_BUDGET_LEAD = 25;
-    /** 一条供料/出料支线的粗估铜耗（传送带 1 铜/格 + 路由器 3 铜，按短支线估 8）。 */
+    /**
+     * 供线粗估（spec:108「军工建筑预算按官方成本加供线预估铜统一核算」）：
+     * 进料短支线（传送带 1 铜/格 + 路由器 3 铜）+ 一条出料线，按 8 铜估。
+     * **只加一次**——建筑造价常量里不再另含供线余量（否则会双计）。
+     */
     private static final int LINK_ESTIMATE_COPPER = 8;
     /** 缺煤、附近矿线连续这么多轮分不出来时，才允许另开一条煤线。 */
     private static final int COAL_FALLBACK_ROUNDS = 20;
@@ -124,7 +128,7 @@ public final class ProcessingComponent implements EconomyComponent {
         }
 
         // 第 2 台压机：spec:96 的数值门槛（首台就位、熔炉已建、核心石墨 ≥20）走 ProcessingTargets，
-        // 位置门槛「离旧压机 ≥6 格」在候选循环里用 laneFarFromExistingPress 判。
+        // 位置门槛「离旧压机 ≥6 格」按**新压机自己的格子**判（placeStructureNear 的 minGapTo）。
         boolean buildSecondPress = pressCount >= 1
                 && ProcessingTargets.secondPressReady(pressCount,
                 SimpleBrain.structureBox(team, Blocks.siliconSmelter) != null,
@@ -134,17 +138,13 @@ public final class ProcessingComponent implements EconomyComponent {
             if(buildSecondPress){
                 pressCoalStall = 0;
             }
-            if(pressCountBudget(team, PRESS_BUDGET_COPPER, PRESS_BUDGET_LEAD)){
+            if(pressCountBudget(team, PRESS_COST_COPPER, PRESS_BUDGET_LEAD, pressCount == 0)){
                 boolean placed = false;
                 for(SimpleBrain.Box lane : SimpleBrain.lanesNearCore(team, Items.coal, coreBox,
                         0, LANE_RANGE, 12)){
-                    // 第 2 台压机别和第 1 台挤在同一段煤线上：候选参考点离已有压机太近就跳过，
-                    // 否则两台压机上下叠放互相抢同一口煤，双双卡在 coal=1。
-                    if(buildSecondPress && !laneFarFromExistingPress(team, lane)){
-                        continue;
-                    }
                     if(SimpleBrain.placeStructureNear(team, lane, coreBox, Blocks.graphitePress,
-                            CORE_GAP, 1, BELT_GAP, true, Items.coal)){
+                            CORE_GAP, 1, BELT_GAP, true, Items.coal,
+                            buildSecondPress ? Blocks.graphitePress : null)){
                         placed = true;
                         break;
                     }
@@ -167,7 +167,7 @@ public final class ProcessingComponent implements EconomyComponent {
         int smelterCount = SimpleBrain.countStructures(team, Blocks.siliconSmelter);
         if(smelterCount == 0){
             smelterCoalStall = 0;
-            if(!smelterBudget(team)){
+            if(!smelterBudget(team, true)){
                 return BuildState.IDLE;
             }
             if(SimpleBrain.placePoweredStructure(team, Blocks.siliconSmelter, coreBox,
@@ -181,7 +181,7 @@ public final class ProcessingComponent implements EconomyComponent {
         if(ProcessingTargets.secondSmelterReady(smelterCount)
                 && !ProcessingTargets.coolingDown(secondSmelterStall, TARGET_STALL_ROUNDS,
                 TARGET_RETRY_ROUNDS)){
-            if(!smelterBudget(team)){
+            if(!smelterBudget(team, false)){
                 // 预算不足不算「放不下」：钱够了自然会试，别把 stall 计数耗在等钱的轮次上。
             }else if(SimpleBrain.placePoweredStructure(team, Blocks.siliconSmelter, coreBox,
                     CORE_GAP, Items.sand, Items.coal)){
@@ -221,52 +221,36 @@ public final class ProcessingComponent implements EconomyComponent {
         return BuildState.IDLE;
     }
 
-    /** 压机这一批的预算检查（含铜、铅与 30 铜底线）。 */
-    private static boolean pressCountBudget(Team team, int copperBudget, int leadBudget) {
-        return SimpleBrain.canAfford(team, copperBudget)
-                && SimpleBrain.coreStock(team, Items.lead) >= leadBudget
-                && budgetAllows(team, copperBudget + LINK_ESTIMATE_COPPER);
-    }
-
-    /** 熔炉这一批的预算检查（含铜、铅与 30 铜底线）。 */
-    private static boolean smelterBudget(Team team) {
-        return SimpleBrain.canAfford(team, SMELTER_BUDGET_COPPER)
-                && SimpleBrain.coreStock(team, Items.lead) >= SMELTER_BUDGET_LEAD
-                && budgetAllows(team, SMELTER_BUDGET_COPPER + LINK_ESTIMATE_COPPER);
-    }
-
     /**
-     * 本批新计划的 30 铜底线检查（spec:109/110，纯 Java {@link CopperBudget}）。
+     * 这一批压机/熔炉的预算（spec:108/109/110，纯 Java {@link CopperBudget}）。
      *
-     * 基础加工属 CORE_CHAIN 档：铜在涨时成本可放宽到 3/4；扣掉本批铜耗与
-     * heldCu（核心外建筑里积压的铜）后，核心预期剩余必须 ≥30 铜。
+     * 基础加工属 CORE_CHAIN 档：**首台**（核心链首台）在铜在涨时成本可放宽到 3/4，
+     * 第 2 台起为扩建、不再享受放宽（spec:110 的放宽只写「首台核心链」）。
+     * 扣掉本批铜耗（建筑 + 8 铜供线粗估）与 heldCu 后，核心预期剩余必须 ≥30 铜。
      *
-     * @param batchCopper 本批铜耗（建筑成本 + 供线粗估）
+     * @param firstOfKind true = 该建筑的首台（允许 3/4 放宽）；false = 第 2 台及以后
      */
-    private static boolean budgetAllows(Team team, int batchCopper) {
+    private static boolean spendAllowed(Team team, int buildingCopper, boolean firstOfKind) {
         if(Vars.state.rules.infiniteResources || team.rules().infiniteResources){
             return true;
         }
-        int held = 0;
-        for(mindustry.gen.Building building : team.data().buildings){
-            if(building.items != null && !(building instanceof CoreBuild)){
-                held += building.items.get(Items.copper);
-            }
-        }
-        return CopperBudget.check(CopperBudget.Tier.CORE_CHAIN, batchCopper,
-                SimpleBrain.coreCopper(team), held, SimpleBrain.copperGrowing(team), false) == null;
+        int batch = buildingCopper + LINK_ESTIMATE_COPPER;
+        boolean relaxed = firstOfKind && SimpleBrain.copperGrowing(team);
+        return CopperBudget.check(CopperBudget.Tier.CORE_CHAIN, batch,
+                SimpleBrain.coreCopper(team), SimpleBrain.heldCopper(team), relaxed, false) == null;
     }
 
-    /** 这条煤线参考格离所有已有压机都至少隔 6 格（spec:96「离旧压机 ≥6 格」）。 */
-    private static boolean laneFarFromExistingPress(Team team, SimpleBrain.Box lane) {
-        for(SimpleBrain.Box p : SimpleBrain.structureBoxes(team, mindustry.content.Blocks.graphitePress)){
-            int dx = Math.max(p.x0() - lane.x0(), lane.x0() - p.x1());
-            int dy = Math.max(p.y0() - lane.y0(), lane.y0() - p.y1());
-            if(!ProcessingTargets.farEnoughFromOldPress(Math.max(dx, dy))){
-                return false;
-            }
-        }
-        return true;
+    /** 压机这一批的预算检查（含铜、铅与 30 铜底线；lead 不参与放宽）。 */
+    private static boolean pressCountBudget(Team team, int copperBudget, int leadBudget,
+                                            boolean firstOfKind) {
+        return SimpleBrain.coreStock(team, Items.lead) >= leadBudget
+                && spendAllowed(team, copperBudget, firstOfKind);
+    }
+
+    /** 熔炉这一批的预算检查（含铜、铅与 30 铜底线；lead 不参与放宽）。 */
+    private static boolean smelterBudget(Team team, boolean firstOfKind) {
+        return SimpleBrain.coreStock(team, Items.lead) >= SMELTER_BUDGET_LEAD
+                && spendAllowed(team, SMELTER_COST_COPPER, firstOfKind);
     }
 
 }

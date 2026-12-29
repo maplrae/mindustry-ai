@@ -12,9 +12,10 @@ import mindustryai.schedule.StageGates;
 /**
  * 工单 07：旧 61 阶段表适配器（expand 阶段临时组件，Contract 阶段随阶段表一起删除）。
  *
- * 职责：把还没迁移的**非军事**旧阶段（61 个里 33 个）包成最末位组件，只有当新组件管线
+ * 职责：把还没迁移的**非军事**旧阶段（61 个里 28 个）包成最末位组件，只有当新组件管线
  * （{@link EconomyModules} 的挖矿/加工/发电/窑炉，票 08+ 还会加更多）本轮全部 IDLE 时才有机会推进；
- * 跳过旧分矿阶段 18/20/28/29（基础采矿组件接管）与 24 个军事阶段（票 16-18 的新组件接管）。
+ * 跳过旧分矿阶段 18/20/28/29（基础采矿组件接管，工单 08）、旧加工阶段 30~34（基础加工组件接管，
+ * 工单 10，spec:96「收编旧阶段 32」）与 24 个军事阶段（票 16-18 的新组件接管）。
  *
  * 约束（spec:122）：
  * - 严格预算：每阶段推进前用 {@link LegacyStagePlan#budgetAllows} 校验（含 30 铜底线，
@@ -61,7 +62,7 @@ public final class LegacyStageAdapter implements EconomyComponent {
     public BuildState update(Team team, CoreBuild core) {
         int stage = SimpleBrain.legacyStage();
 
-        // 军事阶段/18/20/28/29/被组件开关关掉的阶段：直接跳过（不执行、不耗预算）。
+        // 军事阶段/18/20/28/29/30~34/被组件开关关掉的阶段：直接跳过（不执行、不耗预算）。
         int next = LegacyStagePlan.nextRunnableStage(stage, ModSettings::buildComponentEnabled);
         if(next < StageGates.STAGE_COUNT && next != stage){
             SimpleBrain.setLegacyStage(next);
@@ -80,7 +81,7 @@ public final class LegacyStageAdapter implements EconomyComponent {
 
         // 严格预算：本阶段预估铜耗 + 30 底线（不享受"铜在涨放宽 3/4"）。
         boolean budgetOk = LegacyStagePlan.budgetAllows(LegacyStagePlan.stageCostCopper(stage),
-                SimpleBrain.coreCopper(team), heldCopper(team));
+                SimpleBrain.coreCopper(team), SimpleBrain.heldCopper(team));
 
         // 真实判据（纯 Java，可离线测试）：管线忙 / 无阶段可跑 / 预算不足 / 放行。
         LegacyStagePlan.Outcome outcome = LegacyStagePlan.decide(
@@ -143,23 +144,6 @@ public final class LegacyStageAdapter implements EconomyComponent {
         // 本轮没有排上任何计划（阶段在等自己的工地完工）：按契约返回 IDLE 让位。
         // "队列非空"不能冒充 QUEUED——那会让管线误判"本轮有推进"并清空 stuckTicks。
         return BuildState.IDLE;
-    }
-
-    /**
-     * heldCu 近似口径：核心以外建筑（钻机/带子/工厂）里积压的铜。
-     *
-     * 与无头报告 `ServerMiningTest` 的 heldCu 同口径（已知近似，见 docs/headless-harness.md）；
-     * spec:109 字面是"工程单位已领未用"，建筑内积压是它在 Java 侧唯一能量到的等价量，
-     * 比"不扣"更保守（不会把已占用的铜重复算成可用预算）。
-     */
-    private static int heldCopper(Team team) {
-        int held = 0;
-        for(mindustry.gen.Building building : team.data().buildings){
-            if(building.items != null && !(building instanceof CoreBuild)){
-                held += building.items.get(Items.copper);
-            }
-        }
-        return held;
     }
 
     /** 适配器日志：保留旧 JSONL 事件（stage-done/stage-skip）+ 新 [aimining] legacy-stage 标签。 */

@@ -14,9 +14,9 @@
   - **收编旧阶段 32**：`StageGates.isMigratedProcessingStage`（30~34：第二压机/压机煤线2/第二硅熔炉/熔炉沙线2/熔炉煤线2）并入 `adapterSkips`，适配器覆盖阶段数 33 → 28（测试 `适配器阶段数（61 − 24 军事 − 4 分矿 − 5 加工）` 断言 28）；`nextAdapterStage(29)` 相应从 30 变成 35。`LegacyStagePlan` 的 javadoc 与 `docs/headless-harness.md` 跳过集合说明已同步。
 - [x] 煤/沙供料线具备末端保护、路由器安全与供料抢料防护（保留现有正确行为）
   - 这四项（`beltTerminusFeedingFactory`、`routerSafeNextTo`/`nearRouter`、`branchHubFeedsOnlyTarget`/`routerExitLeadsToThief`、`existingFeedHits` 按物品判）均未改动，只保留调用点；`COAL_FALLBACK_ROUNDS=20` 的煤线兜底照旧。
-- [x] 出料回路与供料线都受焦点批次和 30 铜底线约束
-  - 焦点批次：组件仍走 `EconomyModules` 的 `FocusBatch.mayQueue` 闸门（未新开旁路），组件内部只比对本轮自己新排的计划数（`before/after` 快照，不冒充 QUEUED）。
-  - 30 铜底线：压机/熔炉的**放置批次**接 `CopperBudget.check(CORE_CHAIN, 本批铜耗 + 8 铜供线粗估, 核心铜, heldCu, copperGrowing)`（扣 heldCu 后核心仍须 ≥30 铜，铜在涨可 3/4 放宽）。**已知未接**：供料线（`feedStructure`/`branchFromBelt`）与出料线（`connectStructureBox`）本身仍不过 30 底线——它们只花几铜，卡住会让工厂空转；留给票 11 与电力一起收口（已在 `docs/headless-harness.md` 登记）。
-- [x] 无头经济单局可观察到压机/熔炉达目标台数且产物回核心；`test-ai.ps1` 全绿
-  - **实测（Maze seed 42 / 1800 游戏秒 @8x，`...\mindustry-ai-harness-Maze-e1ca3b82\server.log`）**：修复 stall 缺陷后观察到 **2 台硅熔炉**（规划 `(105,86)` 与 `(104,89)`，各带 1 个电力节点）；压机 1 台 `(116,80)`；核心 `silicon=5`、`graphite=0`；`ROUTE_STORM=0`、`DEADLOCK-VIOLATION=0`、`deadlock ok=true`、`净告警 4 条布线失败`（第 2 台熔炉出料几何无解，按票 09 退避 30→60→120 秒，不刷屏）。**压机未达 2 台**：spec:96 要求核心石墨 ≥20，而 Maze 压机出料被既有线路围死、石墨始终为 0（票 09 已登记该几何限制，属票 15 矩阵范围）；**熔炉 2 台已达目标**。
+- [ ] 出料回路与供料线都受焦点批次和 30 铜底线约束（**部分完成**：放置批次已接，出料/供料线本身未接）
+  - 焦点批次：**满足**。组件仍走 `EconomyModules` 的 `FocusBatch.mayQueue` 闸门（未新开旁路），组件内部只比对本轮自己新排的计划数（`before/after` 快照，不冒充 QUEUED）。
+  - 30 铜底线：**仅压机/熔炉的放置批次**接 `CopperBudget.check(CORE_CHAIN, 建筑造价 + 8 铜供线粗估, 核心铜, heldCu, copperGrowing)`；扣 heldCu 后核心仍须 ≥30 铜；**3/4 放宽只给首台**（spec:110「首台核心链」；第 2 台起全额满足）。**未接**：供料线（`feedStructure`/`branchFromBelt`）与出料线（`connectStructureBox`）本身不过 30 底线——它们只花几铜（一条 13 格出料线 = 13 铜 + 退避），卡住会让刚建好的工厂空转，与 spec 的意图相悖；留给票 11 与电力一起收口（已在 `docs/headless-harness.md` 登记）。**这一项按评审判定为未完整满足，故不勾选。**
+- [ ] 无头经济单局可观察到压机/熔炉达目标台数且产物回核心；`test-ai.ps1` 全绿（**部分完成**：熔炉 2 台、压机 0 台）
+  - **实测（Maze seed 42 / 1800 游戏秒 @8x，`...\mindustry-ai-harness-Maze-e1ca3b82\server.log`）**：观察到 **2 台硅熔炉**（规划 `(105,86)` 与 `(104,89)`，各带 1 个电力节点）——达到 spec:96 的熔炉目标 2 台；**压机 0 台**（该日志没有 `规划 graphite-press`，终局 dump 亦无 `graphite-press`；此前的 Maze 局在加预算门之前有 1 台 `(116,80)`，但那是票 09 时的证据，不能作为本票的依据）。核心 `silicon=5`、`graphite=0`、`ROUTE_STORM=0`、`DEADLOCK-VIOLATION=0`、`deadlock ok=true`、4 条布线失败告警（第 2 台熔炉出料几何无解，按票 09 退避 30→60→120 秒，不刷屏）。**压机未达 2 台且本局 0 台**：本票新增的 30 铜底线门（首台 90+8 铜 + 30 底线 + heldCu）把 Maze 的压机推迟到了 1800 秒之后——这是**本票引入的行为变化，尚未解决**；另外 spec:96 第 2 台要求核心石墨 ≥20，而 Maze 压机出料被既有线路围死、石墨始终 0（票 09 已登记该几何限制）。
   - `test-ai.ps1` 全量 **519 项**（AiBrain 442 + NN v2 55 + EconHarness 22）全绿；新增分节 `[基础加工台数目标（工单 10）] (15 项)`。`smoke-econ.ps1` PASS（Passage seed 42 / 600s：钻机 10/4/2/4、带 82、plans 0、deadlock ok，基线无回归）。`sim-layout.ps1` 27/27。

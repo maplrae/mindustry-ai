@@ -517,7 +517,7 @@ public final class SimpleBrain {
         // 没有在途计划 → 任何组件可开批；焦点批次剩 ≤6 或完成度 ≥70% → 放行；
         // 否则只有焦点组件自己能继续补齐、紧急组件可插队。
         // LegacyStageAdapter 排在注册表最末位，只有前面组件都 IDLE 时才推进旧阶段，
-        // 并跳过 18/20/28/29 与 24 个军事阶段——新管线与旧阶段表互不双轨抢料。
+        // 并跳过 18/20/28/29、30~34 与 24 个军事阶段——新管线与旧阶段表互不双轨抢料。
         mindustryai.schedule.BuildState pipeline = EconomyModules.update(team, snapshot.core);
         if(pipeline != mindustryai.schedule.BuildState.IDLE || !team.data().plans.isEmpty()){
             stuckTicks = 0;
@@ -3028,6 +3028,24 @@ public final class SimpleBrain {
         return core == null ? 0 : core.items.get(item);
     }
 
+    /**
+     * 核心以外建筑里积压的铜（heldCu 近似口径，spec:109 的「工程单位已领未用」在
+     * Java 侧只能量到这个量）。
+     *
+     * 与无头报告 `ServerMiningTest` 同口径；比「不扣」更保守（不会把已占用的铜
+     * 重复算成可用预算）。LegacyStageAdapter 与 ProcessingComponent 共用这一份，
+     * 避免两处循环各写一遍走样。
+     */
+    static int heldCopper(Team team) {
+        int held = 0;
+        for(Building building : team.data().buildings){
+            if(building.items != null && !(building instanceof CoreBuild)){
+                held += building.items.get(Items.copper);
+            }
+        }
+        return held;
+    }
+
     /** 铜库存采样：每 30 秒记一次，用来判断“铜在涨还是在跌”。 */
     private static final HashMap<Team, CopperSample> copperSamples = new HashMap<>();
 
@@ -3716,6 +3734,19 @@ public final class SimpleBrain {
     static boolean placeStructureNear(Team team, Box reference, Box avoid, Block block,
                                       int avoidGap, int minRadius, int maxRadius,
                                       boolean avoidTransport, @Nullable Item feedItem) {
+        return placeStructureNear(team, reference, avoid, block, avoidGap, minRadius, maxRadius,
+                avoidTransport, feedItem, null);
+    }
+
+    /**
+     * 同 {@link #placeStructureNear}；{@code farFrom} 不为空时，候选位置还必须离该参考
+     * 建筑（或它的同类建筑集合）足够远——工单 10 的「第 2 台压机离旧压机 ≥6 格」按
+     * **新压机自己的格子**判，不是按候选煤线参考格判断。
+     */
+    static boolean placeStructureNear(Team team, Box reference, Box avoid, Block block,
+                                      int avoidGap, int minRadius, int maxRadius,
+                                      boolean avoidTransport, @Nullable Item feedItem,
+                                      @Nullable Block minGapTo) {
         int rx = centerX(reference);
         int ry = centerY(reference);
 
@@ -3735,6 +3766,9 @@ public final class SimpleBrain {
                     }
 
                     Box candidate = box(x, y, block);
+                    if(minGapTo != null && !farFromExisting(team, candidate, minGapTo)){
+                        continue;
+                    }
                     if(within(candidate, avoid, Math.max(0, avoidGap - 1))){
                         continue;
                     }
@@ -3763,6 +3797,18 @@ public final class SimpleBrain {
         }
 
         return false;
+    }
+
+    /** 候选建筑离所有同类的已有（含在建）建筑都至少隔 6 格（工单 10 的压机门槛）。 */
+    private static boolean farFromExisting(Team team, Box candidate, Block sameBlock) {
+        for(Box existing : structureBoxes(team, sameBlock)){
+            int dx = Math.max(existing.x0() - candidate.x1(), candidate.x0() - existing.x1());
+            int dy = Math.max(existing.y0() - candidate.y1(), candidate.y0() - existing.y1());
+            if(!mindustryai.schedule.ProcessingTargets.farEnoughFromOldPress(Math.max(dx, dy))){
+                return false;
+            }
+        }
+        return true;
     }
 
     /** 建筑四周至少有一格能铺传送带的空地（进料口）。 */
