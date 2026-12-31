@@ -15,6 +15,10 @@
   **加工相关的门槛（压机/熔炉达目标台数、产物回核心）在票 15 的矩阵里**（1800 秒 × 5 图）。
   工单 10 实录：加了 30 铜底线门之后 Maze 1800 秒的压机从 1 台变 0 台，而 Passage 600 秒冒烟
   没有感知——这两项就是为了让这种变化至少在数字上可见（`Get-EconLogSummary` 也会报 Presses/Smelters）。
+- **`-Expect`（复盘 10 / #5，显式断言）**：基线只防"变少"（下界），防不了"该变多却没变多"。
+  验收"达到目标台数"这类**上界**目标时，用 `.\smoke-econ.ps1 -Expect "smelters>=2,presses>=1"` 显式声明；
+  语法 `key>=N` / `key<=N` / `key==N`，逗号分隔，字段同基线 JSON（`mechDrills`…`presses`/`smelters`）。
+  未达成的 `expect` 与基线回归同样计 FAIL。
 
 <!-- smoke-econ.ps1 读下面这行 JSON（唯一机器可读行；更新基线用 -UpdateBaseline，它只替换这一行） -->
 

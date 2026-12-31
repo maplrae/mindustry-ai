@@ -255,6 +255,68 @@ function Invoke-UnusedImportGuard {
     [Console]::WriteLine("UNUSED IMPORT GUARD PASS：src/ 无未使用 import")
 }
 
+# 票面证据自检（复盘 10 / #2）：票面引用的日志数字必须能从该日志复算出来。
+# 背景：工单 10 的票面一度从旧日志抄了"压机 1 台"，而票面引用的那份日志其实是 0 台
+# （Spec 轴评审抓到：`Maze-e1ca3b82` 既无 `规划 graphite-press`，dump 里也没有 graphite-press@）。
+# 口径：票面写机器可读的一行
+#   <!-- evidence: log=<harness 目录名后缀> presses=0 smelters=2 route=4 violations=0 deadlock=true -->
+# 守卫读 %TEMP%\mindustry-ai-harness-<log>\server.log，用 Get-EconLogSummary 复算后逐项比对；
+# 字段：presses/smelters/route/branch/other/total/violations/deadlock。
+# 日志已不在（%TEMP% 被清理）→ SKIP 并提示，不判 FAIL（断言的文字仍留在票面里）。
+function Invoke-TicketEvidenceGuard {
+    $bad = @()
+    $skipped = @()
+    $checked = 0
+    $issuesDir = Join-Path $root '.scratch\mvp-1.0-build\issues'
+    if(-not (Test-Path $issuesDir)){ return }
+    Import-Module (Join-Path $root 'tools\harness\EconHarness.psm1') -Force
+    $map = @{ presses = 'Presses'; smelters = 'Smelters'; route = 'RouteWarnings';
+              branch = 'BranchWarnings'; other = 'OtherWarnings'; total = 'TotalWarnings';
+              violations = 'ViolationTotal'; deadlock = 'DeadlockOk' }
+    foreach($f in (Get-ChildItem -Path $issuesDir -Filter *.md -File)){
+        foreach($line in (Get-Content -Path $f.FullName -Encoding UTF8)){
+            if($line -notmatch '<!--\s*evidence:\s*(.+?)\s*-->'){ continue }
+            $pairs = @{}
+            foreach($m in [regex]::Matches($Matches[1], '(\w+)=([^\s]+)')){
+                $pairs[$m.Groups[1].Value] = $m.Groups[2].Value
+            }
+            if(-not $pairs.ContainsKey('log')){ continue }
+            $logPath = Join-Path $env:TEMP ("mindustry-ai-harness-{0}\server.log" -f $pairs['log'])
+            if(-not (Test-Path $logPath)){
+                $skipped += "$($f.Name)：log=$($pairs['log']) 已不在（跳过）"
+                continue
+            }
+            $checked++
+            $s = Get-EconLogSummary -LogPath $logPath
+            foreach($k in @($pairs.Keys)){
+                if($k -eq 'log'){ continue }
+                $prop = $map[$k]
+                if(-not $prop){
+                    $bad += "$($f.Name)：evidence 有未知字段 '$k'"
+                    continue
+                }
+                $want = $pairs[$k]
+                $got = $s.$prop
+                if($prop -eq 'DeadlockOk'){
+                    $ok = ("$got".ToLower() -eq "$want".ToLower())
+                }else{
+                    $ok = ([int]$got -eq [int]$want)
+                }
+                if(-not $ok){
+                    $bad += "$($f.Name)：evidence $k=$want 与日志实际 $got 不一致（log=$($pairs['log'])）"
+                }
+            }
+        }
+    }
+    if($bad.Count -gt 0){
+        [Console]::WriteLine("TICKET EVIDENCE GUARD FAIL：票面引用的日志数字与日志实际不一致：")
+        $bad | ForEach-Object { [Console]::WriteLine("  $_") }
+        exit 1
+    }
+    foreach($s in $skipped){ [Console]::WriteLine("  [skip] $s") }
+    [Console]::WriteLine("TICKET EVIDENCE GUARD PASS：票面证据行与日志一致（$checked 份日志）")
+}
+
 # 每次用独立输出目录，避免清理旧目录失败（沙箱/文件占用）导致测试跑不起来。
 $outputDir = Join-Path $root ("build\ai-test-" + $PID)
 if(Test-Path $outputDir){
@@ -267,6 +329,7 @@ Invoke-SchedulePublicGuard
 Invoke-ComponentStateGuard
 Invoke-TicketStatusGuard
 Invoke-UnusedImportGuard
+Invoke-TicketEvidenceGuard
 
 $sources = @(Get-ChildItem -Path (Join-Path $root 'src\mindustryai\brain') -Filter *.java |
     ForEach-Object { $_.FullName })

@@ -33,7 +33,7 @@ Mindustry v8（build 160.8，桌面端）Java mod，源码在 `src/mindustryai/`
 
 # 经济基线冒烟（复盘 08）：改 ai/ 管线或 SimpleBrain 采矿路径后必跑（~90s）；
 # 与 docs/baseline-econ.md 对比钻机/传送带/终局队列/死锁判定，回归即 FAIL
-.\smoke-econ.ps1            # -UpdateBaseline 更新基线（提交说明须写明行为变化原因）
+.\smoke-econ.ps1            # -UpdateBaseline 更新基线（提交说明须写明行为变化原因）；-Expect "smelters>=2" 显式断言目标数字
 
 # 经济验收矩阵（5 图 × 3 种子 + Canyon 降级专项；死锁一票否决 + JSON/文本报告）
 .\test-server-matrix.ps1 -Suite economy -Speed 8 -Parallel 4

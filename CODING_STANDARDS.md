@@ -15,8 +15,9 @@
 | `COMPONENT STATE GUARD` | `test-ai.ps1`（复盘 08） | 组件用"队列非空"冒充 `BuildState.QUEUED`（`plans.isEmpty() ? QUEUED` 三元式与 `if(!plans.isEmpty()) ... return QUEUED` 块两式；spec:103 应为 before/after 计划数快照对比） |
 | `TICKET STATUS GUARD` | `test-ai.ps1`（复盘 10） | 实施票 `Status=done` 但正文仍有 `- [ ]`（状态与验收项矛盾——工单 10 两轮评审后 Status 仍写 done 而 2 项未勾选）。`done` 必须全 `[x]`；未达成的票写 `partial` 并在票内说明归属 |
 | `UNUSED IMPORT GUARD` | `test-ai.ps1`（复盘 10） | `src/` 下形如 `import a.b.C;` 的单类 import 在正文里没有 `\bC\b`（javac 不报；工单 10 两轮评审各抓一次：新增的 `arc.util.Log`、删 `heldCopper` 后遗留的 `mindustry.content.Items`）。通配与静态 import 不在此列 |
+| `TICKET EVIDENCE GUARD` | `test-ai.ps1`（复盘 10 / #2） | 票面的 `<!-- evidence: log=<harness 目录后缀> presses=0 smelters=2 route=4 violations=0 deadlock=true -->` 与日志实际不一致（用 `Get-EconLogSummary` 复算）。工单 10 曾从旧日志抄"压机 1 台"而引用日志是 0 台；日志已不在 `%TEMP%` 时不判 FAIL（SKIP） |
 
-提交前守卫：`git config core.hooksPath .githooks` 一次让每次 commit 先跑 `test-ai.ps1 -Quick`（六条守卫 + AiBrainTest，跳过 NN 训练），有 `src/` 变更时再跑 `gradle compileJava`（`test-ai.ps1` 不编译 `ai/` 包，复盘 09）；`--no-verify` 可跳过 WIP 提交。
+提交前守卫：`git config core.hooksPath .githooks` 一次让每次 commit 先跑 `test-ai.ps1 -Quick`（七条守卫 + AiBrainTest，跳过 NN 训练），有 `src/` 变更时再跑 `gradle compileJava`（`test-ai.ps1` 不编译 `ai/` 包，复盘 09）；`--no-verify` 可跳过 WIP 提交。
 
 ## 判断题（评审时逐条过）
 

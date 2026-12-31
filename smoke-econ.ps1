@@ -7,6 +7,7 @@
 # 用法：
 #   .\smoke-econ.ps1                      # 默认 Passage / seed 42 / 600 游戏秒 @8x（约 90s 墙钟）
 #   .\smoke-econ.ps1 -UpdateBaseline      # 行为变化是有意的时，更新基线文件（需在提交说明里写明）
+#   .\smoke-econ.ps1 -Expect "smelters>=2" # 显式断言本次运行要达到的数字（票面/行为变化验收）
 #
 # 输出：逐项对比 PASS/FAIL；任一项超出容差即退出码 1。
 
@@ -18,6 +19,9 @@ param(
     [int]$Speed = 8,
     # 钻机/传送带数允许的向下容差：低太多 = 建造回归；上不设限（多建不算回归）。
     [int]$Tolerance = 1,
+    # 复盘 10 / #5：基线只防"变少"（下界），防不了"该变多却没变多"。要验收"达到目标台数"
+    # 这类上界目标时用 -Expect 显式声明，逗号分隔，支持 >= 与 <=（例：-Expect "smelters>=2,presses>=1"）。
+    [string]$Expect = "",
     [switch]$UpdateBaseline
 )
 
@@ -146,9 +150,46 @@ if ($deadlockOk) {
     $failed += "deadlock 判定未通过：$deadlockLine"
 }
 
+# —— 显式断言（复盘 10 / #5）：基线是"没变少"，-Expect 是"达到了没" ——
+# 例：-Expect "smelters>=2,presses>=1"（票面验收"压机/熔炉达目标台数"这类上界目标）。
+if ($Expect -ne "") {
+    foreach ($clause in ($Expect -split ',')) {
+        $c = $clause.Trim()
+        if ($c -eq "") { continue }
+        if ($c -notmatch '^(\w+)\s*(>=|<=|==)\s*(\d+)$') {
+            $failed += "Expect 语法错误：$c（应为 key>=N / key<=N / key==N）"
+            continue
+        }
+        $key = $Matches[1]; $op = $Matches[2]; $want = [int]$Matches[3]
+        if (-not $actual.Contains($key)) {
+            $failed += "Expect 未知字段：$key（可用：$($actual.Keys -join ', ')）"
+            continue
+        }
+        $got = [int]$actual[$key]
+        $ok = switch ($op) {
+            '>=' { $got -ge $want }
+            '<=' { $got -le $want }
+            '==' { $got -eq $want }
+        }
+        if ($ok) {
+            Write-Host ("  [PASS] expect      {0} {1} {2}（实际 {3}）" -f $key, $op, $want, $got)
+        } else {
+            $failed += "expect 未达成：$key $op $want（实际 $got）"
+        }
+    }
+}
+
 Write-Host ""
 if ($failed.Count -gt 0) {
-    Write-Host "SMOKE ECON FAIL：经济基线回归（与 docs/baseline-econ.md 对比）："
+    $hasExpectFail = @($failed | Where-Object { $_ -like 'expect *' }).Count -gt 0
+    $hasBaselineFail = @($failed | Where-Object { $_ -notlike 'expect *' }).Count -gt 0
+    if ($hasBaselineFail -and $hasExpectFail) {
+        Write-Host "SMOKE ECON FAIL：基线回归 + expect 未达成（docs/baseline-econ.md）："
+    } elseif ($hasExpectFail) {
+        Write-Host "SMOKE ECON FAIL：expect 断言未达成（-Expect 显式声明，与实际运行不符）："
+    } else {
+        Write-Host "SMOKE ECON FAIL：经济基线回归（与 docs/baseline-econ.md 对比）："
+    }
     $failed | ForEach-Object { Write-Host "  $_" -ForegroundColor Red }
     Write-Host "  日志: $log"
     exit 1
