@@ -362,7 +362,10 @@ if($LASTEXITCODE -ne 0){
     exit $LASTEXITCODE
 }
 
-$aiBrainOut = & $java "-Dstdout.encoding=$([Console]::OutputEncoding.WebName)" `
+# 注意：chcp 936 的 Windows 上 JDK 17 默认 file.encoding=GBK，只传 stdout.encoding 不够
+# （中文在管道里会乱码、汇总正则匹配不到）；显式 file.encoding=UTF-8 才能稳定输出中文。
+$aiBrainOut = & $java "-Dfile.encoding=UTF-8" `
+    "-Dstdout.encoding=$([Console]::OutputEncoding.WebName)" `
     "-Dstderr.encoding=$([Console]::OutputEncoding.WebName)" `
     -cp $outputDir AiBrainTest 2>&1
 # 复盘 07：默认只打段落标题、[FAIL] 与结论（逐条 [PASS] 一次 ~600 行刷屏；-ShowPass 可看全量）。
@@ -382,7 +385,8 @@ if($LASTEXITCODE -ne 0){
 }
 
 if(-not $Quick){
-    & $java "-Dstdout.encoding=$([Console]::OutputEncoding.WebName)" `
+    & $java "-Dfile.encoding=UTF-8" `
+        "-Dstdout.encoding=$([Console]::OutputEncoding.WebName)" `
         "-Dstderr.encoding=$([Console]::OutputEncoding.WebName)" `
         -cp $outputDir NnV2Test | Tee-Object -Variable nnOut | ForEach-Object {
             if($ShowPass -or $_ -match '^\s*\[FAIL\]' -or $_ -match '^\[[^\]]+\]$' -or $_ -match '^(结果|结论|NN v2|EconHarness)'){
