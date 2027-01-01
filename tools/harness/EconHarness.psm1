@@ -169,7 +169,9 @@ function Get-EconRunResult {
     if ($LogPath -and (Test-Path $LogPath)) {
         $logText = [string](Get-Content -Raw -Path $LogPath -ErrorAction SilentlyContinue)
         # 官方服务端日志带 ANSI 颜色码，匹配前先剥掉。
-        $logText = [regex]::Replace($logText, "`e\[[0-9;]*m", '')
+        # 注意：PowerShell 5.1 不支持 `e 转义（会当字面 e），这里用 [char]27 兼容。
+        $esc = [string][char]27
+        $logText = [regex]::Replace($logText, "$esc\[[0-9;]*m", '')
     }
     $doneMatch = [regex]::Match($logText, '\[aimining\] done ticks=(\d+) gameSeconds=(\d+) wallSeconds=(\d+) speed=(\d+(?:\.\d+)?) tps=(\d+)')
     $done = $doneMatch.Success
@@ -230,7 +232,9 @@ function Get-EconLogSummary {
 
     $raw = [string](Get-Content -Raw -Path $LogPath -ErrorAction SilentlyContinue)
     # 官方服务端日志把 ANSI 色码插在字段值中间（[W] 本身也被包着），整段先剥掉再分类。
-    $clean = [regex]::Replace($raw, "`e\[[0-9;]*[A-Za-z]", '')
+    # 注意：PowerShell 5.1 不支持 `e 转义（会当字面 e），这里用 [char]27 兼容。
+    $esc = [string][char]27
+    $clean = [regex]::Replace($raw, "$esc\[[0-9;]*[A-Za-z]", '')
     foreach ($line in ($clean -split "`r?`n")) {
         if ($line -match '^(?:\[([^\]]+)\]\s+)?\[W\]\s+\[mindustry-ai\]') {
             $warnTotal++
